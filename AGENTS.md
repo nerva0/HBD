@@ -7,7 +7,7 @@
 - `gh-pages` — служебная ветка для GitHub Pages (источник: `gh-pages`, корень `/`). Её обновляет только GitHub Actions; руками не править. Корень = основной сайт (из `main`), папка `preview/` = тестовый сайт (из `preview`).
 - Публикацией занимается GitHub Actions `.github/workflows/pages.yml` при пуше в `main` или `preview`. Ручная загрузка сайтов не нужна.
 - Проект в разработке: версии `0.x` — тестовые (pre-release). `1.0.0` — когда Кирилл решит, что игра стала основной/стабильной.
-- Старый сайт на Cloudflare Pages (https://kripta-cbq.pages.dev/, проект `hbd`) — замороженная копия, не обновлять.
+- Сайт-копия на Cloudflare Pages (https://hbd-game.pages.dev/, проект `hbd-game`) — замороженная копия, не обновлять.
 
 ## Структура
 
@@ -40,4 +40,4 @@
 - GitHub-доступ: git через osxkeychain (аккаунт `nerva0`, токен со scopes `repo` и `workflow`); локальный `user.name`/`user.email` заданы в `.git/config`.
 - GitHub Pages: источник — ветка `gh-pages`, корень `/`; `.nojekyll` отключает Jekyll. В `gh-pages` публикуются `index.html`, `.nojekyll`, `VERSION` (в корне и в `preview/`).
 - GitHub Actions: `.github/workflows/pages.yml`, `permissions: contents: write`, concurrency `deploy-sites` (запуски не отменяют друг друга).
-- Cloudflare Pages: проект `hbd`, Direct Upload, hostname `kripta-cbq.pages.dev` — заморожен.
+- Cloudflare Pages: проект `hbd-game`, Direct Upload, hostname `hbd-game.pages.dev` — замороженная копия.
