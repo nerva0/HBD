@@ -1,0 +1,2524 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HBD</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060505;
+      color: #e6d8be;
+      font-family: Georgia, 'Times New Roman', serif;
+    }
+
+    #game-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(0,0,0,0) 42%, rgba(0,0,0,0.88) 100%);
+      z-index: 5;
+    }
+
+    #damage-flash {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(160, 0, 0, 0) 25%, rgba(200, 8, 8, 0.78) 100%);
+      opacity: 0;
+      z-index: 6;
+      transition: opacity 0.12s ease-out;
+    }
+
+    #boss-aura-flash {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(140, 0, 0, 0.25) 0%, rgba(160, 0, 0, 0.72) 60%, rgba(0, 0, 0, 0.95) 100%);
+      opacity: 0;
+      z-index: 7;
+      transition: opacity 0.35s ease;
+    }
+
+    /* Полноэкранный СКРИМЕР */
+    #screamer-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #screamer-overlay.active {
+      display: flex;
+      animation: screamerFlash 0.45s steps(2, end) forwards;
+    }
+    #screamer-svg {
+      width: min(92vw, 92vh);
+      height: min(92vw, 92vh);
+      filter: drop-shadow(0 0 36px rgba(255, 0, 0, 0.95));
+      animation: screamerShake 0.06s infinite alternate;
+    }
+    @keyframes screamerFlash {
+      0% { background: #ffffff; opacity: 1; }
+      18% { background: #6b0000; opacity: 1; }
+      38% { background: #000000; opacity: 1; }
+      58% { background: #ff1a1a; opacity: 1; }
+      78% { background: #1a0000; opacity: 1; }
+      100% { background: #000000; opacity: 0; }
+    }
+    @keyframes screamerShake {
+      0% { transform: scale(1.12) translate(-12px, 10px) rotate(-2deg); }
+      100% { transform: scale(1.24) translate(12px, -10px) rotate(2deg); }
+    }
+
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 14px;
+      height: 14px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 10;
+      opacity: 0.78;
+    }
+    #crosshair::before, #crosshair::after {
+      content: '';
+      position: absolute;
+      background: #e6c67e;
+      box-shadow: 0 0 6px rgba(255, 160, 40, 0.8);
+    }
+    #crosshair::before { top: 6px; left: 0; width: 14px; height: 2px; }
+    #crosshair::after { left: 6px; top: 0; height: 14px; width: 2px; }
+
+    #hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 15;
+      display: none;
+    }
+
+    .hud-panel {
+      background: rgba(14, 10, 8, 0.88);
+      border: 1px solid rgba(168, 128, 68, 0.55);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.85);
+      border-radius: 6px;
+    }
+
+    #top-left-hud {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      padding: 10px 14px;
+      min-width: 248px;
+    }
+
+    .hud-header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 3px;
+    }
+    .hud-title {
+      font-size: 13px;
+      font-weight: bold;
+      letter-spacing: 2.5px;
+      color: #d4a657;
+    }
+    #fps-counter {
+      font-family: monospace;
+      font-size: 11px;
+      color: #7ee88a;
+    }
+
+    #zone-name {
+      font-size: 11px;
+      letter-spacing: 1.8px;
+      color: #e6c07b;
+      margin-bottom: 8px;
+      transition: color 0.35s ease;
+    }
+    #zone-name.cold { color: #84d8ff; }
+    #zone-name.ruins { color: #9ea89e; }
+
+    .bar-row { margin-bottom: 7px; }
+    .bar-row:last-child { margin-bottom: 0; }
+    .bar-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      letter-spacing: 0.8px;
+      color: #c9b89c;
+      margin-bottom: 3px;
+    }
+    #regen-indicator {
+      color: #5ee69c;
+      font-size: 10px;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+    #regen-indicator.active { opacity: 1; }
+
+    .bar-track {
+      width: 100%;
+      height: 10px;
+      background: rgba(0, 0, 0, 0.82);
+      border: 1px solid rgba(150, 115, 65, 0.5);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 100%;
+      transition: width 0.08s linear;
+    }
+    #hp-fill {
+      background: linear-gradient(90deg, #6e0f0f, #d42a22);
+    }
+    #hp-fill.regenerating {
+      box-shadow: inset 0 0 8px rgba(94, 230, 156, 0.8);
+    }
+    #stamina-fill {
+      background: linear-gradient(90deg, #8a641b, #e8be52);
+    }
+    #stamina-fill.exhausted {
+      background: linear-gradient(90deg, #5c1010, #d43222);
+      animation: exhaustedFlash 0.35s infinite alternate;
+    }
+    @keyframes exhaustedFlash {
+      from { opacity: 0.45; }
+      to { opacity: 1; }
+    }
+    #stamina-state {
+      color: #ff6b57;
+      font-size: 9px;
+      display: none;
+    }
+    #stamina-state.active { display: inline; }
+
+    #top-right-hud {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    #souls-box {
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      font-weight: bold;
+      color: #f0d394;
+    }
+    .stat-chip { display: flex; align-items: center; gap: 4px; }
+
+    #music-toggle {
+      pointer-events: auto;
+      cursor: pointer;
+      padding: 5px 10px;
+      font-family: Georgia, serif;
+      font-size: 11px;
+      letter-spacing: 1px;
+      color: #f0d394;
+    }
+    #music-toggle:hover { background: rgba(45, 30, 20, 0.95); }
+
+    #minimap-wrap { padding: 5px; }
+    #minimap {
+      width: 136px;
+      height: 136px;
+      display: block;
+      border-radius: 3px;
+      background: #0b0908;
+    }
+
+    #boss-hud {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(640px, 48vw);
+      padding: 9px 16px;
+      display: none;
+      text-align: center;
+      border-color: rgba(215, 45, 25, 0.9);
+      z-index: 18;
+    }
+    #boss-name {
+      font-size: clamp(12px, 1.6vw, 18px);
+      font-weight: bold;
+      letter-spacing: 2px;
+      color: #ff5b3b;
+      margin-bottom: 2px;
+    }
+    #boss-sub {
+      font-size: 11px;
+      letter-spacing: 1.5px;
+      color: #e6b89c;
+      margin-bottom: 5px;
+    }
+    #boss-hp-track {
+      width: 100%;
+      height: 14px;
+      background: rgba(15, 4, 4, 0.92);
+      border: 1px solid #c9341d;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    #boss-hp-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #590404, #e3341f);
+    }
+
+    #weapon-badge {
+      position: absolute;
+      bottom: 14px;
+      right: 14px;
+      padding: 9px 14px;
+      font-size: 13px;
+      letter-spacing: 1.5px;
+      color: #f2cf84;
+      text-align: right;
+    }
+    #weapon-dmg {
+      display: block;
+      font-size: 10px;
+      letter-spacing: 1.2px;
+      color: #cbb58d;
+      margin-top: 2px;
+    }
+
+    #interact-prompt {
+      position: absolute;
+      top: 60%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      padding: 7px 16px;
+      font-size: 13px;
+      letter-spacing: 1.2px;
+      color: #ffde8a;
+      display: none;
+    }
+
+    #toast-message {
+      position: absolute;
+      top: 23%;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 20px;
+      font-size: clamp(13px, 1.9vw, 19px);
+      font-weight: bold;
+      letter-spacing: 1.6px;
+      color: #ffdf8e;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.95);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      text-align: center;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at center, rgba(24, 14, 10, 0.88) 0%, rgba(4, 3, 3, 0.98) 100%);
+      text-align: center;
+    }
+
+    .game-logo {
+      font-size: clamp(44px, 8vw, 80px);
+      font-weight: bold;
+      letter-spacing: 10px;
+      color: #e3b464;
+      text-shadow: 0 0 24px rgba(212, 130, 30, 0.6), 0 4px 12px #000;
+      margin-bottom: 10px;
+    }
+
+    .game-subtitle {
+      font-size: clamp(13px, 1.8vw, 17px);
+      letter-spacing: 3.5px;
+      color: #cbb58d;
+      margin-bottom: 24px;
+    }
+
+    .controls-card {
+      max-width: 580px;
+      width: 100%;
+      padding: 16px 22px;
+      margin-bottom: 24px;
+      text-align: left;
+      font-size: 15px;
+      line-height: 1.65;
+      color: #e0d0b4;
+    }
+    .controls-card strong {
+      color: #f0c975;
+      font-size: 12px;
+      letter-spacing: 1.2px;
+    }
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 6px 18px;
+    }
+
+    .mk-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      padding: 14px 42px;
+      font-family: Georgia, serif;
+      font-size: 17px;
+      font-weight: bold;
+      letter-spacing: 2.5px;
+      color: #ffe4a8;
+      background: linear-gradient(180deg, #6e2b16 0%, #3d1208 100%);
+      border: 2px solid #c99242;
+      border-radius: 6px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.85);
+      transition: transform 0.14s ease, background 0.18s ease;
+    }
+    .mk-btn:hover {
+      transform: translateY(-2px);
+      background: linear-gradient(180deg, #8c371c 0%, #52180a 100%);
+    }
+
+    #death-screen { display: none; }
+    #death-title {
+      font-size: clamp(36px, 7vw, 68px);
+      font-weight: bold;
+      letter-spacing: 6px;
+      color: #d9261c;
+      margin-bottom: 12px;
+    }
+    #death-stats {
+      font-size: 17px;
+      color: #e6c8a8;
+      margin-bottom: 24px;
+    }
+
+    #pointer-hint {
+      position: absolute;
+      bottom: 12px;
+      left: 14px;
+      font-size: 11px;
+      color: rgba(230, 200, 150, 0.58);
+    }
+
+
+
+    /* Журнал найденных записок */
+    #lore-counter { color: #d7bd88; font-size: 11px; letter-spacing: 1px; }
+    #lore-modal {
+      position: fixed; inset: 0; z-index: 45; display: none;
+      align-items: center; justify-content: center; padding: 20px;
+      background: rgba(0,0,0,.84); backdrop-filter: blur(5px);
+    }
+    #lore-modal.active { display: flex; }
+    .lore-paper {
+      width: min(620px, 94vw); max-height: 84vh; overflow-y: auto;
+      padding: clamp(22px, 4vw, 38px); color: #d9c8a6;
+      background: linear-gradient(145deg, #211912, #100c0a 72%);
+      border: 1px solid #98703c; box-shadow: 0 18px 70px #000, inset 0 0 35px rgba(120,75,30,.12);
+      text-align: left; position: relative;
+    }
+    .lore-kicker { color: #b78a4c; font: bold 10px Georgia,serif; letter-spacing: 3px; margin-bottom: 14px; }
+    #lore-title { color: #f0d39a; font-size: clamp(23px,4vw,34px); letter-spacing: 1px; margin-bottom: 8px; }
+    #lore-author { color: #9c8768; font-size: 12px; font-style: italic; margin-bottom: 22px; }
+    #lore-text { white-space: pre-line; font-size: clamp(15px,2vw,17px); line-height: 1.8; }
+    #lore-close { display: block; margin: 26px auto 0; padding: 11px 30px; }
+    #lore-journal-btn { pointer-events: auto; cursor: pointer; color: #d8c29a; padding: 7px 12px; font: 11px Georgia,serif; letter-spacing: 1px; }
+    #lore-list { margin-top: 20px; display: grid; gap: 8px; }
+    .lore-entry { padding: 10px 12px; border: 1px solid rgba(168,128,68,.35); background: rgba(0,0,0,.25); }
+    .lore-entry strong { color: #e4c080; display: block; margin-bottom: 4px; }
+    .lore-entry span { color: #98866a; font-size: 12px; }
+
+    @media (max-width: 720px) {
+      #top-left-hud { min-width: 165px; padding: 8px 10px; }
+      #minimap { width: 90px; height: 90px; }
+      #boss-hud { top: 96px; width: 92vw; }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+  <div id="vignette"></div>
+  <div id="damage-flash"></div>
+  <div id="boss-aura-flash"></div>
+  <div id="crosshair"></div>
+
+  <!-- Полноэкранный СКРИМЕР -->
+  <div id="screamer-overlay">
+    <svg id="screamer-svg" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="eyeGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ffffff" />
+          <stop offset="40%" stop-color="#ff2200" />
+          <stop offset="100%" stop-color="#550000" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient id="faceShadow" cx="50%" cy="45%" r="55%">
+          <stop offset="0%" stop-color="#2e1810" />
+          <stop offset="70%" stop-color="#120605" />
+          <stop offset="100%" stop-color="#000000" />
+        </radialGradient>
+      </defs>
+      <polygon points="70,130 105,15 155,105" fill="#1a0c08" stroke="#66140c" stroke-width="5"/>
+      <polygon points="330,130 295,15 245,105" fill="#1a0c08" stroke="#66140c" stroke-width="5"/>
+      <path d="M55,210 Q40,120 110,85 Q200,45 290,85 Q360,120 345,210 L365,330 L285,375 L200,390 L115,375 L35,330 Z" fill="url(#faceShadow)" stroke="#ff1e00" stroke-width="3"/>
+      <circle cx="140" cy="160" r="46" fill="url(#eyeGlow)"/>
+      <circle cx="260" cy="160" r="46" fill="url(#eyeGlow)"/>
+      <ellipse cx="140" cy="160" rx="22" ry="11" fill="#ffddcc" transform="rotate(-12 140 160)"/>
+      <ellipse cx="260" cy="160" rx="22" ry="11" fill="#ffddcc" transform="rotate(12 260 160)"/>
+      <circle cx="140" cy="160" r="6" fill="#000"/>
+      <circle cx="260" cy="160" r="6" fill="#000"/>
+      <path d="M95,250 Q200,210 305,250 Q290,345 200,360 Q110,345 95,250 Z" fill="#080000" stroke="#990c0c" stroke-width="5"/>
+      <polygon points="118,242 138,246 126,315" fill="#fff5e0"/>
+      <polygon points="282,242 262,246 274,315" fill="#fff5e0"/>
+      <polygon points="150,236 168,236 159,282" fill="#f5e6cc"/>
+      <polygon points="184,234 200,234 192,276" fill="#f5e6cc"/>
+      <polygon points="200,234 216,234 208,276" fill="#f5e6cc"/>
+      <polygon points="232,236 250,236 241,282" fill="#f5e6cc"/>
+      <polygon points="135,332 152,336 144,290" fill="#f0dfc0"/>
+      <polygon points="265,332 248,336 256,290" fill="#f0dfc0"/>
+      <polygon points="175,342 192,344 184,306" fill="#f0dfc0"/>
+      <polygon points="208,344 225,342 216,306" fill="#f0dfc0"/>
+    </svg>
+  </div>
+
+  <div id="hud">
+    <div id="top-left-hud" class="hud-panel">
+      <div class="hud-header-row">
+        <div class="hud-title">HBD</div>
+        <div id="fps-counter">60 FPS</div>
+      </div>
+      <div id="zone-name">СТАРЫЕ СКЛЕПЫ</div>
+      <div class="bar-row">
+        <div class="bar-label">
+          <span>ЗДОРОВЬЕ <span id="regen-indicator">+ РЕГЕН</span></span>
+          <span id="hp-text">100 / 100</span>
+        </div>
+        <div class="bar-track"><div id="hp-fill" class="bar-fill"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label">
+          <span>ВЫНОСЛИВОСТЬ <span id="stamina-state">ИСТОЩЁН</span></span>
+          <span id="stamina-text">100%</span>
+        </div>
+        <div class="bar-track"><div id="stamina-fill" class="bar-fill"></div></div>
+      </div>
+    </div>
+
+    <div id="boss-hud" class="hud-panel">
+      <div id="boss-name">КОНЬ-ЛОШАДЬ-МЕДВЕДЬ-СОБАКА</div>
+      <div id="boss-sub">УРОВЕНЬ 1</div>
+      <div id="boss-hp-track"><div id="boss-hp-fill"></div></div>
+    </div>
+
+    <div id="top-right-hud">
+      <div id="souls-box" class="hud-panel">
+        <div class="stat-chip" title="Души">💀 <span id="souls-count">0</span></div>
+        <div class="stat-chip" title="Сундуки">📦 <span id="chests-count">0/20</span></div>
+      </div>
+      <button id="music-toggle" class="hud-panel">МУЗЫКА: ВКЛ [M]</button>
+      <button id="lore-journal-btn" class="hud-panel">📜 ЗАПИСКИ <span id="lore-counter">0/12</span> [J]</button>
+      <div id="minimap-wrap" class="hud-panel">
+        <canvas id="minimap" width="136" height="136"></canvas>
+      </div>
+    </div>
+
+    <div id="weapon-badge" class="hud-panel">
+      <span id="weapon-name">НАПИЛЬНИК</span>
+      <span id="weapon-dmg">УРОН: 30</span>
+    </div>
+    <div id="interact-prompt" class="hud-panel">[ E ] ОТКРЫТЬ СУНДУК</div>
+    <div id="toast-message"></div>
+    <div id="pointer-hint">Клик для захвата мыши • M — музыка • ESC — курсор</div>
+  </div>
+
+  <!-- Главное меню БЕЗ СПОЙЛЕРОВ -->
+  <div id="start-screen" class="overlay-screen">
+    <div class="game-logo">HBD</div>
+    <div class="game-subtitle">ИССЛЕДУЙТЕ КОРИДОРЫ. СОБИРАЙТЕ ДУШИ.</div>
+    <div class="controls-card hud-panel">
+      <div class="controls-grid">
+        <div><strong>WASD:</strong> движение</div>
+        <div><strong>МЫШЬ:</strong> обзор</div>
+        <div><strong>SHIFT:</strong> бег</div>
+        <div><strong>ПРОБЕЛ:</strong> рывок</div>
+        <div><strong>ЛКМ:</strong> атака</div>
+        <div><strong>E:</strong> открыть сундук</div>
+        <div><strong>M:</strong> музыка</div>
+      </div>
+    </div>
+    <button id="start-btn" class="mk-btn">ВОЙТИ В КРИПТУ</button>
+  </div>
+
+  <div id="lore-modal" aria-modal="true" role="dialog">
+    <div class="lore-paper">
+      <div class="lore-kicker">АРХИВ ВАЛЬДХЕЙМА · НАЙДЕННОЕ СВИДЕТЕЛЬСТВО</div>
+      <div id="lore-title"></div>
+      <div id="lore-author"></div>
+      <div id="lore-text"></div>
+      <div id="lore-list"></div>
+      <button id="lore-close" class="mk-btn">ЗАКРЫТЬ</button>
+    </div>
+  </div>
+
+  <!-- Экран гибели -->
+  <div id="death-screen" class="overlay-screen">
+    <div id="death-title">ВЫ ПОГИБЛИ</div>
+    <div id="death-stats">Душ собрано: 0</div>
+    <button id="restart-btn" class="mk-btn">ЗАНОВО</button>
+  </div>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 1. ПРОЦЕДУРНЫЙ ЗВУК + ДИНАМИЧЕСКАЯ МУЗЫКА (Web Audio API)
+      // ============================================================
+      class SoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.master = null;
+          this.noiseBuffer = null;
+          this.distortionCurve = null;
+          this.lastStepTime = 0;
+          this.musicMuted = false;
+          this.calmGain = null;
+          this.bossMusicGain = null;
+          this.musicMode = 'calm';
+          this.bossStep = 0;
+        }
+
+        init() {
+          if (this.ctx) {
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            return;
+          }
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.56;
+          this.master.connect(this.ctx.destination);
+
+          const len = this.ctx.sampleRate * 1.5;
+          this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const data = this.noiseBuffer.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+          const samples = 4096;
+          this.distortionCurve = new Float32Array(samples);
+          const amount = 220;
+          for (let i = 0; i < samples; i++) {
+            const x = (i * 2) / samples - 1;
+            this.distortionCurve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+          }
+
+          this.initMusicLayers();
+        }
+
+        initMusicLayers() {
+          this.calmGain = this.ctx.createGain();
+          this.calmGain.gain.value = this.musicMuted ? 0 : 0.22;
+          this.calmGain.connect(this.master);
+
+          const droneFilter = this.ctx.createBiquadFilter();
+          droneFilter.type = 'lowpass';
+          droneFilter.frequency.value = 250;
+          droneFilter.connect(this.calmGain);
+
+          [73.42, 110.0, 174.61].forEach((freq, idx) => {
+            const osc = this.ctx.createOscillator();
+            osc.type = idx === 2 ? 'sine' : 'triangle';
+            osc.frequency.value = freq;
+            const g = this.ctx.createGain();
+            g.gain.value = idx === 0 ? 0.34 : 0.14;
+            osc.connect(g);
+            g.connect(droneFilter);
+            osc.start();
+          });
+
+          const scale = [293.66, 311.13, 349.23, 392.0, 440.0, 466.16, 523.25];
+          setInterval(() => {
+            if (!this.ctx || this.musicMode !== 'calm' || this.musicMuted) return;
+            const now = this.ctx.currentTime;
+            const o = this.ctx.createOscillator();
+            o.type = 'sine';
+            o.frequency.value = scale[(Math.random() * scale.length) | 0];
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.0001, now);
+            g.gain.linearRampToValueAtTime(0.08, now + 0.3);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+            o.connect(g);
+            g.connect(this.calmGain);
+            o.start(now);
+            o.stop(now + 2.9);
+          }, 3000);
+
+          this.bossMusicGain = this.ctx.createGain();
+          this.bossMusicGain.gain.value = 0;
+          this.bossMusicGain.connect(this.master);
+
+          const tensionFilter = this.ctx.createBiquadFilter();
+          tensionFilter.type = 'bandpass';
+          tensionFilter.frequency.value = 600;
+          tensionFilter.connect(this.bossMusicGain);
+
+          [146.83, 155.56].forEach((freq) => {
+            const osc = this.ctx.createOscillator();
+            osc.type = 'sawtooth';
+            osc.frequency.value = freq;
+            const g = this.ctx.createGain();
+            g.gain.value = 0.08;
+            osc.connect(g);
+            g.connect(tensionFilter);
+            osc.start();
+          });
+
+          const bassPattern = [55, 55, 58.27, 55, 65.41, 55, 58.27, 51.91];
+          setInterval(() => {
+            if (!this.ctx || this.musicMode !== 'boss' || this.musicMuted) return;
+            const now = this.ctx.currentTime;
+            const step = this.bossStep & 7;
+            this.bossStep++;
+
+            const sub = this.ctx.createOscillator();
+            sub.type = 'sawtooth';
+            sub.frequency.setValueAtTime(bassPattern[step], now);
+            sub.frequency.exponentialRampToValueAtTime(32, now + 0.16);
+            const lp = this.ctx.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.value = 250;
+            const sg = this.ctx.createGain();
+            sg.gain.setValueAtTime(0.36, now);
+            sg.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+            sub.connect(lp);
+            lp.connect(sg);
+            sg.connect(this.bossMusicGain);
+            sub.start(now);
+            sub.stop(now + 0.2);
+          }, 210);
+        }
+
+        setMusicMode(mode) {
+          this.musicMode = mode;
+          if (!this.ctx || !this.calmGain || !this.bossMusicGain) return;
+          const now = this.ctx.currentTime;
+          if (this.musicMuted) {
+            this.calmGain.gain.setTargetAtTime(0, now, 0.2);
+            this.bossMusicGain.gain.setTargetAtTime(0, now, 0.2);
+            return;
+          }
+          if (mode === 'boss') {
+            this.calmGain.gain.setTargetAtTime(0.02, now, 0.35);
+            this.bossMusicGain.gain.setTargetAtTime(0.32, now, 0.4);
+          } else {
+            this.calmGain.gain.setTargetAtTime(0.22, now, 0.5);
+            this.bossMusicGain.gain.setTargetAtTime(0, now, 0.5);
+          }
+        }
+
+        toggleMute() {
+          this.musicMuted = !this.musicMuted;
+          this.setMusicMode(this.musicMode);
+          return this.musicMuted;
+        }
+
+        playFootstep(running) {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          if (now - this.lastStepTime < (running ? 0.26 : 0.42)) return;
+          this.lastStepTime = now;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = 165 + Math.random() * 80;
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(running ? 0.22 : 0.13, now + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.master);
+          src.start(now, Math.random() * 0.8, 0.12);
+        }
+
+        playDodge() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const f = this.ctx.createBiquadFilter();
+          f.type = 'bandpass';
+          f.frequency.setValueAtTime(850, now);
+          f.frequency.exponentialRampToValueAtTime(220, now + 0.2);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.26, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+          src.connect(f);
+          f.connect(g);
+          g.connect(this.master);
+          src.start(now, 0, 0.23);
+        }
+
+        playSwing(pitch) {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const f = this.ctx.createBiquadFilter();
+          f.type = 'bandpass';
+          f.frequency.setValueAtTime(pitch, now);
+          f.frequency.exponentialRampToValueAtTime(140, now + 0.18);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.32, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          src.connect(f);
+          f.connect(g);
+          g.connect(this.master);
+          src.start(now, Math.random() * 0.4, 0.21);
+        }
+
+        playGunshot() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const shaper = this.ctx.createWaveShaper();
+          shaper.curve = this.distortionCurve;
+          const lp = this.ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(3000, now);
+          lp.frequency.exponentialRampToValueAtTime(220, now + 0.35);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.9, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          src.connect(shaper);
+          shaper.connect(lp);
+          lp.connect(g);
+          g.connect(this.master);
+          src.start(now, 0, 0.4);
+        }
+
+        playHit(heavy) {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(heavy ? 115 : 160, now);
+          osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.55, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          osc.connect(g);
+          g.connect(this.master);
+          osc.start(now);
+          osc.stop(now + 0.21);
+        }
+
+        playChestOpen() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          [440, 554.37, 659.25].forEach((freq, i) => {
+            const o = this.ctx.createOscillator();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(freq, now + i * 0.06);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.15, now + i * 0.06);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.45 + i * 0.06);
+            o.connect(g);
+            g.connect(this.master);
+            o.start(now + i * 0.06);
+            o.stop(now + 0.5 + i * 0.06);
+          });
+        }
+
+        playWeaponUnlock() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          [330, 440, 659.25, 880].forEach((freq, i) => {
+            const o = this.ctx.createOscillator();
+            o.type = 'triangle';
+            o.frequency.setValueAtTime(freq, now + i * 0.07);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.22, now + i * 0.07);
+            g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.55);
+            o.connect(g);
+            g.connect(this.master);
+            o.start(now + i * 0.07);
+            o.stop(now + i * 0.07 + 0.6);
+          });
+        }
+
+        playBossSpawnHorror() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+
+          // Саб-бас дроп с дисторшном
+          const sub = this.ctx.createOscillator();
+          sub.type = 'sawtooth';
+          sub.frequency.setValueAtTime(55, now);
+          sub.frequency.exponentialRampToValueAtTime(24, now + 1.4);
+          const shaper = this.ctx.createWaveShaper();
+          shaper.curve = this.distortionCurve;
+          const lp = this.ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 180;
+          const sg = this.ctx.createGain();
+          sg.gain.setValueAtTime(0.88, now);
+          sg.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+          sub.connect(shaper);
+          shaper.connect(lp);
+          lp.connect(sg);
+          sg.connect(this.master);
+          sub.start(now);
+          sub.stop(now + 1.55);
+
+          // Диссонансное FM-ржание
+          const carrier = this.ctx.createOscillator();
+          carrier.type = 'sawtooth';
+          carrier.frequency.setValueAtTime(760, now + 0.05);
+          carrier.frequency.linearRampToValueAtTime(1260, now + 0.28);
+          carrier.frequency.exponentialRampToValueAtTime(420, now + 1.0);
+          const mod = this.ctx.createOscillator();
+          mod.frequency.value = 28;
+          const mg = this.ctx.createGain();
+          mg.gain.value = 140;
+          mod.connect(mg);
+          mg.connect(carrier.frequency);
+          const cg = this.ctx.createGain();
+          cg.gain.setValueAtTime(0.32, now + 0.05);
+          cg.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+          carrier.connect(cg);
+          cg.connect(this.master);
+          carrier.start(now + 0.05);
+          mod.start(now + 0.05);
+          carrier.stop(now + 1.1);
+          mod.stop(now + 1.1);
+
+          // Медвежий рык + собачий лай
+          const bear = this.ctx.createOscillator();
+          bear.type = 'sawtooth';
+          bear.frequency.setValueAtTime(98, now + 0.08);
+          bear.frequency.linearRampToValueAtTime(58, now + 1.2);
+          const bg = this.ctx.createGain();
+          bg.gain.setValueAtTime(0.5, now + 0.08);
+          bg.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+          bear.connect(lp);
+          bear.start(now + 0.08);
+          bear.stop(now + 1.35);
+
+          this.playAggressiveBark(now + 0.3);
+          this.playAggressiveBark(now + 0.62);
+        }
+
+        playAggressiveBark(timeOffset) {
+          if (!this.ctx) return;
+          const t = timeOffset || this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(370, t);
+          osc.frequency.exponentialRampToValueAtTime(110, t + 0.16);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.34, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+          osc.connect(g);
+          g.connect(this.master);
+          osc.start(t);
+          osc.stop(t + 0.2);
+        }
+
+        playSlamBoom() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(95, now);
+          osc.frequency.exponentialRampToValueAtTime(22, now + 0.42);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.75, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+          osc.connect(g);
+          g.connect(this.master);
+          osc.start(now);
+          osc.stop(now + 0.45);
+        }
+
+        playVictory() {
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          [196, 246.94, 293.66, 392].forEach((freq, i) => {
+            const o = this.ctx.createOscillator();
+            o.type = 'triangle';
+            o.frequency.setValueAtTime(freq, now + i * 0.08);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.22, now + i * 0.08);
+            g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.8);
+            o.connect(g);
+            g.connect(this.master);
+            o.start(now + i * 0.08);
+            o.stop(now + i * 0.08 + 0.85);
+          });
+        }
+      }
+
+      const sound = new SoundEngine();
+
+      // ============================================================
+      // 2. ЛЁГКИЕ ПРОЦЕДУРНЫЕ ТЕКСТУРЫ (128x128)
+      // ============================================================
+      function createStoneTex(baseColor, brickA, brickB, mossColor) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = baseColor;
+        ctx.fillRect(0, 0, 128, 128);
+        for (let r = 0; r < 4; r++) {
+          const offset = (r & 1) ? 16 : 0;
+          for (let col = -1; col < 3; col++) {
+            ctx.fillStyle = ((r + col) & 1) ? brickA : brickB;
+            ctx.fillRect(col * 48 + offset + 2, r * 32 + 2, 44, 28);
+          }
+        }
+        ctx.fillStyle = mossColor;
+        for (let i = 0; i < 16; i++) {
+          ctx.fillRect((Math.random() * 116) | 0, (Math.random() * 116) | 0, 10, 8);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      function createFloorTex(baseColor, tileA, tileB) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = baseColor;
+        ctx.fillRect(0, 0, 128, 128);
+        for (let y = 0; y < 2; y++) {
+          for (let x = 0; x < 2; x++) {
+            ctx.fillStyle = ((x + y) & 1) ? tileA : tileB;
+            ctx.fillRect(x * 64 + 2, y * 64 + 2, 60, 60);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      function createFileTex() {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#7b828a';
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.strokeStyle = '#383d42';
+        ctx.lineWidth = 3;
+        for (let i = -128; i < 256; i += 12) {
+          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + 128, 128); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(i + 128, 0); ctx.lineTo(i, 128); ctx.stroke();
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      // ============================================================
+      // 3. КАРТА 37x37, 3 ЗОНЫ, 20 СУНДУКОВ, ПЛОСКИЙ BFS (Int16Array)
+      // ============================================================
+      const CELL = 5;
+      const WALL_HEIGHT = 4.5;
+      const MAP_W = 37;
+      const MAP_H = 37;
+      const MAP_SIZE = MAP_W * MAP_H;
+      const TOTAL_CHESTS = 20;
+
+      function getZoneAtGrid(gx) {
+        if (gx < 13) return 'warm';
+        if (gx < 25) return 'cold';
+        return 'ruins';
+      }
+
+      function generateCryptMap() {
+        const grid = new Uint8Array(MAP_SIZE);
+        grid.fill(1);
+        const idx = (x, z) => z * MAP_W + x;
+
+        function carve(x, z) {
+          grid[idx(x, z)] = 0;
+          const dirs = [[0,-2],[2,0],[0,2],[-2,0]].sort(() => Math.random() - 0.5);
+          for (let i = 0; i < 4; i++) {
+            const nx = x + dirs[i][0], nz = z + dirs[i][1];
+            if (nx > 0 && nx < MAP_W - 1 && nz > 0 && nz < MAP_H - 1 && grid[idx(nx, nz)] === 1) {
+              grid[idx(x + dirs[i][0] / 2, z + dirs[i][1] / 2)] = 0;
+              carve(nx, nz);
+            }
+          }
+        }
+        carve(1, 1);
+
+        for (let z = 3; z < MAP_H - 3; z += 4) {
+          for (let x = 2; x < MAP_W - 2; x++) {
+            if (Math.random() < 0.45) grid[idx(x, z)] = 0;
+          }
+        }
+        [7, 18, 29].forEach((row) => {
+          for (let x = 10; x <= 27; x++) grid[idx(x, row)] = 0;
+        });
+
+        grid[idx(5, 18)] = 3;
+        grid[idx(6, 18)] = 0;
+        grid[idx(5, 17)] = 0;
+        grid[idx(5, 19)] = 0;
+
+        const floors = [];
+        for (let z = 1; z < MAP_H - 1; z++) {
+          for (let x = 1; x < MAP_W - 1; x++) {
+            if (grid[idx(x, z)] === 0 && Math.hypot(x - 5, z - 18) > 3.5) {
+              floors.push((z << 8) | x);
+            }
+          }
+        }
+        floors.sort(() => Math.random() - 0.5);
+        const placed = [];
+        for (let i = 0; i < floors.length && placed.length < TOTAL_CHESTS; i++) {
+          const x = floors[i] & 255;
+          const z = floors[i] >> 8;
+          let ok = true;
+          for (let j = 0; j < placed.length; j++) {
+            const px = placed[j] & 255, pz = placed[j] >> 8;
+            if (Math.hypot(x - px, z - pz) < 4.4) { ok = false; break; }
+          }
+          if (ok) {
+            grid[idx(x, z)] = 2;
+            placed.push(floors[i]);
+          }
+        }
+        return grid;
+      }
+
+      const MAP = generateCryptMap();
+      const mapAt = (gx, gz) => (gx < 0 || gz < 0 || gx >= MAP_W || gz >= MAP_H) ? 1 : MAP[gz * MAP_W + gx];
+
+      function isWallAt(wx, wz, r = 0.58) {
+        return mapAt(Math.floor((wx - r) / CELL), Math.floor((wz - r) / CELL)) === 1 ||
+               mapAt(Math.floor((wx + r) / CELL), Math.floor((wz - r) / CELL)) === 1 ||
+               mapAt(Math.floor((wx - r) / CELL), Math.floor((wz + r) / CELL)) === 1 ||
+               mapAt(Math.floor((wx + r) / CELL), Math.floor((wz + r) / CELL)) === 1;
+      }
+
+      function hasLineOfSight(ax, az, bx, bz) {
+        const dist = Math.hypot(bx - ax, bz - az);
+        const steps = Math.ceil(dist / 0.8);
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps;
+          if (mapAt(Math.floor((ax + (bx - ax) * t) / CELL), Math.floor((az + (bz - az) * t) / CELL)) === 1) return false;
+        }
+        return true;
+      }
+
+      // Преаллоцированные буферы для BFS без array.shift()
+      const bfsQueue = new Int16Array(MAP_SIZE);
+      const bfsVisited = new Uint8Array(MAP_SIZE);
+      const bfsParent = new Int16Array(MAP_SIZE);
+
+      function findPathBFS(sgx, sgz, ggx, ggz) {
+        const start = sgz * MAP_W + sgx;
+        const goal = ggz * MAP_W + ggx;
+        if (start === goal) return [];
+        bfsVisited.fill(0);
+        bfsParent.fill(-1);
+        let head = 0, tail = 0;
+        bfsQueue[tail++] = start;
+        bfsVisited[start] = 1;
+
+        while (head < tail) {
+          const cur = bfsQueue[head++];
+          if (cur === goal) {
+            const path = [];
+            let node = cur;
+            while (node !== -1 && node !== start) {
+              const nx = node % MAP_W;
+              const nz = (node / MAP_W) | 0;
+              path.push(nx * CELL + CELL * 0.5, nz * CELL + CELL * 0.5);
+              node = bfsParent[node];
+            }
+            return path; // хранится в обратном порядке (пары x, z)
+          }
+          const cx = cur % MAP_W;
+          const cz = (cur / MAP_W) | 0;
+          if (cx + 1 < MAP_W) { const n = cur + 1; if (!bfsVisited[n] && MAP[n] !== 1) { bfsVisited[n] = 1; bfsParent[n] = cur; bfsQueue[tail++] = n; } }
+          if (cx - 1 >= 0) { const n = cur - 1; if (!bfsVisited[n] && MAP[n] !== 1) { bfsVisited[n] = 1; bfsParent[n] = cur; bfsQueue[tail++] = n; } }
+          if (cz + 1 < MAP_H) { const n = cur + MAP_W; if (!bfsVisited[n] && MAP[n] !== 1) { bfsVisited[n] = 1; bfsParent[n] = cur; bfsQueue[tail++] = n; } }
+          if (cz - 1 >= 0) { const n = cur - MAP_W; if (!bfsVisited[n] && MAP[n] !== 1) { bfsVisited[n] = 1; bfsParent[n] = cur; bfsQueue[tail++] = n; } }
+        }
+        return [];
+      }
+
+      // ============================================================
+      // 4. СЦЕНА, РЕНДЕРЕР, INSTANCED MESH И ПУЛ ИЗ 4 POINTLIGHT
+      // ============================================================
+      const container = document.getElementById('game-container');
+      const scene = new THREE.Scene();
+
+      const zoneColors = {
+        warm: { fog: new THREE.Color(0x0b0807), amb: new THREE.Color(0x3a2a24), light: new THREE.Color(0xffb36b), density: 0.068, label: 'СТАРЫЕ СКЛЕПЫ' },
+        cold: { fog: new THREE.Color(0x061320), amb: new THREE.Color(0x1f3a54), light: new THREE.Color(0x6ecbff), density: 0.068, label: 'ЛЕДЯНЫЕ КАТАКОМБЫ' },
+        ruins: { fog: new THREE.Color(0x101210), amb: new THREE.Color(0x1e221e), light: new THREE.Color(0x9aa69a), density: 0.088, label: 'ЗАБРОШЕННЫЕ РУИНЫ' },
+      };
+
+      scene.background = zoneColors.warm.fog.clone();
+      scene.fog = new THREE.FogExp2(0x0b0807, 0.068);
+
+      const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 80);
+      const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+      renderer.shadowMap.enabled = false;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      container.appendChild(renderer.domElement);
+
+      const ambientLight = new THREE.AmbientLight(0x3a2a24, 0.72);
+      scene.add(ambientLight);
+      const playerLight = new THREE.PointLight(0xffb36b, 1.25, 16, 1.5);
+      scene.add(playerLight);
+
+      // Ровно 4 PointLight в пуле для ближайших факелов
+      const torchLightPool = [];
+      for (let i = 0; i < 4; i++) {
+        const pl = new THREE.PointLight(0xff8822, 1.35, 13, 1.6);
+        pl.position.set(0, -100, 0);
+        scene.add(pl);
+        torchLightPool.push(pl);
+      }
+
+      const wallMats = {
+        warm: new THREE.MeshLambertMaterial({ map: createStoneTex('#1b1917', '#3a3028', '#2e251e', 'rgba(42,68,32,0.32)') }),
+        cold: new THREE.MeshLambertMaterial({ map: createStoneTex('#0f1b26', '#213a4f', '#192f42', 'rgba(130,210,255,0.28)') }),
+        ruins: new THREE.MeshLambertMaterial({ map: createStoneTex('#171917', '#2f322f', '#242724', 'rgba(44,74,38,0.45)') }),
+      };
+      const floorMats = {
+        warm: new THREE.MeshLambertMaterial({ map: createFloorTex('#141211', '#2b241e', '#221c17') }),
+        cold: new THREE.MeshLambertMaterial({ map: createFloorTex('#0d1824', '#1a2e42', '#132436') }),
+        ruins: new THREE.MeshLambertMaterial({ map: createFloorTex('#131413', '#232623', '#1c1f1c') }),
+      };
+      const ceilMats = {
+        warm: new THREE.MeshLambertMaterial({ color: 0x261f1a }),
+        cold: new THREE.MeshLambertMaterial({ color: 0x132436 }),
+        ruins: new THREE.MeshLambertMaterial({ color: 0x161916 }),
+      };
+
+      const wallMatrices = { warm: [], cold: [], ruins: [] };
+      const floorMatrices = { warm: [], cold: [], ruins: [] };
+      const ceilMatrices = { warm: [], cold: [], ruins: [] };
+      const torchData = [];
+      const chests = [];
+      const fxParticles = [];
+      const shockwaves = [];
+      const dummy = new THREE.Object3D();
+      const playerStartPos = new THREE.Vector3(5.5 * CELL, 1.65, 18.5 * CELL);
+
+      for (let gz = 0; gz < MAP_H; gz++) {
+        for (let gx = 0; gx < MAP_W; gx++) {
+          const val = mapAt(gx, gz);
+          const zKey = getZoneAtGrid(gx);
+          const wx = gx * CELL + CELL * 0.5;
+          const wz = gz * CELL + CELL * 0.5;
+
+          if (val === 1) {
+            dummy.position.set(wx, WALL_HEIGHT * 0.5, wz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.updateMatrix();
+            wallMatrices[zKey].push(dummy.matrix.clone());
+          } else {
+            dummy.position.set(wx, 0, wz);
+            dummy.rotation.set(-Math.PI / 2, 0, 0);
+            dummy.updateMatrix();
+            floorMatrices[zKey].push(dummy.matrix.clone());
+
+            dummy.position.set(wx, WALL_HEIGHT, wz);
+            dummy.rotation.set(Math.PI / 2, 0, 0);
+            dummy.updateMatrix();
+            ceilMatrices[zKey].push(dummy.matrix.clone());
+
+            if (val === 3) playerStartPos.set(wx, 1.65, wz);
+            else if (val === 2) addChest(wx, wz, zKey);
+
+            if ((gx + gz) % 5 === 0) {
+              const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+              for (let d = 0; d < 4; d++) {
+                const dx = dirs[d][0], dz = dirs[d][1];
+                if (mapAt(gx + dx, gz + dz) === 1) {
+                  torchData.push({
+                    x: wx + dx * (CELL * 0.44),
+                    y: 2.55,
+                    z: wz + dz * (CELL * 0.44),
+                    zone: zKey,
+                    hex: zKey === 'cold' ? 0x38b6ff : (zKey === 'ruins' ? 0x8f998f : 0xff9d2e),
+                  });
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const wallGeo = new THREE.BoxGeometry(CELL, WALL_HEIGHT, CELL);
+      const planeGeo = new THREE.PlaneGeometry(CELL, CELL);
+      ['warm', 'cold', 'ruins'].forEach((zKey) => {
+        if (wallMatrices[zKey].length) {
+          const im = new THREE.InstancedMesh(wallGeo, wallMats[zKey], wallMatrices[zKey].length);
+          for (let i = 0; i < wallMatrices[zKey].length; i++) im.setMatrixAt(i, wallMatrices[zKey][i]);
+          im.instanceMatrix.needsUpdate = true;
+          scene.add(im);
+        }
+        if (floorMatrices[zKey].length) {
+          const im = new THREE.InstancedMesh(planeGeo, floorMats[zKey], floorMatrices[zKey].length);
+          for (let i = 0; i < floorMatrices[zKey].length; i++) im.setMatrixAt(i, floorMatrices[zKey][i]);
+          im.instanceMatrix.needsUpdate = true;
+          scene.add(im);
+        }
+        if (ceilMatrices[zKey].length) {
+          const im = new THREE.InstancedMesh(planeGeo, ceilMats[zKey], ceilMatrices[zKey].length);
+          for (let i = 0; i < ceilMatrices[zKey].length; i++) im.setMatrixAt(i, ceilMatrices[zKey][i]);
+          im.instanceMatrix.needsUpdate = true;
+          scene.add(im);
+        }
+      });
+
+      // Все факелы (без PointLight) — один InstancedMesh для пламени и один для ручек
+      const flameGeo = new THREE.ConeGeometry(0.12, 0.34, 5);
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const flameInst = new THREE.InstancedMesh(flameGeo, flameMat, torchData.length);
+      const handleGeo = new THREE.BoxGeometry(0.08, 0.6, 0.08);
+      const handleMat = new THREE.MeshBasicMaterial({ color: 0x3b2414 });
+      const handleInst = new THREE.InstancedMesh(handleGeo, handleMat, torchData.length);
+      const tmpColor = new THREE.Color();
+
+      for (let i = 0; i < torchData.length; i++) {
+        const td = torchData[i];
+        dummy.position.set(td.x, td.y + 0.36, td.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        flameInst.setMatrixAt(i, dummy.matrix);
+        tmpColor.setHex(td.hex);
+        flameInst.setColorAt(i, tmpColor);
+
+        dummy.position.set(td.x, td.y, td.z);
+        dummy.updateMatrix();
+        handleInst.setMatrixAt(i, dummy.matrix);
+      }
+      flameInst.instanceMatrix.needsUpdate = true;
+      if (flameInst.instanceColor) flameInst.instanceColor.needsUpdate = true;
+      handleInst.instanceMatrix.needsUpdate = true;
+      scene.add(flameInst);
+      scene.add(handleInst);
+
+      function addChest(wx, wz, zone) {
+        const group = new THREE.Group();
+        group.position.set(wx, 0, wz);
+        const woodColor = zone === 'cold' ? 0x24384a : (zone === 'ruins' ? 0x2f332c : 0x52311a);
+        const ironColor = zone === 'cold' ? 0x88ccff : (zone === 'ruins' ? 0x8a998a : 0xd4a442);
+        const woodMat = new THREE.MeshLambertMaterial({ color: woodColor });
+        const ironMat = new THREE.MeshBasicMaterial({ color: ironColor });
+
+        const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.58, 0.72), woodMat);
+        base.position.y = 0.29;
+        group.add(base);
+        const band = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.08, 0.76), ironMat);
+        band.position.y = 0.46;
+        group.add(band);
+
+        const lidPivot = new THREE.Group();
+        lidPivot.position.set(0, 0.58, -0.36);
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.24, 0.76), woodMat);
+        lid.position.set(0, 0.12, 0.36);
+        lidPivot.add(lid);
+        group.add(lidPivot);
+
+        scene.add(group);
+        chests.push({ group, lidPivot, x: wx, z: wz, opened: false, openAnim: 0, zone });
+      }
+
+      // Небольшой облако пепла / пыли (всего 140 частиц)
+      const ashCount = 140;
+      const ashGeo = new THREE.BufferGeometry();
+      const ashPos = new Float32Array(ashCount * 3);
+      for (let i = 0; i < ashCount; i++) {
+        ashPos[i * 3] = Math.random() * MAP_W * CELL;
+        ashPos[i * 3 + 1] = Math.random() * WALL_HEIGHT;
+        ashPos[i * 3 + 2] = Math.random() * MAP_H * CELL;
+      }
+      ashGeo.setAttribute('position', new THREE.BufferAttribute(ashPos, 3));
+      const ashCloud = new THREE.Points(ashGeo, new THREE.PointsMaterial({ color: 0xaab0a8, size: 0.09, transparent: true, opacity: 0.48 }));
+      scene.add(ashCloud);
+
+      // ============================================================
+      // 5. АРСЕНАЛ: НАПИЛЬНИК → МОЛОТ → МЕЧ → КАТАНА → ОГНЕСТРЕЛ
+      // ============================================================
+      const WEAPONS = [
+        { id: 'file', name: 'НАПИЛЬНИК', damage: 30, swingPitch: 860, range: 4.1, cooldown: 0.25 },
+        { id: 'hammer', name: 'МОЛОТ', damage: 55, swingPitch: 520, range: 4.6, cooldown: 0.36 },
+        { id: 'sword', name: 'МЕЧ', damage: 150, swingPitch: 700, range: 5.0, cooldown: 0.3 },
+        { id: 'katana', name: 'КАТАНА', damage: 250, swingPitch: 1050, range: 5.4, cooldown: 0.22 },
+        { id: 'gun', name: 'ОГНЕСТРЕЛ', damage: 180, swingPitch: 300, range: 30, cooldown: 0.42 },
+      ];
+
+      const fileGroup = new THREE.Group();
+      const fileHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.026, 0.28, 6), new THREE.MeshLambertMaterial({ color: 0x6b3e1e }));
+      fileHandle.position.set(0, -0.18, 0);
+      fileGroup.add(fileHandle);
+      const fileBlade = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.62, 0.024), new THREE.MeshLambertMaterial({ map: createFileTex() }));
+      fileBlade.position.set(0, 0.3, 0);
+      fileGroup.add(fileBlade);
+      fileGroup.position.set(0.42, -0.32, -0.62);
+      fileGroup.rotation.set(0.18, -0.2, 0.14);
+      camera.add(fileGroup);
+
+      const hammerGroup = new THREE.Group();
+      const hShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.92, 6), new THREE.MeshLambertMaterial({ color: 0x3b2414 }));
+      hShaft.position.set(0, -0.1, 0);
+      hammerGroup.add(hShaft);
+      const hHead = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.18), new THREE.MeshLambertMaterial({ color: 0x757b82 }));
+      hHead.position.set(0, 0.38, 0);
+      hammerGroup.add(hHead);
+      const hRune = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.05), new THREE.MeshBasicMaterial({ color: 0xff9b2e }));
+      hRune.position.set(0, 0.38, 0);
+      hammerGroup.add(hRune);
+      hammerGroup.visible = false;
+      camera.add(hammerGroup);
+
+      const swordGroup = new THREE.Group();
+      const sGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, 0.28, 6), new THREE.MeshLambertMaterial({ color: 0x261a14 }));
+      sGrip.position.set(0, -0.18, 0);
+      swordGroup.add(sGrip);
+      const sGuard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.045, 0.055), new THREE.MeshBasicMaterial({ color: 0xd4aa4f }));
+      sGuard.position.set(0, -0.02, 0);
+      swordGroup.add(sGuard);
+      const sBlade = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.92, 0.018), new THREE.MeshLambertMaterial({ color: 0xc8d2dc }));
+      sBlade.position.set(0, 0.45, 0);
+      swordGroup.add(sBlade);
+      swordGroup.visible = false;
+      camera.add(swordGroup);
+
+      const katanaGroup = new THREE.Group();
+      const kGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.34, 6), new THREE.MeshLambertMaterial({ color: 0x161414 }));
+      kGrip.position.set(0, -0.22, 0);
+      katanaGroup.add(kGrip);
+      const kGuard = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.02, 10), new THREE.MeshBasicMaterial({ color: 0xb88f3a }));
+      kGuard.position.set(0, -0.04, 0);
+      katanaGroup.add(kGuard);
+      const kBlade = new THREE.Mesh(new THREE.BoxGeometry(0.042, 1.15, 0.012), new THREE.MeshLambertMaterial({ color: 0xe6f0fa, emissive: 0x1c2d3d }));
+      kBlade.position.set(0, 0.54, -0.02);
+      kBlade.rotation.x = -0.05;
+      katanaGroup.add(kBlade);
+      katanaGroup.visible = false;
+      camera.add(katanaGroup);
+
+      const gunGroup = new THREE.Group();
+      const gStock = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.72), new THREE.MeshLambertMaterial({ color: 0x4a2a14 }));
+      gStock.position.set(0, -0.05, 0.18);
+      gunGroup.add(gStock);
+      const gBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.046, 0.98, 8), new THREE.MeshLambertMaterial({ color: 0x3c4047 }));
+      gBarrel.rotation.x = Math.PI / 2;
+      gBarrel.position.set(0, 0.04, -0.26);
+      gunGroup.add(gBarrel);
+      const muzzleFlash = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.36, 6), new THREE.MeshBasicMaterial({ color: 0xffd255 }));
+      muzzleFlash.rotation.x = -Math.PI / 2;
+      muzzleFlash.position.set(0, 0.03, -0.92);
+      muzzleFlash.visible = false;
+      gunGroup.add(muzzleFlash);
+      gunGroup.position.set(0.38, -0.31, -0.58);
+      gunGroup.visible = false;
+      camera.add(gunGroup);
+
+      const weaponMeshes = { file: fileGroup, hammer: hammerGroup, sword: swordGroup, katana: katanaGroup, gun: gunGroup };
+      scene.add(camera);
+
+      // ============================================================
+      // 6. БОСС: КОНЬ-ЛОШАДЬ-МЕДВЕДЬ-СОБАКА (лёгкая геометрия)
+      // ============================================================
+      function createChimeraBoss() {
+        const root = new THREE.Group();
+        const bearFur = new THREE.MeshLambertMaterial({ color: 0x452b1c });
+        const horseCoat = new THREE.MeshLambertMaterial({ color: 0x6b3a22 });
+        const dogFur = new THREE.MeshLambertMaterial({ color: 0x8a5b32 });
+        const darkMane = new THREE.MeshLambertMaterial({ color: 0x1a120d });
+        const hoofMat = new THREE.MeshLambertMaterial({ color: 0x1c1a19 });
+        const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff1111 });
+        const fangMat = new THREE.MeshBasicMaterial({ color: 0xf5efe0 });
+
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.4, 2.3), bearFur);
+        torso.position.set(0, 1.7, 0);
+        root.add(torso);
+
+        const legs = [];
+        [-0.6, 0.6].forEach((lx) => {
+          const lg = new THREE.Group();
+          lg.position.set(lx, 1.28, -0.82);
+          const m = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.18, 0.45), bearFur);
+          m.position.y = -0.59;
+          lg.add(m);
+          const paw = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.22, 0.54), bearFur);
+          paw.position.set(0, -1.14, 0.14);
+          lg.add(paw);
+          for (let c = -1; c <= 1; c++) {
+            const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 4), fangMat);
+            claw.rotation.x = Math.PI / 2;
+            claw.position.set(c * 0.14, -1.16, 0.45);
+            lg.add(claw);
+          }
+          root.add(lg);
+          legs.push(lg);
+        });
+
+        [-0.56, 0.56].forEach((lx) => {
+          const lg = new THREE.Group();
+          lg.position.set(lx, 1.42, 0.82);
+          const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.32, 0.32), horseCoat);
+          m.position.y = -0.64;
+          lg.add(m);
+          const hoof = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.38), hoofMat);
+          hoof.position.set(0, -1.28, 0.04);
+          lg.add(hoof);
+          root.add(lg);
+          legs.push(lg);
+        });
+
+        const neck = new THREE.Group();
+        neck.position.set(0, 2.1, 0.96);
+        neck.rotation.x = 0.48;
+        const neckMesh = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.45, 0.78), horseCoat);
+        neckMesh.position.y = 0.68;
+        neck.add(neckMesh);
+        for (let m = 0; m < 4; m++) {
+          const tuft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.34, 0.45), darkMane);
+          tuft.position.set(0, 0.28 + m * 0.32, -0.4);
+          neck.add(tuft);
+        }
+
+        const headGroup = new THREE.Group();
+        headGroup.position.set(0, 1.46, 0.1);
+        headGroup.rotation.x = -0.35;
+        headGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.64, 0.88), horseCoat));
+        const snout = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.38, 0.98), dogFur);
+        snout.position.set(0, -0.1, 0.72);
+        headGroup.add(snout);
+        [-0.26, 0.26].forEach((ex) => {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.5, 4), dogFur);
+          ear.position.set(ex, 0.5, -0.12);
+          ear.rotation.z = ex < 0 ? 0.25 : -0.25;
+          headGroup.add(ear);
+          const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.14), eyeMat);
+          eye.position.set(ex * 0.88, 0.17, 0.42);
+          headGroup.add(eye);
+        });
+        [-0.15, 0.15].forEach((fx) => {
+          const fang = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.26, 4), fangMat);
+          fang.rotation.x = Math.PI;
+          fang.position.set(fx, -0.33, 0.98);
+          headGroup.add(fang);
+        });
+        neck.add(headGroup);
+        root.add(neck);
+
+        const tailGroup = new THREE.Group();
+        tailGroup.position.set(0, 2.05, -1.12);
+        const tailMesh = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.28, 5), dogFur);
+        tailMesh.rotation.x = -Math.PI * 0.65;
+        tailMesh.position.set(0, 0.38, -0.48);
+        tailGroup.add(tailMesh);
+        root.add(tailGroup);
+
+        return { root, legs, tailGroup, hitMaterials: [bearFur, horseCoat, dogFur] };
+      }
+
+      const chimera = createChimeraBoss();
+      chimera.root.visible = false;
+      scene.add(chimera.root);
+
+      // ============================================================
+      // 7. СОСТОЯНИЕ, ПРЕАЛЛОЦИРОВАННЫЕ ВЕКТОРЫ, ЛОГИКА
+      // ============================================================
+      const LORE_NOTES = [
+        { title: 'Последний спуск', author: 'Неизвестный исследователь', text: `Я нашёл вход. Местные рассказывали о подземелье, где король спрятал свои сокровища.
+
+Дверь была открыта, хотя замок не трогали сотни лет. Внутри холодно. Из глубины донеслось ржание. Но почему-то мне кажется, что это была собака.` },
+        { title: 'Правила крипты', author: 'Безымянный стражник', text: `Если ты читаешь это, значит, ты тоже оказался здесь.
+
+Первое: никогда не стой посреди коридора. Второе: не доверяй тишине. Третье: если услышишь одновременно лай, ржание и рычание — уходи. Не пытайся понять, откуда идут звуки. Оно уже рядом.` },
+        { title: 'Содержимое сундуков', author: 'Королевский кладовщик', text: `Сегодня снова появились сундуки. Мы выносили их из хранилища неделю назад, но каждое утро они возвращаются.
+
+Внутри оружие, золото, иногда еда. А иногда — вещи людей, которых никто не помнит. Я больше не буду их открывать.` },
+        { title: 'Четыре души', author: 'Придворный алхимик', text: `Король приказал создать бессмертного стража. Для этого мы должны объединить четыре души.
+
+Конь даст ему силу. Лошадь даст жизненную энергию. Медведь даст ярость. Собака даст верность.
+
+Я лишь надеюсь, что король понимает: верность невозможно приказать.` },
+        { title: 'Первое пробуждение', author: 'Помощник алхимика', text: `Сегодня существо впервые открыло глаза. Оно смотрело на нас около минуты, а затем издало четыре звука. Сначала заржало, потом протяжно застонало, зарычало и наконец залаяло.
+
+Главный алхимик назвал результат успешным. Я считаю, что нам всем конец.` },
+        { title: 'Ошибка', author: 'Главный алхимик', text: `Мы ошиблись. Четыре души не объединились — они борются друг с другом внутри одного тела. Иногда оно ведёт себя как конь, иногда как собака, иногда как медведь.
+
+Но хуже всего то, что оно начало говорить. Оно повторяет одну фразу: «ГДЕ МОЯ ЧЕТВЁРТАЯ НОГА?»` },
+        { title: 'Королевский приказ', author: 'Король Вальдхейма', text: `Приказываю навсегда запечатать нижние этажи. Все участники эксперимента должны остаться внутри. Сокровища и оружие оставить в сундуках. Существо должно охранять их до скончания времён.
+
+Никто не должен узнать о случившемся. Особенно мой народ. Я не потеряю трон из-за какой-то собаки с копытами.` },
+        { title: 'Оно не спит', author: 'Последний выживший стражник', text: `Прошло девятнадцать дней. Я перестал считать часы. Оно ходит по коридорам каждую ночь. Иногда я вижу силуэт в конце прохода, иногда слышу, как оно скребёт стены.
+
+Вчера оно остановилось возле моей двери. Я услышал человеческий голос: «ХОРОШИЙ ПЁС». А потом оно засмеялось.` },
+        { title: 'Секрет сундуков', author: 'Неизвестный узник', text: `Теперь я понял. Сундуки не появляются сами. Они возникают там, где существо проходило совсем недавно.
+
+Оружие принадлежало тем, кто пытался его остановить. А записки — тем, кто не смог выбраться. Крипта хранит не сокровища. Она хранит память.` },
+        { title: 'Пятая душа', author: 'Главный алхимик', text: `Я должен признаться. В ритуале было не четыре души. Я добавил пятую — человеческую, чтобы существо обрело разум.
+
+Король хотел послушного стража. Я думал, что человеческая душа поможет ему понимать приказы. Но я не сказал королю, чью именно душу использовал. Его собственную.` },
+        { title: 'Отец', author: 'Почерк не установлен', text: `Я помню поля. Я помню лес. Я помню человека, который обещал, что мы будем вместе навсегда. Он назвал меня своим лучшим другом.
+
+Потом он запер меня здесь. Я больше не помню, кем был. Я только помню приказ: охранять сокровища.
+
+Хороший пёс. Хороший конь. Хороший медведь. Хорошая… лошадь?` },
+        { title: 'Последний сундук', author: 'Неизвестный исследователь', text: `Я нашёл все записи. Теперь знаю, что это за место и кто ходит по коридорам. Но я не понимаю одного.
+
+Если король стал этим существом… кто тогда сидит на троне?
+
+Я слышу шаги. Кто-то спускается по лестнице. Кажется, он принёс ещё один сундук. На нём написано моё имя.` }
+      ];
+      const SECRET_NOTE = { title: 'Пятый зверь', author: 'Неизвестен · Запись вне архива', text: `Вы думали, что это король? Что это эксперимент? Что четыре зверя объединились случайно?
+
+Нет. Существо всегда было здесь. Король не создавал его. Алхимики лишь дали ему имя.
+
+И теперь, когда ты прочитал все записки, оно знает, что ты знаешь.
+
+ОНО УЖЕ ИДЁТ.` };
+      const foundLore = new Set();
+      let loreModalMode = 'note';
+      let resumeAfterLore = false;
+
+      const state = {
+        playing: false,
+        dead: false,
+        hp: 100,
+        maxHp: 100,
+        timeSinceDamage: 99,
+        isRegenerating: false,
+        stamina: 100,
+        exhausted: false,
+        souls: 0,
+        chestsOpened: 0,
+        weaponIndex: 0,
+        gunFlashTimer: 0,
+        currentZone: 'warm',
+        yaw: -Math.PI / 2,
+        pitch: 0,
+        keys: {},
+        dragging: false,
+        lastMouseX: 0,
+        lastMouseY: 0,
+        swingTimer: 0,
+        swingCooldown: 0,
+        dodgeTimer: 0,
+        dodgeCooldown: 0,
+        dodgeDir: new THREE.Vector3(),
+        shakeTime: 0,
+        shakeIntensity: 0,
+        bossTimer: 12 + Math.random() * 10,
+        bossActive: false,
+        bossStealth: true,
+        bossLevel: 1,
+        bossHp: 320,
+        bossMaxHp: 320,
+        bossPath: [],
+        bossPathTimer: 0,
+        bossAttackCooldown: 1.0,
+        bossDashCount: 0,
+        bossDashTelegraph: 0,
+        bossDashTimer: 0,
+        bossDashCooldown: 4.5,
+        bossLeapTimer: 0,
+        bossLeapCooldown: 7.0,
+        bossFlashTimer: 0,
+      };
+
+      // Преаллоцированные объекты (без GC в animate)
+      const vecForward = new THREE.Vector3();
+      const vecRight = new THREE.Vector3();
+      const vecMove = new THREE.Vector3();
+      const vecStep = new THREE.Vector3();
+      const vecToBoss = new THREE.Vector3();
+      const vecTmp = new THREE.Vector3();
+
+      function getCurrentWeapon() { return WEAPONS[state.weaponIndex]; }
+      function equipWeapon(index) {
+        state.weaponIndex = index;
+        const w = getCurrentWeapon();
+        Object.keys(weaponMeshes).forEach((k) => { weaponMeshes[k].visible = (k === w.id); });
+        weaponNameEl.textContent = w.name;
+        weaponDmgEl.textContent = `УРОН: ${w.damage}`;
+      }
+
+      function getBossStats(level) {
+        if (level === 1) return { hp: 320, speed: 3.9, damage: 12, dashes: 0, hasLeap: false };
+        if (level === 2) return { hp: 520, speed: 4.8, damage: 18, dashes: 1, hasLeap: false };
+        return { hp: 900 + (level - 3) * 280, speed: 5.7 + (level - 3) * 0.4, damage: 28 + (level - 3) * 4, dashes: 2, hasLeap: true };
+      }
+
+      const hudEl = document.getElementById('hud');
+      const fpsEl = document.getElementById('fps-counter');
+      const zoneNameEl = document.getElementById('zone-name');
+      const weaponNameEl = document.getElementById('weapon-name');
+      const weaponDmgEl = document.getElementById('weapon-dmg');
+      const musicToggleBtn = document.getElementById('music-toggle');
+      const hpFill = document.getElementById('hp-fill');
+      const hpText = document.getElementById('hp-text');
+      const regenIndicator = document.getElementById('regen-indicator');
+      const staminaFill = document.getElementById('stamina-fill');
+      const staminaText = document.getElementById('stamina-text');
+      const staminaState = document.getElementById('stamina-state');
+      const soulsCount = document.getElementById('souls-count');
+      const chestsCount = document.getElementById('chests-count');
+      const interactPrompt = document.getElementById('interact-prompt');
+      const toastEl = document.getElementById('toast-message');
+      const bossHud = document.getElementById('boss-hud');
+      const bossSub = document.getElementById('boss-sub');
+      const bossHpFill = document.getElementById('boss-hp-fill');
+      const damageFlash = document.getElementById('damage-flash');
+      const bossAuraFlash = document.getElementById('boss-aura-flash');
+      const screamerOverlay = document.getElementById('screamer-overlay');
+      const minimapCanvas = document.getElementById('minimap');
+      const mmCtx = minimapCanvas.getContext('2d');
+
+      let toastTimeout = null;
+      function showToast(text, duration = 2400) {
+        toastEl.textContent = text;
+        toastEl.style.opacity = '1';
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => (toastEl.style.opacity = '0'), duration);
+      }
+
+      function addCameraShake(intensity, duration) {
+        state.shakeIntensity = Math.max(state.shakeIntensity, intensity);
+        state.shakeTime = Math.max(state.shakeTime, duration);
+      }
+
+      function triggerScreamer() {
+        screamerOverlay.classList.remove('active');
+        void screamerOverlay.offsetWidth;
+        screamerOverlay.classList.add('active');
+        setTimeout(() => screamerOverlay.classList.remove('active'), 460);
+      }
+
+      const burstGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+      function spawnBurstParticles(pos, color, count = 12, speed = 5.0) {
+        const mat = new THREE.MeshBasicMaterial({ color });
+        for (let i = 0; i < count; i++) {
+          const mesh = new THREE.Mesh(burstGeo, mat);
+          mesh.position.copy(pos);
+          const vel = new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 1.4, (Math.random() - 0.5) * 2).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.7));
+          scene.add(mesh);
+          fxParticles.push({ mesh, vel, life: 0.4 + Math.random() * 0.35 });
+        }
+      }
+
+      function spawnShockwave(x, z) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.4, 0.85, 24),
+          new THREE.MeshBasicMaterial({ color: 0xff3b1a, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(x, 0.08, z);
+        scene.add(ring);
+        shockwaves.push({ mesh: ring, radius: 0.8, life: 0.6, hitPlayer: false });
+      }
+
+      function revealBoss() {
+        if (!state.bossStealth) return;
+        state.bossStealth = false;
+        bossHud.style.display = 'block';
+        bossSub.textContent = `УРОВЕНЬ ${state.bossLevel}`;
+        bossAuraFlash.style.opacity = '1';
+        setTimeout(() => (bossAuraFlash.style.opacity = '0'), 800);
+        triggerScreamer();
+        addCameraShake(0.45, 1.0);
+        sound.playBossSpawnHorror();
+        sound.setMusicMode('boss');
+      }
+
+      function spawnBoss() {
+        if (state.bossActive || state.dead) return;
+        const stats = getBossStats(state.bossLevel);
+        state.bossActive = true;
+        state.bossStealth = true;
+        state.bossMaxHp = stats.hp;
+        state.bossHp = stats.hp;
+        state.bossAttackCooldown = 1.0;
+        state.bossDashCooldown = 4.0;
+        state.bossLeapCooldown = 6.5;
+        state.bossDashCount = 0;
+        state.bossDashTelegraph = 0;
+        state.bossDashTimer = 0;
+        state.bossLeapTimer = 0;
+        state.bossPath = [];
+        state.bossPathTimer = 0;
+
+        const pgx = Math.floor(camera.position.x / CELL);
+        const pgz = Math.floor(camera.position.z / CELL);
+        let sx = 0, sz = 0, found = false;
+        for (let i = 0; i < 120; i++) {
+          const gx = 1 + ((Math.random() * (MAP_W - 2)) | 0);
+          const gz = 1 + ((Math.random() * (MAP_H - 2)) | 0);
+          if (mapAt(gx, gz) === 1) continue;
+          const td = Math.hypot(gx - pgx, gz - pgz);
+          const wx = gx * CELL + CELL * 0.5;
+          const wz = gz * CELL + CELL * 0.5;
+          if (td >= 8 && td <= 16 && !hasLineOfSight(camera.position.x, camera.position.z, wx, wz)) {
+            sx = wx; sz = wz; found = true; break;
+          }
+        }
+        if (!found) {
+          sx = camera.position.x - Math.sin(state.yaw) * 14;
+          sz = camera.position.z - Math.cos(state.yaw) * 14;
+        }
+        chimera.root.position.set(sx, 0, sz);
+        chimera.root.visible = true;
+        bossHud.style.display = 'none';
+      }
+
+      function defeatBoss() {
+        state.bossActive = false;
+        state.bossStealth = true;
+        state.bossPath = [];
+        const reward = 250 * state.bossLevel;
+        state.souls += reward;
+        state.bossLevel += 1;
+        state.bossTimer = 14 + Math.random() * 12;
+        vecTmp.copy(chimera.root.position).setY(1.8);
+        spawnBurstParticles(vecTmp, 0xff4422, 22, 7.0);
+        chimera.root.visible = false;
+        bossHud.style.display = 'none';
+        addCameraShake(0.32, 0.6);
+        sound.playVictory();
+        sound.setMusicMode('calm');
+        showToast(`ПОВЕРЖЕН! +${reward} ДУШ`, 3200);
+        updateHUD();
+      }
+
+      function openNearestChest() {
+        for (let i = 0; i < chests.length; i++) {
+          const ch = chests[i];
+          if (ch.opened) continue;
+          if (Math.hypot(ch.x - camera.position.x, ch.z - camera.position.z) < 2.9) {
+            ch.opened = true;
+            state.chestsOpened += 1;
+            const soulsGain = 40 + ((Math.random() * 45) | 0);
+            state.souls += soulsGain;
+            state.hp = Math.min(state.maxHp, state.hp + 30);
+            vecTmp.set(ch.x, 0.9, ch.z);
+            spawnBurstParticles(vecTmp, 0xffcc44, 12, 4.0);
+            sound.playChestOpen();
+            grantLoreNote();
+
+            if (state.chestsOpened >= chests.length) {
+              equipWeapon(4);
+              sound.playWeaponUnlock();
+              showToast('ПОЛУЧЕНО: ОГНЕСТРЕЛ (180 УРОНА)!', 3800);
+            } else if (state.weaponIndex < 3) {
+              const remWeapons = 3 - state.weaponIndex;
+              const remChests = chests.length - state.chestsOpened;
+              if ((remChests + 1) <= remWeapons || Math.random() < 0.30) {
+                equipWeapon(state.weaponIndex + 1);
+                sound.playWeaponUnlock();
+                const w = getCurrentWeapon();
+                showToast(`НОВОЕ ОРУЖИЕ: ${w.name} (${w.damage} УРОНА)!`, 3400);
+              } else {
+                showToast(`+${soulsGain} ДУШ  •  +30 HP`, 2000);
+              }
+            } else {
+              showToast(`+${soulsGain} ДУШ  •  +30 HP`, 2000);
+            }
+            updateHUD();
+            return;
+          }
+        }
+      }
+
+      function performDodge() {
+        if (!state.playing || state.dead || state.dodgeCooldown > 0 || state.exhausted || state.stamina < 25) return;
+        state.stamina = Math.max(0, state.stamina - 25);
+        if (state.stamina <= 0) state.exhausted = true;
+        state.dodgeTimer = 0.24;
+        state.dodgeCooldown = 0.55;
+        vecForward.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+        vecRight.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+        state.dodgeDir.set(0, 0, 0);
+        if (state.keys['KeyW'] || state.keys['ArrowUp']) state.dodgeDir.add(vecForward);
+        if (state.keys['KeyS'] || state.keys['ArrowDown']) state.dodgeDir.sub(vecForward);
+        if (state.keys['KeyD']) state.dodgeDir.add(vecRight);
+        if (state.keys['KeyA']) state.dodgeDir.sub(vecRight);
+        if (state.dodgeDir.lengthSq() === 0) state.dodgeDir.sub(vecForward);
+        state.dodgeDir.normalize();
+        sound.playDodge();
+      }
+
+      function performAttack() {
+        if (!state.playing || state.dead || state.swingCooldown > 0) return;
+        const w = getCurrentWeapon();
+
+        if (w.id === 'gun') {
+          state.swingTimer = 0.22;
+          state.swingCooldown = w.cooldown;
+          state.gunFlashTimer = 0.08;
+          muzzleFlash.visible = true;
+          addCameraShake(0.2, 0.14);
+          sound.playGunshot();
+          if (state.bossActive) {
+            vecToBoss.set(chimera.root.position.x - camera.position.x, 0, chimera.root.position.z - camera.position.z);
+            const dist = vecToBoss.length();
+            vecForward.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+            if (dist < w.range && vecForward.dot(vecToBoss.normalize()) > 0.88 && hasLineOfSight(camera.position.x, camera.position.z, chimera.root.position.x, chimera.root.position.z)) {
+              if (state.bossStealth) revealBoss();
+              state.bossHp = Math.max(0, state.bossHp - w.damage);
+              state.bossFlashTimer = 0.12;
+              sound.playHit(true);
+              vecTmp.copy(chimera.root.position).setY(1.8);
+              spawnBurstParticles(vecTmp, 0xffaa22, 12, 5.5);
+              if (state.bossHp <= 0) defeatBoss();
+            }
+          }
+          return;
+        }
+
+        if (state.exhausted || state.stamina < 12) return;
+        state.stamina = Math.max(0, state.stamina - 12);
+        if (state.stamina <= 0) state.exhausted = true;
+        state.swingTimer = 0.24;
+        state.swingCooldown = w.cooldown;
+        sound.playSwing(w.swingPitch);
+
+        if (state.bossActive) {
+          vecToBoss.set(chimera.root.position.x - camera.position.x, 0, chimera.root.position.z - camera.position.z);
+          const dist = vecToBoss.length();
+          vecForward.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+          if (dist < w.range && (dist < 0.1 || vecForward.dot(vecToBoss.normalize()) > 0.42)) {
+            if (state.bossStealth) revealBoss();
+            state.bossHp = Math.max(0, state.bossHp - w.damage);
+            state.bossFlashTimer = 0.12;
+            addCameraShake(0.14, 0.12);
+            sound.playHit(w.damage >= 55);
+            vecTmp.copy(chimera.root.position).setY(1.8);
+            spawnBurstParticles(vecTmp, 0xff2a1a, 10, 4.8);
+            if (state.bossHp <= 0) defeatBoss();
+          }
+        }
+      }
+
+      function damagePlayer(amount) {
+        if (state.dead || state.dodgeTimer > 0) return;
+        if (state.bossActive && state.bossStealth) revealBoss();
+        state.hp = Math.max(0, state.hp - amount);
+        state.timeSinceDamage = 0;
+        state.isRegenerating = false;
+        damageFlash.style.opacity = '1';
+        setTimeout(() => (damageFlash.style.opacity = '0'), 160);
+        addCameraShake(0.28, 0.24);
+        sound.playHit(false);
+        updateHUD();
+        if (state.hp <= 0) {
+          state.dead = true;
+          state.playing = false;
+          sound.setMusicMode('calm');
+          if (document.pointerLockElement) document.exitPointerLock();
+          document.getElementById('death-stats').textContent = `Душ собрано: ${state.souls} • Сундуков: ${state.chestsOpened}/${chests.length}`;
+          document.getElementById('death-screen').style.display = 'flex';
+        }
+      }
+
+      const loreModal = document.getElementById('lore-modal');
+      const loreTitleEl = document.getElementById('lore-title');
+      const loreAuthorEl = document.getElementById('lore-author');
+      const loreTextEl = document.getElementById('lore-text');
+      const loreListEl = document.getElementById('lore-list');
+      const loreCounterEl = document.getElementById('lore-counter');
+      function updateLoreCounter() { loreCounterEl.textContent = `${foundLore.size}/12`; }
+      function closeLore() {
+        if (!loreModal.classList.contains('active')) return;
+        loreModal.classList.remove('active');
+        loreListEl.style.display = 'none';
+        loreTextEl.style.display = 'block';
+        if (resumeAfterLore && !state.dead) {
+          state.playing = true;
+          renderer.domElement.requestPointerLock?.();
+        }
+        resumeAfterLore = false;
+      }
+      function showLore(note, journal = false) {
+        if (!loreModal.classList.contains('active')) {
+          resumeAfterLore = state.playing;
+          if (resumeAfterLore) {
+            state.playing = false;
+            if (document.pointerLockElement) document.exitPointerLock();
+          }
+        }
+        loreModalMode = journal ? 'journal' : 'note';
+        loreTitleEl.textContent = journal ? 'НАЙДЕННЫЕ СВИДЕТЕЛЬСТВА' : note.title;
+        loreAuthorEl.textContent = journal ? `Собрано записок: ${foundLore.size} из 12` : `Автор: ${note.author}`;
+        loreTextEl.style.display = journal ? 'none' : 'block';
+        loreListEl.style.display = journal ? 'grid' : 'none';
+        loreTextEl.textContent = journal ? '' : note.text;
+        loreListEl.innerHTML = '';
+        if (journal) {
+          LORE_NOTES.forEach((entry, index) => {
+            const item = document.createElement('div'); item.className = 'lore-entry';
+            if (foundLore.has(index)) {
+              const title = document.createElement('strong'); title.textContent = entry.title;
+              const author = document.createElement('span'); author.textContent = entry.author;
+              item.append(title, author);
+            } else {
+              const title = document.createElement('strong'); title.textContent = 'ЗАПИСЬ УТРАЧЕНА';
+              const author = document.createElement('span'); author.textContent = 'Свидетельство ещё не найдено';
+              item.append(title, author);
+            }
+            loreListEl.appendChild(item);
+          });
+          if (foundLore.size === LORE_NOTES.length) {
+            const item = document.createElement('div'); item.className = 'lore-entry';
+            const title = document.createElement('strong'); title.textContent = 'ОТКРЫТА СЕКРЕТНАЯ ЗАПИСЬ';
+            const author = document.createElement('span'); author.textContent = SECRET_NOTE.title;
+            item.append(title, author);
+            item.style.cursor = 'pointer';
+            item.title = 'Открыть секретное свидетельство';
+            item.addEventListener('click', () => showLore(SECRET_NOTE, false));
+            loreListEl.appendChild(item);
+          }
+        }
+        loreModal.classList.add('active');
+      }
+      function grantLoreNote() {
+        const remaining = LORE_NOTES.map((_, i) => i).filter(i => !foundLore.has(i));
+        if (!remaining.length) return;
+        const unopened = chests.length - state.chestsOpened;
+        if (Math.random() > 0.72 && unopened >= remaining.length) return;
+        const index = remaining[(Math.random() * remaining.length) | 0];
+        foundLore.add(index);
+        updateLoreCounter();
+        showToast(`НАЙДЕНА ЗАПИСКА: ${LORE_NOTES[index].title}`, 3000);
+        showLore(LORE_NOTES[index]);
+        if (foundLore.size === LORE_NOTES.length) showToast('АРХИВ СОБРАН. ОТКРЫТА ТАЙНАЯ ЗАПИСЬ [J]', 4200);
+      }
+
+      function updateHUD() {
+        hpFill.style.width = `${(state.hp / state.maxHp) * 100}%`;
+        hpText.textContent = `${Math.ceil(state.hp)} / ${state.maxHp}`;
+        hpFill.classList.toggle('regenerating', state.isRegenerating);
+        regenIndicator.classList.toggle('active', state.isRegenerating);
+        staminaFill.style.width = `${state.stamina}%`;
+        staminaText.textContent = `${Math.round(state.stamina)}%`;
+        staminaFill.classList.toggle('exhausted', state.exhausted);
+        staminaState.classList.toggle('active', state.exhausted);
+        soulsCount.textContent = state.souls;
+        chestsCount.textContent = `${state.chestsOpened}/${chests.length}`;
+        if (state.bossActive && !state.bossStealth) {
+          bossHpFill.style.width = `${(state.bossHp / state.bossMaxHp) * 100}%`;
+        }
+      }
+
+      function drawMinimap() {
+        const w = minimapCanvas.width, cellPx = w / MAP_W;
+        mmCtx.fillStyle = '#090707';
+        mmCtx.fillRect(0, 0, w, w);
+        for (let gz = 0; gz < MAP_H; gz++) {
+          for (let gx = 0; gx < MAP_W; gx++) {
+            const z = getZoneAtGrid(gx);
+            if (MAP[gz * MAP_W + gx] === 1) {
+              mmCtx.fillStyle = z === 'cold' ? '#1c3245' : (z === 'ruins' ? '#242924' : '#332922');
+            } else {
+              mmCtx.fillStyle = z === 'cold' ? '#0a1824' : (z === 'ruins' ? '#111411' : '#14100e');
+            }
+            mmCtx.fillRect(gx * cellPx, gz * cellPx, cellPx, cellPx);
+          }
+        }
+        for (let i = 0; i < chests.length; i++) {
+          const ch = chests[i];
+          if (ch.opened) continue;
+          mmCtx.fillStyle = ch.zone === 'cold' ? '#66d9ff' : (ch.zone === 'ruins' ? '#a5d49c' : '#f0c050');
+          mmCtx.fillRect((ch.x / CELL) * cellPx - 1.5, (ch.z / CELL) * cellPx - 1.5, 3, 3);
+        }
+        if (state.bossActive && !state.bossStealth) {
+          mmCtx.fillStyle = '#ff2a1a';
+          mmCtx.beginPath();
+          mmCtx.arc((chimera.root.position.x / CELL) * cellPx, (chimera.root.position.z / CELL) * cellPx, 3.2, 0, Math.PI * 2);
+          mmCtx.fill();
+        }
+        mmCtx.fillStyle = '#5ee69c';
+        mmCtx.beginPath();
+        mmCtx.arc((camera.position.x / CELL) * cellPx, (camera.position.z / CELL) * cellPx, 2.6, 0, Math.PI * 2);
+        mmCtx.fill();
+      }
+
+      function toggleMusic() {
+        sound.init();
+        musicToggleBtn.textContent = sound.toggleMute() ? 'МУЗЫКА: ВЫКЛ [M]' : 'МУЗЫКА: ВКЛ [M]';
+      }
+      musicToggleBtn.addEventListener('click', toggleMusic);
+      document.getElementById('lore-journal-btn').addEventListener('click', () => showLore(null, true));
+      document.getElementById('lore-close').addEventListener('click', closeLore);
+
+      window.addEventListener('keydown', (e) => {
+        state.keys[e.code] = true;
+        if (e.code === 'Space') { e.preventDefault(); performDodge(); }
+        if (e.code === 'KeyE') openNearestChest();
+        if (e.code === 'KeyM') toggleMusic();
+        if (e.code === 'KeyJ' && state.playing) showLore(null, true);
+        if (e.code === 'Escape' && loreModal.classList.contains('active')) closeLore();
+      });
+      window.addEventListener('keyup', (e) => (state.keys[e.code] = false));
+      renderer.domElement.addEventListener('mousedown', (e) => {
+        if (!state.playing || state.dead) return;
+        sound.init();
+        if (document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.();
+        if (e.button === 0) performAttack();
+        state.dragging = true;
+        state.lastMouseX = e.clientX;
+        state.lastMouseY = e.clientY;
+      });
+      window.addEventListener('mouseup', () => (state.dragging = false));
+      window.addEventListener('mousemove', (e) => {
+        if (!state.playing || state.dead) return;
+        if (document.pointerLockElement === renderer.domElement) {
+          state.yaw -= e.movementX * 0.0024;
+          state.pitch = Math.max(-0.55, Math.min(0.55, state.pitch - e.movementY * 0.0022));
+        } else if (state.dragging) {
+          state.yaw -= (e.clientX - state.lastMouseX) * 0.004;
+          state.pitch = Math.max(-0.55, Math.min(0.55, state.pitch - (e.clientY - state.lastMouseY) * 0.003));
+          state.lastMouseX = e.clientX;
+          state.lastMouseY = e.clientY;
+        }
+      });
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      function startGame() {
+        loreModal.classList.remove('active');
+        sound.init();
+        sound.setMusicMode('calm');
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('death-screen').style.display = 'none';
+        hudEl.style.display = 'block';
+        state.playing = true;
+        state.dead = false;
+        state.hp = state.maxHp;
+        state.timeSinceDamage = 99;
+        state.isRegenerating = false;
+        state.stamina = 100;
+        state.exhausted = false;
+        equipWeapon(0);
+        camera.position.copy(playerStartPos);
+        state.yaw = -Math.PI / 2;
+        state.pitch = 0;
+        renderer.domElement.requestPointerLock?.();
+        updateHUD();
+        drawMinimap();
+      }
+
+      document.getElementById('start-btn').addEventListener('click', startGame);
+      document.getElementById('restart-btn').addEventListener('click', () => {
+        state.souls = 0;
+        state.chestsOpened = 0;
+        foundLore.clear();
+        updateLoreCounter();
+        state.bossLevel = 1;
+        state.bossActive = false;
+        state.bossStealth = true;
+        state.bossPath = [];
+        state.bossTimer = 12 + Math.random() * 10;
+        chimera.root.visible = false;
+        bossHud.style.display = 'none';
+        chests.forEach((c) => { c.opened = false; c.openAnim = 0; c.lidPivot.rotation.x = 0; });
+        startGame();
+      });
+
+      function moveBossTowards(tx, tz, speed, dt) {
+        const dx = tx - chimera.root.position.x;
+        const dz = tz - chimera.root.position.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.05) return;
+        const nx = dx / len, nz = dz / len;
+        const nextX = chimera.root.position.x + nx * speed * dt;
+        const nextZ = chimera.root.position.z + nz * speed * dt;
+        if (!isWallAt(nextX, chimera.root.position.z, 0.72)) chimera.root.position.x = nextX;
+        if (!isWallAt(chimera.root.position.x, nextZ, 0.72)) chimera.root.position.z = nextZ;
+        let diff = Math.atan2(nx, nz) - chimera.root.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        chimera.root.rotation.y += diff * Math.min(1, dt * 8);
+      }
+
+      // Перенос пула из 4 PointLight к ближайшим факелам
+      let torchPoolTimer = 0;
+      const closestIdx = [-1, -1, -1, -1];
+      const closestDist = [1e9, 1e9, 1e9, 1e9];
+      function updateTorchLightPool() {
+        closestDist[0] = closestDist[1] = closestDist[2] = closestDist[3] = 1e9;
+        closestIdx[0] = closestIdx[1] = closestIdx[2] = closestIdx[3] = -1;
+        const px = camera.position.x, pz = camera.position.z;
+        for (let i = 0; i < torchData.length; i++) {
+          const td = torchData[i];
+          const d = (td.x - px) * (td.x - px) + (td.z - pz) * (td.z - pz);
+          if (d < closestDist[3]) {
+            let pos = 3;
+            while (pos > 0 && d < closestDist[pos - 1]) {
+              closestDist[pos] = closestDist[pos - 1];
+              closestIdx[pos] = closestIdx[pos - 1];
+              pos--;
+            }
+            closestDist[pos] = d;
+            closestIdx[pos] = i;
+          }
+        }
+        const bossRev = state.bossActive && !state.bossStealth;
+        for (let k = 0; k < 4; k++) {
+          const ti = closestIdx[k];
+          if (ti >= 0) {
+            const td = torchData[ti];
+            torchLightPool[k].position.set(td.x, td.y + 0.4, td.z);
+            torchLightPool[k].color.setHex(bossRev ? 0xff2a10 : td.hex);
+            torchLightPool[k].intensity = 1.45;
+          }
+        }
+      }
+
+      const clock = new THREE.Clock();
+      let headBob = 0;
+      let minimapTimer = 0;
+      let hudTimer = 0;
+      let fpsFrames = 0;
+      let fpsAccum = 0;
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, clock.getDelta());
+
+        fpsFrames++;
+        fpsAccum += dt;
+        if (fpsAccum >= 0.5) {
+          fpsEl.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+          fpsFrames = 0;
+          fpsAccum = 0;
+        }
+
+        // Частицы пепла
+        const ashArr = ashGeo.attributes.position.array;
+        for (let i = 0; i < ashCount; i++) {
+          ashArr[i * 3 + 1] -= dt * 0.42;
+          if (ashArr[i * 3 + 1] < 0) ashArr[i * 3 + 1] = WALL_HEIGHT;
+        }
+        ashGeo.attributes.position.needsUpdate = true;
+
+        for (let i = fxParticles.length - 1; i >= 0; i--) {
+          const p = fxParticles[i];
+          p.life -= dt;
+          p.vel.y -= 9.0 * dt;
+          p.mesh.position.addScaledVector(p.vel, dt);
+          if (p.life <= 0) { scene.remove(p.mesh); fxParticles.splice(i, 1); }
+        }
+
+        for (let i = shockwaves.length - 1; i >= 0; i--) {
+          const sw = shockwaves[i];
+          sw.life -= dt;
+          sw.radius += dt * 12.0;
+          sw.mesh.scale.set(sw.radius, sw.radius, 1);
+          sw.mesh.material.opacity = Math.max(0, sw.life / 0.6);
+          if (!sw.hitPlayer && Math.abs(Math.hypot(camera.position.x - sw.mesh.position.x, camera.position.z - sw.mesh.position.z) - sw.radius) < 1.1) {
+            sw.hitPlayer = true;
+            damagePlayer(getBossStats(state.bossLevel).damage);
+          }
+          if (sw.life <= 0) { scene.remove(sw.mesh); shockwaves.splice(i, 1); }
+        }
+
+        if (state.gunFlashTimer > 0) {
+          state.gunFlashTimer -= dt;
+          if (state.gunFlashTimer <= 0) muzzleFlash.visible = false;
+        }
+
+        if (!state.playing) { renderer.render(scene, camera); return; }
+
+        // Плавная смена цветокора по зоне
+        const pgx = Math.max(0, Math.min(MAP_W - 1, Math.floor(camera.position.x / CELL)));
+        const pgz = Math.max(0, Math.min(MAP_H - 1, Math.floor(camera.position.z / CELL)));
+        const zKey = getZoneAtGrid(pgx);
+        if (zKey !== state.currentZone) {
+          state.currentZone = zKey;
+          zoneNameEl.textContent = zoneColors[zKey].label;
+          zoneNameEl.classList.remove('cold', 'ruins');
+          if (zKey === 'cold') zoneNameEl.classList.add('cold');
+          if (zKey === 'ruins') zoneNameEl.classList.add('ruins');
+        }
+        const zc = zoneColors[zKey];
+        scene.fog.color.lerp(zc.fog, dt * 2.2);
+        scene.background.lerp(zc.fog, dt * 2.2);
+        scene.fog.density += (zc.density - scene.fog.density) * Math.min(1, dt * 2.2);
+        playerLight.color.lerp(zc.light, dt * 2.2);
+        ambientLight.color.lerp(zc.amb, dt * 2.2);
+
+        torchPoolTimer -= dt;
+        if (torchPoolTimer <= 0) {
+          torchPoolTimer = 0.15;
+          updateTorchLightPool();
+        }
+
+        // Реген HP
+        state.timeSinceDamage += dt;
+        if (state.timeSinceDamage >= 4.5 && state.hp < state.maxHp) {
+          state.hp = Math.min(state.maxHp, state.hp + 4.0 * dt);
+          state.isRegenerating = true;
+        } else {
+          state.isRegenerating = false;
+        }
+
+        vecForward.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+        vecRight.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+        vecMove.set(0, 0, 0);
+        if (state.keys['KeyW'] || state.keys['ArrowUp']) vecMove.add(vecForward);
+        if (state.keys['KeyS'] || state.keys['ArrowDown']) vecMove.sub(vecForward);
+        if (state.keys['KeyD'] || state.keys['ArrowRight']) vecMove.add(vecRight);
+        if (state.keys['KeyA'] || state.keys['ArrowLeft']) vecMove.sub(vecRight);
+
+        if (state.dodgeCooldown > 0) state.dodgeCooldown -= dt;
+        const wantsSprint = (state.keys['ShiftLeft'] || state.keys['ShiftRight']) && vecMove.lengthSq() > 0 && state.dodgeTimer <= 0;
+        const running = wantsSprint && !state.exhausted && state.stamina > 0;
+
+        vecStep.set(0, 0, 0);
+        if (state.dodgeTimer > 0) {
+          state.dodgeTimer -= dt;
+          vecStep.copy(state.dodgeDir).multiplyScalar(15.5 * dt);
+        } else if (vecMove.lengthSq() > 0) {
+          vecStep.copy(vecMove.normalize()).multiplyScalar((running ? 8.2 : 5.0) * dt);
+          headBob += dt * (running ? 13 : 9);
+          sound.playFootstep(running);
+          if (running) {
+            state.stamina = Math.max(0, state.stamina - 24 * dt);
+            if (state.stamina <= 0) { state.stamina = 0; state.exhausted = true; }
+          }
+        }
+        if (vecStep.lengthSq() > 0) {
+          const nx = camera.position.x + vecStep.x;
+          const nz = camera.position.z + vecStep.z;
+          if (!isWallAt(nx, camera.position.z, 0.56)) camera.position.x = nx;
+          if (!isWallAt(camera.position.x, nz, 0.56)) camera.position.z = nz;
+        }
+        if (!running && state.dodgeTimer <= 0) {
+          state.stamina = Math.min(100, state.stamina + 20 * dt);
+          if (state.exhausted && state.stamina >= 25) state.exhausted = false;
+        }
+
+        let nearChest = false;
+        for (let i = 0; i < chests.length; i++) {
+          const ch = chests[i];
+          if (ch.opened && ch.openAnim < 1) {
+            ch.openAnim = Math.min(1, ch.openAnim + dt * 2.5);
+            ch.lidPivot.rotation.x = -ch.openAnim * 1.45;
+          } else if (!ch.opened && Math.hypot(ch.x - camera.position.x, ch.z - camera.position.z) < 2.9) nearChest = true;
+        }
+        interactPrompt.style.display = nearChest ? 'block' : 'none';
+
+        // БОСС: всегда тихо спавнится и охотится по BFS (раз в 0.6s)
+        if (!state.bossActive) {
+          state.bossTimer -= dt;
+          if (state.bossTimer <= 0) spawnBoss();
+        } else {
+          const stats = getBossStats(state.bossLevel);
+          const dx = camera.position.x - chimera.root.position.x;
+          const dz = camera.position.z - chimera.root.position.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (state.bossStealth) {
+            vecToBoss.set(-dx, 0, -dz).normalize();
+            const dot = vecForward.dot(vecToBoss);
+            if ((dist <= 22 && dot > 0.42 && hasLineOfSight(camera.position.x, camera.position.z, chimera.root.position.x, chimera.root.position.z)) || dist <= 4.5) {
+              revealBoss();
+            }
+          }
+
+          state.bossPathTimer -= dt;
+          if (state.bossPathTimer <= 0) {
+            state.bossPathTimer = 0.6;
+            const bgx = Math.max(0, Math.min(MAP_W - 1, Math.floor(chimera.root.position.x / CELL)));
+            const bgz = Math.max(0, Math.min(MAP_H - 1, Math.floor(chimera.root.position.z / CELL)));
+            state.bossPath = findPathBFS(bgx, bgz, pgx, pgz);
+          }
+
+          let tx = camera.position.x, tz = camera.position.z;
+          const plen = state.bossPath.length;
+          if (plen >= 2) {
+            const wx = state.bossPath[plen - 2];
+            const wz = state.bossPath[plen - 1];
+            if (Math.hypot(wx - chimera.root.position.x, wz - chimera.root.position.z) < 1.5) {
+              state.bossPath.pop();
+              state.bossPath.pop();
+            }
+            if (state.bossPath.length >= 2) {
+              tx = state.bossPath[state.bossPath.length - 2];
+              tz = state.bossPath[state.bossPath.length - 1];
+            }
+          }
+
+          const animT = performance.now() * 0.011;
+          for (let i = 0; i < 4; i++) chimera.legs[i].rotation.x = Math.sin(animT + (i & 1 ? Math.PI : 0)) * 0.62;
+          chimera.tailGroup.rotation.y = Math.sin(animT * 2.5) * 0.78;
+
+          const glow = state.bossFlashTimer > 0 || state.bossDashTelegraph > 0;
+          if (state.bossFlashTimer > 0) state.bossFlashTimer -= dt;
+          for (let i = 0; i < 3; i++) chimera.hitMaterials[i].emissive.setHex(glow ? 0xbb1100 : 0x000000);
+
+          if (!state.bossStealth && stats.hasLeap) {
+            state.bossLeapCooldown -= dt;
+            if (state.bossLeapTimer > 0) {
+              state.bossLeapTimer -= dt;
+              chimera.root.position.y = Math.sin((1 - state.bossLeapTimer / 0.65) * Math.PI) * 3.8;
+              if (state.bossLeapTimer <= 0) {
+                chimera.root.position.y = 0;
+                sound.playSlamBoom();
+                addCameraShake(0.32, 0.3);
+                spawnShockwave(chimera.root.position.x, chimera.root.position.z);
+              }
+            } else if (state.bossLeapCooldown <= 0 && dist > 3.5 && dist < 13) {
+              state.bossLeapCooldown = 6.5 + Math.random() * 2.5;
+              state.bossLeapTimer = 0.65;
+              sound.playAggressiveBark();
+              showToast('ОСТОРОЖНО! УДАРНАЯ ВОЛНА!', 1200);
+            }
+          }
+
+          if (!state.bossStealth && stats.dashes > 0) {
+            state.bossDashCooldown -= dt;
+            if (state.bossDashTelegraph > 0) {
+              state.bossDashTelegraph -= dt;
+              if (state.bossDashTelegraph <= 0) {
+                state.bossDashTimer = 0.42;
+                sound.playAggressiveBark();
+              }
+            } else if (state.bossDashTimer > 0) {
+              state.bossDashTimer -= dt;
+              moveBossTowards(tx, tz, 12.2 + state.bossLevel * 0.6, dt);
+              if (state.bossDashTimer <= 0 && state.bossDashCount > 0) {
+                state.bossDashCount -= 1;
+                state.bossDashTelegraph = 0.28;
+              }
+            } else if (state.bossDashCooldown <= 0 && dist > 3.2) {
+              state.bossDashCooldown = state.bossLevel >= 3 ? 4.2 : 5.6;
+              state.bossDashCount = stats.dashes - 1;
+              state.bossDashTelegraph = 0.45;
+              sound.playAggressiveBark();
+            } else if (state.bossLeapTimer <= 0 && dist > 2.1) {
+              moveBossTowards(tx, tz, stats.speed, dt);
+            }
+          } else if (dist > 2.1) {
+            moveBossTowards(tx, tz, stats.speed * (state.bossStealth ? 0.9 : 1.0), dt);
+          }
+
+          state.bossAttackCooldown -= dt;
+          if (dist < 3.0 && state.bossAttackCooldown <= 0 && state.bossLeapTimer <= 0) {
+            state.bossAttackCooldown = 1.0;
+            damagePlayer(stats.damage);
+          }
+        }
+
+        // Анимация оружия
+        const curW = getCurrentWeapon();
+        const wMesh = weaponMeshes[curW.id];
+        if (state.swingCooldown > 0) state.swingCooldown -= dt;
+        if (state.swingTimer > 0) {
+          state.swingTimer -= dt;
+          if (curW.id === 'gun') {
+            const kick = Math.sin((state.swingTimer / 0.22) * Math.PI);
+            wMesh.position.z = -0.58 + kick * 0.14;
+            wMesh.rotation.x = kick * 0.18;
+          } else {
+            const arc = Math.sin((1 - state.swingTimer / 0.24) * Math.PI);
+            wMesh.rotation.x = 0.2 - arc * 1.15;
+            wMesh.rotation.z = 0.14 + arc * 0.52;
+            wMesh.position.z = -0.64 - arc * 0.24;
+          }
+        } else {
+          if (curW.id === 'gun') {
+            wMesh.rotation.set(0, 0, 0);
+            wMesh.position.set(0.38, -0.31 + Math.sin(headBob) * 0.015, -0.58);
+          } else {
+            wMesh.rotation.set(0.2, -0.24, 0.14);
+            wMesh.position.set(0.44, -0.34 + Math.sin(headBob) * 0.018, -0.64);
+          }
+        }
+
+        let sx = 0, sy = 0;
+        if (state.shakeTime > 0) {
+          state.shakeTime -= dt;
+          sx = (Math.random() - 0.5) * state.shakeIntensity;
+          sy = (Math.random() - 0.5) * state.shakeIntensity;
+        } else state.shakeIntensity = 0;
+
+        camera.position.y = 1.65 + Math.sin(headBob) * 0.05 + sy;
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = state.yaw + sx * 0.35;
+        camera.rotation.x = state.pitch + sy * 0.35;
+        playerLight.position.copy(camera.position);
+
+        hudTimer -= dt;
+        if (hudTimer <= 0) { hudTimer = 0.06; updateHUD(); }
+        minimapTimer -= dt;
+        if (minimapTimer <= 0) { minimapTimer = 0.15; drawMinimap(); }
+
+        renderer.render(scene, camera);
+      }
+
+      animate();
+    })();
+  </script>
+</body>
+</html>
