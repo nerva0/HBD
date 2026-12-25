@@ -8,9 +8,9 @@
 
 | Что | Ссылка |
 |---|---|
-| Тестовый сайт (ветка `preview`) | https://kirill-richard.github.io/HBD/ |
-| Репозиторий | https://github.com/Kirill-Richard/HBD |
-| Релизы (pre-release) | https://github.com/Kirill-Richard/HBD/releases |
+| Тестовый сайт (ветка `preview`) | https://nerva0.github.io/HBD/ |
+| Репозиторий | https://github.com/nerva0/HBD |
+| Релизы (pre-release) | https://github.com/nerva0/HBD/releases |
 
 Тестовый сайт обновляется автоматически при пуше в ветку `preview`.
 

@@ -3,7 +3,7 @@
 ## Статус и ветки
 
 - Проект в разработке: версии `0.x` — тестовые, основной ветки `main` и основного релиза пока нет.
-- Единственная рабочая ветка — `preview` (она же ветка по умолчанию). Её автоматически публикует GitHub Pages: https://kirill-richard.github.io/HBD/ (источник: ветка `preview`, корень `/`).
+- Единственная рабочая ветка — `preview` (она же ветка по умолчанию). Её автоматически публикует GitHub Pages: https://nerva0.github.io/HBD/ (источник: ветка `preview`, корень `/`).
 - Ветка `main`, версия `1.0.0` и основной сайт появятся только после того, как Кирилл одобрит версию как основную/стабильную. До этого не создавать `main` и не выпускать релизы `1.x`.
 - Старый сайт на Cloudflare Pages (https://kripta-cbq.pages.dev/, проект `hbd`, Direct Upload) — замороженная копия; до появления основной версии его не обновлять.
 
@@ -16,7 +16,7 @@
 
 1. `git switch preview && git pull origin preview`.
 2. Внести изменения и закоммитить.
-3. `git push origin preview` → GitHub Pages пересобирает тестовый сайт (проверить https://kirill-richard.github.io/HBD/).
+3. `git push origin preview` → GitHub Pages пересобирает тестовый сайт (проверить https://nerva0.github.io/HBD/).
 4. Обновить `VERSION` (`0.x.y`) и `CHANGELOG.md`.
 5. Поставить аннотированный тег `v0.x.y` и создать GitHub Release с пометкой «pre-release» на этот тег (заголовок и описание на русском, из `CHANGELOG.md`).
 6. Сообщить Кириллу, что версия готова к тестированию.
@@ -35,7 +35,7 @@
 
 ## Технические заметки
 
-- Репозиторий: https://github.com/Kirill-Richard/HBD (публичный, ветка по умолчанию — `preview`).
-- GitHub-доступ с этой машины: git через osxkeychain (пользователь `Kirill-Richard`, токен со scope `repo`); локальный `user.name`/`user.email` заданы в `.git/config`.
+- Репозиторий: https://github.com/nerva0/HBD (публичный, ветка по умолчанию — `preview`).
+- GitHub-доступ с этой машины: git через osxkeychain (аккаунт `nerva0`, токен со scopes `repo` и `workflow`); локальный `user.name`/`user.email` заданы в `.git/config`.
 - GitHub Pages включён для ветки `preview` (корень), файл `.nojekyll` отключает Jekyll.
 - Cloudflare Pages: проект `hbd` (в Cloudflare имена только строчными), Direct Upload, hostname `kripta-cbq.pages.dev`.
