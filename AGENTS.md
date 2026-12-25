@@ -1,41 +1,43 @@
 # Регламент проекта «HBD» для ИИ-агентов и человека
 
-## Статус и ветки
+## Ветки и сайты
 
-- Проект в разработке: версии `0.x` — тестовые, основной ветки `main` и основного релиза пока нет.
-- Единственная рабочая ветка — `preview` (она же ветка по умолчанию). Её автоматически публикует GitHub Pages: https://nerva0.github.io/HBD/ (источник: ветка `preview`, корень `/`).
-- Ветка `main`, версия `1.0.0` и основной сайт появятся только после того, как Кирилл одобрит версию как основную/стабильную. До этого не создавать `main` и не выпускать релизы `1.x`.
-- Старый сайт на Cloudflare Pages (https://kripta-cbq.pages.dev/, проект `hbd`, Direct Upload) — замороженная копия; до появления основной версии его не обновлять.
+- `main` (ветка по умолчанию) — одобренная версия. Автоматически публикуется как основной сайт: https://nerva0.github.io/HBD/.
+- `preview` — тестовая ветка для новых изменений до одобрения. Автоматически публикуется как тестовый сайт: https://nerva0.github.io/HBD/preview/.
+- `gh-pages` — служебная ветка для GitHub Pages (источник: `gh-pages`, корень `/`). Её обновляет только GitHub Actions; руками не править. Корень = основной сайт (из `main`), папка `preview/` = тестовый сайт (из `preview`).
+- Публикацией занимается GitHub Actions `.github/workflows/pages.yml` при пуше в `main` или `preview`. Ручная загрузка сайтов не нужна.
+- Проект в разработке: версии `0.x` — тестовые (pre-release). `1.0.0` — когда Кирилл решит, что игра стала основной/стабильной.
+- Старый сайт на Cloudflare Pages (https://kripta-cbq.pages.dev/, проект `hbd`) — замороженная копия, не обновлять.
 
 ## Структура
 
-- `index.html` — игра. Однофайловость НЕ требуется: можно разбивать на `index.html` + отдельные CSS/JS, добавлять локальные ассеты (three.js тоже можно положить локально).
+- `index.html` — игра. Однофайловость НЕ требуется: можно разбивать на `index.html` + отдельные CSS/JS, добавлять локальные ассеты.
 - `VERSION` — текущая версия, `CHANGELOG.md` — история изменений.
+- `.github/workflows/pages.yml` — деплой двух сайтов через `gh-pages`.
 
-## Цикл тестового изменения
+## Цикл изменения
 
 1. `git switch preview && git pull origin preview`.
 2. Внести изменения и закоммитить.
-3. `git push origin preview` → GitHub Pages пересобирает тестовый сайт (проверить https://nerva0.github.io/HBD/).
+3. `git push origin preview` → Actions обновляет тестовый сайт (проверить https://nerva0.github.io/HBD/preview/).
 4. Обновить `VERSION` (`0.x.y`) и `CHANGELOG.md`.
-5. Поставить аннотированный тег `v0.x.y` и создать GitHub Release с пометкой «pre-release» на этот тег (заголовок и описание на русском, из `CHANGELOG.md`).
-6. Сообщить Кириллу, что версия готова к тестированию.
+5. После одобрения Кирилла:
+   - `git switch main && git merge --ff-only preview && git push origin main` → Actions обновляет основной сайт;
+   - поставить аннотированный тег `v0.x.y` на коммит `main` и запушить: `git push origin v0.x.y`;
+   - создать GitHub Release (pre-release) на этот тег: заголовок и описание на русском из `CHANGELOG.md`, вложить архив с `index.html`;
+   - синхронизировать preview: `git switch preview && git merge main && git push origin preview` (если `main` ушёл вперёд).
+6. Сообщить Кириллу, что версия готова к тестированию / выпущена.
 
-## Когда появится основная версия (позже, по команде Кирилла)
-
-- Создать ветку `main` от одобренного состояния `preview`, поставить версию `1.0.0`, тег `v1.0.0` и обычный GitHub Release.
-- Поднять основной сайт (GitHub Pages из `main` или Cloudflare — согласовать с Кириллом).
-- Дальше новые изменения снова идут через `preview` (версии `0.x`/`1.x.y`), а в `main` попадают после одобрения.
-
-## Версионирование (semver, пока `0.x`)
+## Версионирование (semver)
 
 - `PATCH` (`0.1.x`) — исправления багов, мелкие правки текста/баланса.
-- `MINOR` (`0.x.0`) — новые возможности и контент (враги, оружие, механики, концовка).
+- `MINOR` (`0.x.0`) — новые возможности и контент (враги, оружие, механики, концовка, инфраструктура).
 - `1.0.0` — первая стабильная («основная») версия.
 
 ## Технические заметки
 
-- Репозиторий: https://github.com/nerva0/HBD (публичный, ветка по умолчанию — `preview`).
-- GitHub-доступ с этой машины: git через osxkeychain (аккаунт `nerva0`, токен со scopes `repo` и `workflow`); локальный `user.name`/`user.email` заданы в `.git/config`.
-- GitHub Pages включён для ветки `preview` (корень), файл `.nojekyll` отключает Jekyll.
-- Cloudflare Pages: проект `hbd` (в Cloudflare имена только строчными), Direct Upload, hostname `kripta-cbq.pages.dev`.
+- Репозиторий: https://github.com/nerva0/HBD (публичный, ветка по умолчанию — `main`).
+- GitHub-доступ: git через osxkeychain (аккаунт `nerva0`, токен со scopes `repo` и `workflow`); локальный `user.name`/`user.email` заданы в `.git/config`.
+- GitHub Pages: источник — ветка `gh-pages`, корень `/`; `.nojekyll` отключает Jekyll. В `gh-pages` публикуются `index.html`, `.nojekyll`, `VERSION` (в корне и в `preview/`).
+- GitHub Actions: `.github/workflows/pages.yml`, `permissions: contents: write`, concurrency `deploy-sites` (запуски не отменяют друг друга).
+- Cloudflare Pages: проект `hbd`, Direct Upload, hostname `kripta-cbq.pages.dev` — заморожен.
