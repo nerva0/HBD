@@ -2,7 +2,7 @@
 
 ## Сайты и ветки
 
-- `main` — стабильная, одобренная версия. Источник основного сайта: https://kripta-cbq.pages.dev/ (Cloudflare Pages, проект `HBD`, Direct Upload; hostname при переименовании проекта не меняется).
+- `main` — стабильная, одобренная версия. Источник основного сайта: https://kripta-cbq.pages.dev/ (Cloudflare Pages, проект `hbd` — в Cloudflare имена только строчными; Direct Upload; hostname при переименовании проекта не меняется).
 - `preview` — ветка для новых версий до одобрения. Из неё GitHub Pages автоматически собирает тестовый сайт: https://kirill-richard.github.io/HBD/ (источник: ветка `preview`, корень `/`).
 - Новые изменения (игра, стили, тексты, баланс, исправления) вносятся ТОЛЬКО в `preview` (или в отдельные ветки с последующим merge в `preview`).
 - `main` и основной сайт не обновляются без явного одобрения Кирилла.
@@ -18,7 +18,7 @@
    - `git switch main && git merge preview` (разрешить конфликты, если есть);
    - закоммитить версию, поставить аннотированный тег `vX.Y.Z`, `git push origin main --tags`;
    - создать GitHub Release на этот тег (заголовок и описание на русском, из `CHANGELOG.md`);
-   - задеплоить `index.html` на основной сайт Cloudflare Pages: собрать zip с `index.html` в корне → дашборд Cloudflare Pages, проект `HBD` → Create deployment (Direct Upload) → загрузить zip → Deploy site; убедиться, что https://kripta-cbq.pages.dev/ отдаёт новый файл;
+   - задеплоить `index.html` на основной сайт Cloudflare Pages: собрать zip с `index.html` в корне → дашборд Cloudflare Pages, проект `hbd` → Create deployment (Direct Upload) → загрузить zip → Deploy site; убедиться, что https://kripta-cbq.pages.dev/ отдаёт новый файл;
    - синхронизировать `preview`: `git switch preview && git merge main && git push origin preview`.
 
 ## Версионирование (semver)
