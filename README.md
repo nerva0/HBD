@@ -1,4 +1,4 @@
-# КРИПТА
+# HBD
 
 Однофайловая 3D-хоррор-игра на Three.js r128: процедурный лабиринт 37×37, три зоны, 20 сундуков, 5 оружий, 12 записок и секретная, босс-химера «Конь-лошадь-медведь-собака» и полностью процедурный звук (Web Audio). Вся игра — один `index.html` (~107 КБ), из внешнего только three.js с cdnjs.
 
@@ -7,7 +7,7 @@
 | Версия | Сайт | Ветка | Что это |
 |---|---|---|---|
 | Основная | https://kripta-cbq.pages.dev/ | `main` | Стабильная версия после одобрения (Cloudflare Pages) |
-| Тестовая | https://kirill-richard.github.io/kripta/ | `preview` | Новые версии до одобрения (GitHub Pages) |
+| Тестовая | https://kirill-richard.github.io/HBD/ | `preview` | Новые версии до одобрения (GitHub Pages) |
 
 Тестовый сайт обновляется автоматически при пуше в ветку `preview`. Основная ветка и основной сайт не меняются, пока изменения не одобрены.
 
@@ -22,7 +22,7 @@
 
 ## Версии
 
-- Текущая версия — в файле [`VERSION`](VERSION), все релизы — в [GitHub Releases](https://github.com/Kirill-Richard/kripta/releases).
+- Текущая версия — в файле [`VERSION`](VERSION), все релизы — в [GitHub Releases](https://github.com/Kirill-Richard/HBD/releases).
 - Нумерация по semver: `PATCH` — исправления, `MINOR` — новые возможности и контент, `MAJOR` — крупные переделки.
 - Каждый одобренный набор изменений получает тег `vX.Y.Z` и GitHub Release с описанием.
 - История изменений — в [`CHANGELOG.md`](CHANGELOG.md).
