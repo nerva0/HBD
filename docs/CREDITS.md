@@ -1,0 +1,35 @@
+# Credits / лицензии ассетов HBD 0.4.0
+
+## PBR-текстуры (CC0 1.0 Universal)
+
+Источник: [ambientCG](https://ambientcg.com/) — материалы распространяются по CC0 (public domain), атрибуция не обязательна, но мы её фиксируем.
+
+| Файлы в `assets/textures/` | Материал ambientCG | Лицензия |
+|---|---|---|
+| `wall_*` (color/normal/rough) | [Bricks113A](https://ambientcg.com/view?id=Bricks113A) | CC0 |
+| `floor_*` (color/normal/rough) | [PavingStones138](https://ambientcg.com/view?id=PavingStones138) | CC0 |
+| `ruins_*` (color/normal/rough) | [Rock064](https://ambientcg.com/view?id=Rock064) | CC0 |
+| `wood_*` (color/normal/rough) | [Wood098](https://ambientcg.com/view?id=Wood098) | CC0 |
+| `metal_*` (color/normal/rough/metalness) | [Metal064](https://ambientcg.com/view?id=Metal064) | CC0 |
+
+Цвета затемнены и приведены к палитре «Мрачная готика в детализированном low-poly» скриптом `tools/build_textures.py`; normal/roughness/metalness — из исходных наборов.
+
+## 3D-модели (собственные)
+
+`assets/models/*.glb` (химера, Тень, Гончая, Страж, оружие) созданы процедурными скриптами Blender 4.5.18 LTS в `tools/blender/` специально для HBD; сторонних моделей нет. Blender — инструмент сборки (GPL), в поставку сайта не входит.
+
+## Иллюстрации
+
+`assets/img/menu_bg.jpg`, `ending_destroy.jpg`, `ending_free.jpg` — собственные рендеры сцены HBD (модель химеры) в Blender Cycles (`tools/blender/render_keyart.py`), постобработка `tools/build_art.py`; сторонних изображений нет.
+
+## Three.js addons
+
+`vendor/three/addons/loaders/GLTFLoader.js`, `utils/SkeletonUtils.js`, `utils/BufferGeometryUtils.js` — из пакета `three@0.188.0`, лицензия MIT (как и Three.js, см. `vendor/three/LICENSE`). Загружены локально, без CDN.
+
+## Звук
+
+Синтез WebAudio в `src/systems/audio.js` — без внешних сэмплов.
+
+## ИИ-генерация
+
+Встроенный генератор изображений на момент сборки вернул ошибку баланса (Insufficient credits), поэтому ИИ-текстуры/иллюстрации в этой сборке не использованы; иллюстрации для меню и финалов подготовлены рендерами Blender (собственная сцена HBD).
