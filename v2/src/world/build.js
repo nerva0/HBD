@@ -1,12 +1,13 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=043';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=044';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
-  createPickupModel, createCacheModel, createThroneModel, createSealModel,
-} from './models.js?v=043';
-import { assets } from './assets.js?v=043';
-import { Rng, hashSeed } from '../core/rng.js?v=043';
+  createPickupModel, createCacheModel, createThroneModel, createSealModel, createLoreModel,
+} from './models.js?v=044';
+import { assets } from './assets.js?v=044';
+import { Rng, hashSeed } from '../core/rng.js?v=044';
+import { PropBatcher, ROOM_PROPS, PROP_DEFS } from './props.js?v=044';
 
 // Общие материалы сцены: переживают смену зоны, чтобы не перекомпилировать WebGL-программы каждый переход.
 const _stdCache = new Map();
@@ -183,6 +184,8 @@ export class WorldView {
     this.glowMesh = null;
     this.beamMats = null;
     this.staticLights = [];
+    this.lore = new Map();
+    this.waterMeshes = [];
   }
 
   setSceneMood(palKey) {
@@ -211,20 +214,21 @@ export class WorldView {
     const usePbr = assets.hasTextures('wall', 'color', 'normal', 'rough') && assets.hasTextures('floor', 'color', 'normal', 'rough');
     let wallMat, floorMat, ceilMat;
     if (usePbr) {
-      const wallSet = (pbrCfg.wallSet === 'ruins' && assets.hasTextures('ruins', 'color', 'normal', 'rough')) ? 'ruins' : 'wall';
-      const wset = wallSet === 'ruins' ? assets.textures.ruins : assets.textures.wall;
-      const fset = assets.textures.floor;
+      const wallSet = (pbrCfg.wallSet && assets.hasTextures(pbrCfg.wallSet, 'color', 'normal', 'rough')) ? pbrCfg.wallSet : 'wall';
+      const floorSet = (pbrCfg.floorSet && assets.hasTextures(pbrCfg.floorSet, 'color', 'normal', 'rough')) ? pbrCfg.floorSet : 'floor';
+      const wset = assets.textures[wallSet];
+      const fset = assets.textures[floorSet];
       wallMat = sharedStd(`wall:${pal.key}:${wallSet}`, {
         map: wset.color, normalMap: wset.normal || null, roughnessMap: wset.rough || null,
         color: pbrCfg.wallTint ?? 0x9a938a, roughness: pbrCfg.wallRough ?? 0.92, metalness: 0.0,
         normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
       });
-      floorMat = sharedStd(`floor:${pal.key}`, {
+      floorMat = sharedStd(`floor:${pal.key}:${floorSet}`, {
         map: fset.color, normalMap: fset.normal || null, roughnessMap: fset.rough || null,
         color: pbrCfg.floorTint ?? 0x8e867a, roughness: pbrCfg.floorRough ?? 0.9, metalness: pbrCfg.floorMetal ?? 0.0,
         normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
       });
-      ceilMat = sharedStd(`ceil:${pal.key}`, { map: wset.color, color: pbrCfg.ceilTint ?? 0x4a3c32, roughness: 1.0 });
+      ceilMat = sharedStd(`ceil:${pal.key}:${wallSet}`, { map: wset.color, color: pbrCfg.ceilTint ?? 0x4a3c32, roughness: 1.0 });
       this._texDispose = [];
     } else {
       const wallTex = makeStoneTexture(pal.wall);
@@ -416,6 +420,21 @@ export class WorldView {
       this.animated.push(item);
     }
 
+    // ---- осматриваемые объекты лора ----
+    this.lore = new Map();
+    for (const lo of zone.content.lore || []) {
+      const g = createLoreModel(lo.kind);
+      const gy = lo.y || 0;
+      g.position.set(lo.x, gy, lo.z);
+      // разворачиваем «лицом» к центру комнаты
+      const ri = zone.roomAt[lo.cy * zone.w + lo.cx];
+      const r = ri >= 0 ? zone.rooms[ri] : null;
+      if (r) g.rotation.y = Math.atan2((r.x + r.w / 2) * CELL - lo.x, (r.y + r.h / 2) * CELL - lo.z);
+      root.add(g);
+      this.lore.set(lo.id, { group: g, data: lo, inspected: false });
+      this.glows.push({ x: lo.x, y: gy + 1.25, z: lo.z, size: 1.25, color: 0xffd08a, opacity: 0.3, phase: (lo.cx + lo.cy) * 0.8, speed: 4.5 });
+    }
+
     // ---- выходы: вперёд (голубой портал) и назад (янтарный портал) ----
     this.exitGroups = [];
     const addExit = (ex, isBack) => {
@@ -465,6 +484,7 @@ export class WorldView {
       }
     }
     this._buildArchitecture(zone, palKey, pal);
+    this._buildFloorOverlays(zone, palKey, pal);
     this._buildDecor(zone, palKey, pal);
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
@@ -505,7 +525,7 @@ export class WorldView {
     const mark = (o) => { if (o && o.cx != null && o.cy != null) occupied.add(`${o.cx},${o.cy}`); };
     const c = zone.content;
     [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache,
-      ...c.props, ...c.barriers, ...c.enemies].forEach(mark);
+      ...c.props, ...c.barriers, ...c.enemies, ...(c.lore || [])].forEach(mark);
     const inRoom = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     const floorAt = (x, y) => x >= 0 && y >= 0 && x < zone.w && y < zone.h && zone.grid[y * zone.w + x] === 1;
     const spots = [];
@@ -537,6 +557,188 @@ export class WorldView {
     return { spots, rng: new Rng(hashSeed(seedStr)) };
   }
 
+  // Общие материалы мебели (переживают смену зоны).
+  _propMats() {
+    const S = (name, opts) => sharedStd('prop:' + name, opts);
+    return {
+      wood: S('wood', { color: 0x8a6a48, roughness: 0.82 }),
+      woodDark: S('woodDark', { color: 0x4a3422, roughness: 0.9 }),
+      iron: S('iron', { color: 0x6a6a70, metalness: 0.72, roughness: 0.5 }),
+      gold: S('gold', { color: 0xc9a14b, metalness: 0.8, roughness: 0.36 }),
+      stone: S('stone', { color: 0x76705f, roughness: 0.92 }),
+      stoneDark: S('stoneDark', { color: 0x3d3932, roughness: 0.95 }),
+      plaster: S('plaster', { color: 0xc8b89a, roughness: 0.9 }),
+      cloth: S('cloth', { color: 0x7a1c1c, roughness: 0.92 }),
+      clothCream: S('clothCream', { color: 0xd8c9a4, roughness: 0.94 }),
+      clothBlue: S('clothBlue', { color: 0x2f4562, roughness: 0.92 }),
+      clothGreen: S('clothGreen', { color: 0x37543a, roughness: 0.92 }),
+      clothOchre: S('clothOchre', { color: 0xa2793c, roughness: 0.93 }),
+      straw: S('straw', { color: 0x8a7436, roughness: 0.96 }),
+      bone: S('bone', { color: 0xbfb08d, roughness: 0.7 }),
+      paper: S('paper', { color: 0xe3d6b4, roughness: 0.9, emissive: 0x231d10, emissiveIntensity: 0.4 }),
+      copper: S('copper', { color: 0xb06a3c, metalness: 0.7, roughness: 0.42 }),
+      glassGreen: S('glassGreen', { color: 0x6adf9a, emissive: 0x1b6a3a, emissiveIntensity: 0.9, roughness: 0.25 }),
+      glassBlue: S('glassBlue', { color: 0x6fc8e6, emissive: 0x1a5a78, emissiveIntensity: 0.9, roughness: 0.25 }),
+      glassAmber: S('glassAmber', { color: 0xffc46a, emissive: 0x8a4a12, emissiveIntensity: 0.9, roughness: 0.25 }),
+      fire: S('fire', { color: 0xff8a30, emissive: 0xff6a20, emissiveIntensity: 1.7, roughness: 0.6 }),
+      fireHot: S('fireHot', { color: 0xffe2a0, emissive: 0xffc060, emissiveIntensity: 2.1, roughness: 0.6 }),
+      wax: S('wax', { color: 0xd8ccb0, roughness: 0.8 }),
+      water: S('water', { color: 0x1f5566, roughness: 0.15, metalness: 0.2, emissive: 0x0a2a33, emissiveIntensity: 0.8 }),
+      rope: S('rope', { color: 0x8a744c, roughness: 0.95 }),
+    };
+  }
+
+  // Мебель и предметы обстановки: пристеночные места по типу комнаты + отдельные интерьерные группы.
+  _buildProps(zone, palKey, pal, spots, rng) {
+    const mats = this._propMats();
+    const batcher = new PropBatcher(mats, this.root, (x, z) => heightAtWorld(zone, x, z), this.glows);
+    const kindOfRoom = (ri) => (ri >= 0 && zone.rooms[ri] ? (zone.rooms[ri].kind || '') : '');
+    // занятые клетки (объекты игры + лор)
+    const occ = new Set();
+    const c = zone.content;
+    for (const o of [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache, ...c.props, ...c.barriers, ...c.enemies, ...(c.lore || [])]) {
+      if (o && o.cx != null) occ.add(`${o.cx},${o.cy}`);
+    }
+    const cellOf = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    const freeCell = (x, z) => { const k = cellOf(x, z); if (occ.has(k)) return false; occ.add(k); return true; };
+    const inRoom = (r, x, z) => { const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL); return cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h; };
+
+    // 1. Пристеночная мебель по пятнам декора
+    const byRoom = new Map();
+    for (const sp of spots) {
+      const ri = zone.roomAt[sp.cy * zone.w + sp.cx];
+      if (ri < 0) continue;
+      if (!byRoom.has(ri)) byRoom.set(ri, []);
+      byRoom.get(ri).push(sp);
+    }
+    const sideRy = { W: Math.PI / 2, E: -Math.PI / 2, N: 0, S: Math.PI };
+    for (const [ri, list] of byRoom) {
+      const r = zone.rooms[ri];
+      const kinds = ROOM_PROPS[r.kind] || [];
+      if (!kinds.length) continue;
+      const cap = Math.min(kinds.length, r.w * r.h <= 24 ? 2 : 4);
+      // перемешиваем пятна детерминированно
+      const order = list.slice();
+      for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng.float() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      let placed = 0;
+      for (const sp of order) {
+        if (placed >= cap) break;
+        if (sp.propUsed) continue;
+        const kind = kinds[placed % kinds.length];
+        if (!PROP_DEFS[kind]) continue;
+        // крупные предметы не ставим в узких комнатах у каждого пятна
+        if (batcher.add(kind, sp.px, sp.pz, sideRy[sp.side] || 0, rng)) { sp.propUsed = true; placed++; }
+      }
+    }
+
+    // 2. Интерьерные группы (визуальные, без коллизий; не занимают клетки объектов)
+    const put = (kind, x, z, ry, r) => {
+      if (r && !inRoom(r, x, z)) return false;
+      if (!freeCell(x, z)) return false;
+      return batcher.add(kind, x, z, ry, rng);
+    };
+    for (const r of zone.rooms) {
+      if (r.isSecret) continue;
+      const cx = (r.x + r.w / 2) * CELL, cz = (r.y + r.h / 2) * CELL;
+      const gy = heightAtWorld(zone, cx, cz);
+      void gy;
+      if (r.kind === 'mess' && r.w >= 9 && r.h >= 8) {
+        for (const dz of [-2.9, 2.9]) {
+          if (!put('longTable', cx, cz + dz, 0, r)) continue;
+          put('bench', cx, cz + dz - 1.05, 0, r); put('bench', cx, cz + dz + 1.05, 0, r);
+        }
+      } else if (r.kind === 'chapel' && r.w >= 10) {
+        for (const dz of [-2.2, 1.8]) for (const dx of [-4.4, 0, 4.4]) put('pew', cx + dx, cz + dz, Math.PI, r);
+      } else if (r.kind === 'dining' && r.w >= 8) {
+        if (put('longTable', cx, cz, 0, r)) {
+          put('chair', cx - 0.95, cz - 0.95, Math.PI, r); put('chair', cx + 0.95, cz - 0.95, Math.PI, r);
+          put('chair', cx - 0.95, cz + 0.95, 0, r); put('chair', cx + 0.95, cz + 0.95, 0, r);
+        }
+      } else if (r.kind === 'study' && r.w >= 9) {
+        put('mapTable', cx, cz + 0.6, 0, r);
+      } else if (r.kind === 'lab') {
+        put('alchemyBench', cx - 2.8, cz + 0.4, 0, r); put('alchemyBench', cx + 2.8, cz - 0.4, Math.PI, r);
+      } else if (r.kind === 'pump') {
+        put('pump', cx, cz, 0, r);
+      } else if (r.kind === 'mine' && r.w >= 12) {
+        // рельсы вдоль зала и вагонетка
+        for (const dz of [-7.5, -3.4, 0.7]) put('rails', cx, cz + dz, 0, r);
+        put('cart', cx, cz + 3.2, 0, r);
+        for (const dx of [-4.6, 4.6]) put('timber', cx + dx, cz - 1.5 + dx * 0.5, 0, r);
+      } else if (r.kind === 'cartshed' && r.w >= 6) {
+        put('rails', cx, cz - 2.4, 0, r); put('rails', cx, cz + 2.4, 0, r); put('cart', cx, cz, 0, r);
+      } else if (r.kind === 'flooded' && r.w >= 11) {
+        put('lanternPost', cx - 4.8, cz, 0, r); put('lanternPost', cx + 4.8, cz, 0, r);
+      } else if (r.kind === 'foreman' && r.w >= 8) {
+        // стол уже может стоять у стены; ставим ковёр/сундук не нужно
+      } else if (r.kind === 'captain') {
+        put('chair', cx - 1.5, cz, Math.PI / 2, r);
+      }
+    }
+    batcher.finish();
+  }
+
+  // Полы-оверлеи: доски в жилых комнатах, ковры, лёд, вода (0.6.0).
+  _buildFloorOverlays(zone, palKey, pal) {
+    const root = this.root;
+    const mkOverlay = (geo, mat, x, y, z, rotX = -Math.PI / 2) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z); m.rotation.x = rotX; m.receiveShadow = true;
+      root.add(m); return m;
+    };
+    const woodSet = assets.hasTextures('planks', 'color', 'normal', 'rough') ? assets.textures.planks : null;
+    const matPlanks = sharedStd('overlay:planks', woodSet ? {
+      map: woodSet.color, normalMap: woodSet.normal, roughnessMap: woodSet.rough, color: 0xc2a988, roughness: 0.86, normalScale: new THREE.Vector2(0.8, 0.8),
+    } : { color: 0x7a5a3a, roughness: 0.86 });
+    const matCarpet = sharedStd('overlay:carpet', { color: 0x5c1515, roughness: 0.96 });
+    const matGoldTrim = sharedBasic('overlay:goldtrim', { color: 0xa9813c });
+    const iceSet = assets.hasTextures('ice', 'color', 'normal', 'rough') ? assets.textures.ice : null;
+    const matIce = sharedStd('overlay:ice', iceSet ? {
+      map: iceSet.color, normalMap: iceSet.normal, roughnessMap: iceSet.rough, color: 0xa8d8ee, roughness: 0.2, metalness: 0.05, transparent: true, opacity: 0.86,
+    } : { color: 0x8fc6de, roughness: 0.2, transparent: true, opacity: 0.8 });
+    const matWater = sharedStd('overlay:water', { color: 0x17485a, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.74, emissive: 0x0a2a34, emissiveIntensity: 0.9 });
+    this.waterMeshes = [];
+
+    const planeWithRepeat = (w, h, ru, rv) => {
+      const g = new THREE.PlaneGeometry(w, h);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * rv);
+      return g;
+    };
+    const woodKinds = ['barracks', 'captain', 'study', 'bedroom', 'dining', 'mess', 'library', 'foreman', 'watch'];
+    for (const r of zone.rooms) {
+      if (r.isSecret) continue;
+      const cy = (r.y + r.h / 2) * CELL, cx = (r.x + r.w / 2) * CELL;
+      const elev = Number.isFinite(r.elev) ? r.elev : 0;
+      const w = r.w * CELL, h = r.h * CELL;
+      if (woodKinds.includes(r.kind)) {
+        const g = planeWithRepeat(w - 0.3, h - 0.3, r.w * 0.9, r.h * 0.9);
+        mkOverlay(g, matPlanks, cx, elev + 0.012, cy);
+      }
+      if (r.kind === 'chapel') {
+        const len = h - 1.6;
+        mkOverlay(new THREE.PlaneGeometry(2.1, len), matCarpet, cx, elev + 0.02, cy - 0.2);
+        for (const sx of [-1.12, 1.12]) mkOverlay(new THREE.PlaneGeometry(0.12, len), matGoldTrim, cx + sx, elev + 0.025, cy - 0.2);
+      }
+      if (r.kind === 'cold') {
+        const g = planeWithRepeat(w - 0.35, h - 0.35, r.w * 0.7, r.h * 0.7);
+        mkOverlay(g, matIce, cx, elev + 0.014, cy);
+      }
+      if (r.kind === 'flooded') {
+        const g = planeWithRepeat(w - 0.7, h - 0.7, r.w * 0.5, r.h * 0.5);
+        const m = mkOverlay(g, matWater, cx, elev + 0.09, cy);
+        m.userData.baseY = elev + 0.09; this.waterMeshes.push(m);
+        this.glows.push({ x: cx, y: elev + 0.5, z: cy, size: 4.2, color: 0x4fb8d6, opacity: 0.3, phase: cx * 0.05, speed: 2.2 });
+      }
+      if (r.kind === 'vestibule') {
+        const len = h - 0.6;
+        mkOverlay(new THREE.PlaneGeometry(2.4, len), matCarpet, cx, elev + 0.018, cy);
+        for (const sx of [-1.28, 1.28]) mkOverlay(new THREE.PlaneGeometry(0.12, len), matGoldTrim, cx + sx, elev + 0.022, cy);
+      }
+    }
+    function inRoomM(r, x, z) { const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL); return cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h; }
+  }
+
   // Архитектура 0.5.0: нервюрные своды, колонны, арки, ниши, лаборатория, трон/роза, решётки.
   _buildArchitecture(zone, palKey, pal) {
     const cube = new THREE.BoxGeometry(1, 1, 1);
@@ -547,7 +749,8 @@ export class WorldView {
     const goldMat = sharedStd('arch:gold', { color: 0xc1933e, metalness: 0.8, roughness: 0.4 });
     const woodMat = sharedStd('arch:wood', { color: 0x4b3320, roughness: 0.9 });
     const glassMat = sharedStd('arch:glass', { color: 0x7acfe6, emissive: 0x1b5a70, emissiveIntensity: 1.15, transparent: true, opacity: 0.48, roughness: 0.16, metalness: 0.05 });
-    const cols = [], bases = [], caps = [], ribs = [], ridge = [], dark = [], iron = [], wood = [], gold = [], glowSpots = [];
+    const clothMat = sharedStd('arch:cloth', { color: 0x7c1a1a, roughness: 0.92, side: THREE.DoubleSide });
+    const cols = [], bases = [], caps = [], ribs = [], ridge = [], dark = [], iron = [], wood = [], gold = [], glowSpots = [], cloth = [];
     const addBeamXY = (x1, y1, x2, y2, z, thick = 0.22, depth = 0.26) => {
       const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
       if (len < 0.05) return;
@@ -560,7 +763,7 @@ export class WorldView {
     };
     const occupancy = new Set();
     const c = zone.content;
-    for (const o of [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache, ...c.props, ...c.barriers, ...c.enemies]) {
+    for (const o of [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache, ...c.props, ...c.barriers, ...c.enemies, ...(c.lore || [])]) {
       if (o && o.cx != null) occupancy.add(`${o.cx},${o.cy}`);
     }
     const roomY = (r) => (Number.isFinite(r.elev) ? r.elev : 0);
@@ -702,7 +905,13 @@ export class WorldView {
     // 4. Лаборатория в катакомбах: чаны с зельем, столы, трубы
     if (zone.roomById.lab) {
       const r = zone.roomById.lab;
-      const spots = freeCellsInRoom(r, 3, 1);
+      // центр комнаты оставляем под алхимические столы (интерьерная группа), чаны — ближе к стенам
+      const centerSkip = new Set();
+      const rcx = r.x + r.w / 2, rcy = r.y + r.h / 2;
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+        if (Math.abs(x + 0.5 - rcx) < 3.2 && Math.abs(y + 0.5 - rcy) < 2.6) centerSkip.add(`${x},${y}`);
+      }
+      const spots = freeCellsInRoom(r, 3, 1, centerSkip);
       for (const sp of spots) {
         const g = new THREE.Group();
         const gy = heightAtWorld(zone, sp.wx, sp.wz);
@@ -783,6 +992,119 @@ export class WorldView {
       }
     }
 
+    // 7. Гарнизон: деревянные панели-панели по стенам, стойки, красные знамёна.
+    if (palKey === 'garrison') {
+      for (const r of zone.rooms) {
+        if (r.isSecret) continue;
+        const elev = roomY(r), ceilAbs = elev + (r.ceil || WALL_H);
+        if (r.w < 4 || r.h < 4) continue;
+        const x1 = r.x * CELL + 0.14, x2 = (r.x + r.w) * CELL - 0.14, z1 = r.y * CELL + 0.14, z2 = (r.y + r.h) * CELL - 0.14;
+        const ww = x2 - x1, dd = z2 - z1;
+        wood.push({ x: (x1 + x2) / 2, y: elev + 0.52, z: z1 + 0.07, sx: ww, sy: 0.98, sz: 0.12 });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 0.52, z: z2 - 0.07, sx: ww, sy: 0.98, sz: 0.12 });
+        wood.push({ x: x1 + 0.07, y: elev + 0.52, z: (z1 + z2) / 2, sx: 0.12, sy: 0.98, sz: dd });
+        wood.push({ x: x2 - 0.07, y: elev + 0.52, z: (z1 + z2) / 2, sx: 0.12, sy: 0.98, sz: dd });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 1.05, z: z1 + 0.11, sx: ww, sy: 0.11, sz: 0.16 });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 1.05, z: z2 - 0.11, sx: ww, sy: 0.11, sz: 0.16 });
+        wood.push({ x: x1 + 0.11, y: elev + 1.05, z: (z1 + z2) / 2, sx: 0.16, sy: 0.11, sz: dd });
+        wood.push({ x: x2 - 0.11, y: elev + 1.05, z: (z1 + z2) / 2, sx: 0.16, sy: 0.11, sz: dd });
+        for (let cx = r.x + 2; cx < r.x + r.w - 1; cx += 3) for (const pz of [z1 + 0.12, z2 - 0.12]) wood.push({ x: cx * CELL, y: elev + (ceilAbs - elev) / 2, z: pz, sx: 0.22, sy: ceilAbs - elev, sz: 0.2 });
+        for (let cy = r.y + 2; cy < r.y + r.h - 1; cy += 3) for (const px of [x1 + 0.12, x2 - 0.12]) wood.push({ x: px, y: elev + (ceilAbs - elev) / 2, z: cy * CELL, sx: 0.2, sy: ceilAbs - elev, sz: 0.22 });
+        if (r.kind === 'mess' || r.kind === 'barracks' || r.kind === 'captain') {
+          const n = Math.min(5, Math.max(1, Math.floor(r.w / 3)));
+          for (let i = 0; i < n; i++) {
+            const bx = (r.x + (i + 0.5) * r.w / n) * CELL;
+            if (r.kind === 'captain' && Math.abs(bx - (r.x + r.w / 2) * CELL) < 2.5) continue;
+            cloth.push({ x: bx, y: elev + 2.45, z: z1 + 0.22, sx: 0.72, sy: 1.9, sz: 0.04 });
+            gold.push({ x: bx, y: elev + 1.52, z: z1 + 0.25, sx: 0.78, sy: 0.07, sz: 0.05 });
+            gold.push({ x: bx, y: elev + 3.38, z: z1 + 0.25, sx: 0.82, sy: 0.09, sz: 0.06 });
+            gold.push({ x: bx, y: elev + 2.5, z: z1 + 0.26, sx: 0.24, sy: 0.24, sz: 0.04, rz: Math.PI / 4 });
+          }
+        }
+      }
+    }
+
+    // 8. Затопленные штольни: деревянные крепи и подпорки по стенам.
+    if (palKey === 'mines') {
+      for (const r of zone.rooms) {
+        if (r.isSecret) continue;
+        const elev = roomY(r), ceilAbs = elev + (r.ceil || WALL_H);
+        if (r.w < 4 || r.h < 4) continue;
+        const x1 = r.x * CELL + 0.2, x2 = (r.x + r.w) * CELL - 0.2, z1 = r.y * CELL + 0.2, z2 = (r.y + r.h) * CELL - 0.2;
+        for (let cx = r.x + 1; cx < r.x + r.w; cx += 2) {
+          for (const pz of [z1, z2]) {
+            wood.push({ x: cx * CELL, y: elev + (ceilAbs - elev) / 2, z: pz, sx: 0.24, sy: ceilAbs - elev, sz: 0.24 });
+            if ((cx + r.x) % 4 === 0) wood.push({ x: cx * CELL + 0.55, y: elev + ceilAbs - elev - 0.75, z: pz, sx: 1.1, sy: 0.16, sz: 0.18, rz: -0.78 });
+          }
+        }
+        wood.push({ x: (x1 + x2) / 2, y: elev + 2.35, z: z1, sx: x2 - x1, sy: 0.18, sz: 0.2 });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 2.35, z: z2, sx: x2 - x1, sy: 0.18, sz: 0.2 });
+        for (let cy = r.y + 1; cy < r.y + r.h; cy += 2) for (const px of [x1, x2]) wood.push({ x: px, y: elev + (ceilAbs - elev) / 2, z: cy * CELL, sx: 0.2, sy: ceilAbs - elev, sz: 0.2 });
+      }
+    }
+
+    // 9. Часовня в склепах: стрельчатое окно над алтарём и каменный престол.
+    if (palKey === 'crypts' && zone.roomById.chapel) {
+      const r = zone.roomById.chapel;
+      const elev = roomY(r);
+      const wx = (r.x + r.w / 2) * CELL, wz = r.y * CELL + 0.64;
+      const winMat = sharedBasic('arch:chapelWindow', { color: 0x5d8fc8, transparent: true, opacity: 0.85 });
+      const winMat2 = sharedBasic('arch:chapelWindowWarm', { color: 0xffb35c, transparent: true, opacity: 0.8 });
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 3.4), winMat);
+      win.position.set(wx, elev + 3.65, wz); this.root.add(win);
+      const win2 = new THREE.Mesh(new THREE.CircleGeometry(0.62, 16), winMat2);
+      win2.position.set(wx, elev + 4.5, wz + 0.02); this.root.add(win2);
+      for (const sx of [-1.25, 1.25]) gold.push({ x: wx + sx * 1.0, y: elev + 3.55, z: wz + 0.06, sx: 0.2, sy: 3.75, sz: 0.26 });
+      gold.push({ x: wx, y: elev + 5.55, z: wz + 0.06, sx: 2.7, sy: 0.22, sz: 0.3 });
+      for (const sx of [-0.5, 0.5]) dark.push({ x: wx + sx, y: elev + 3.55, z: wz + 0.04, sx: 0.07, sy: 3.3, sz: 0.1 });
+      dark.push({ x: wx, y: elev + 3.55, z: wz + 0.04, sx: 2.1, sy: 0.07, sz: 0.1 });
+      // престол
+      dark.push({ x: wx, y: elev + 0.5, z: wz + 1.3, sx: 1.9, sy: 1.0, sz: 0.7 });
+      gold.push({ x: wx, y: elev + 1.02, z: wz + 1.3, sx: 2.05, sy: 0.08, sz: 0.82 });
+      cloth.push({ x: wx, y: elev + 0.55, z: wz + 1.68, sx: 1.2, sy: 0.95, sz: 0.04 });
+      gold.push({ x: wx - 0.55, y: elev + 1.16, z: wz + 1.05, sx: 0.16, sy: 0.22, sz: 0.16 });
+      gold.push({ x: wx + 0.55, y: elev + 1.16, z: wz + 1.05, sx: 0.16, sy: 0.22, sz: 0.16 });
+      const l = new THREE.PointLight(0x6f9ee6, 12, 18, 1.3);
+      l.position.set(wx, elev + 4.0, wz + 2.2);
+      this.staticLights.push(l); this.scene.add(l);
+      this.glows.push({ x: wx, y: elev + 3.9, z: wz + 0.5, size: 4.0, color: 0x6f9ee6, opacity: 0.34, phase: 1.2, speed: 1.8 });
+    }
+
+    // 10. Королевские покои в руинах: деревянные панели, портьеры, люстры (обжитые комнаты).
+    if (palKey === 'ruins') {
+      for (const r of zone.rooms) {
+        if (!['bedroom', 'study', 'dining'].includes(r.kind)) continue;
+        const elev = roomY(r), ceilAbs = elev + (r.ceil || WALL_H);
+        const x1 = r.x * CELL + 0.14, x2 = (r.x + r.w) * CELL - 0.14, z1 = r.y * CELL + 0.14, z2 = (r.y + r.h) * CELL - 0.14;
+        const ww = x2 - x1, dd = z2 - z1;
+        wood.push({ x: (x1 + x2) / 2, y: elev + 0.48, z: z1 + 0.07, sx: ww, sy: 0.9, sz: 0.12 });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 0.48, z: z2 - 0.07, sx: ww, sy: 0.9, sz: 0.12 });
+        wood.push({ x: x1 + 0.07, y: elev + 0.48, z: (z1 + z2) / 2, sx: 0.12, sy: 0.9, sz: dd });
+        wood.push({ x: x2 - 0.07, y: elev + 0.48, z: (z1 + z2) / 2, sx: 0.12, sy: 0.9, sz: dd });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 0.96, z: z1 + 0.1, sx: ww, sy: 0.1, sz: 0.15 });
+        wood.push({ x: (x1 + x2) / 2, y: elev + 0.96, z: z2 - 0.1, sx: ww, sy: 0.1, sz: 0.15 });
+        // портьеры у северной стены
+        const cn = r.kind === 'dining' ? 3 : 2;
+        for (let i = 0; i < cn; i++) {
+          const bx = (r.x + (i + 0.5) * r.w / cn) * CELL;
+          const bwz = z1 + 0.24;
+          if (r.kind === 'dining' && i === 1) continue; // окно/проход по центру
+          cloth.push({ x: bx - 0.62, y: elev + 2.5, z: bwz, sx: 0.5, sy: 2.7, sz: 0.06 });
+          cloth.push({ x: bx + 0.62, y: elev + 2.5, z: bwz, sx: 0.5, sy: 2.7, sz: 0.06 });
+          gold.push({ x: bx, y: elev + 3.9, z: bwz + 0.04, sx: 2.0, sy: 0.12, sz: 0.14 });
+        }
+        // люстра: цепь, обод и свечи
+        const cx = (r.x + r.w / 2) * CELL, cz = (r.y + r.h / 2) * CELL;
+        const cy = ceilAbs - 1.5;
+        iron.push({ x: cx, y: (ceilAbs + cy) / 2, z: cz, sx: 0.06, sy: ceilAbs - cy, sz: 0.06 });
+        for (const a of [0, Math.PI / 2, Math.PI / 4, -Math.PI / 4]) gold.push({ x: cx, y: cy, z: cz, sx: 1.5, sy: 0.09, sz: 0.09, ry: a });
+        for (const [dx, dz] of [[-0.65, 0], [0.65, 0], [0, -0.65], [0, 0.65]]) {
+          gold.push({ x: cx + dx, y: cy + 0.16, z: cz + dz, sx: 0.05, sy: 0.22, sz: 0.05 });
+          this.glows.push({ x: cx + dx, y: cy + 0.34, z: cz + dz, size: 1.0, color: 0xffb85a, opacity: 0.42, phase: dx + dz, speed: 4.0 });
+        }
+      }
+    }
+
     this._inst(cube, colMat, cols, false);
     this._inst(cube, ribMat, ribs, false);
     this._inst(cube, colMat, ridge, false);
@@ -792,6 +1114,7 @@ export class WorldView {
     this._inst(cube, ironMat, iron, false);
     this._inst(cube, woodMat, wood, false);
     this._inst(cube, goldMat, gold, false);
+    if (cloth.length) this._inst(cube, clothMat, cloth, false);
   }
 
   _buildDecor(zone, palKey, pal) {
@@ -847,7 +1170,11 @@ export class WorldView {
     // светящиеся факелы: мягкие ореолы (y2 уже абсолютный)
     for (const t of zone.content.torches) addGlow(t.x, t.y2 + 0.16, t.z, 1.55, pal.torch, 0.42, true);
 
-    const rollSpots = (density) => spots.filter(() => rng.float() < density);
+    // Мебель и обстановка 0.6.0: занимает часть пристеночных мест; старый мелкий декор — на остальных.
+    this._buildProps(zone, palKey, pal, spots, rng);
+    const roomKindOf = (sp) => { const ri = zone.roomAt[sp.cy * zone.w + sp.cx]; return ri >= 0 ? (zone.rooms[ri].kind || '') : ''; };
+    const skipDecorKinds = palKey === 'ruins' ? ['bedroom', 'study', 'dining'] : palKey === 'crypts' ? ['chapel'] : palKey === 'catacombs' ? ['library', 'cold'] : [];
+    const rollSpots = (density) => spots.filter((sp) => !sp.propUsed && !skipDecorKinds.includes(roomKindOf(sp)) && rng.float() < density);
     const along = (s) => (s.side === 'N' || s.side === 'S' ? [1, 0] : [0, 1]);
 
     if (palKey === 'dungeon') {
@@ -1160,6 +1487,11 @@ export class WorldView {
     if (p) p.group.visible = visible;
   }
 
+  setLoreInspected(id, done = true) {
+    const l = this.lore.get(id);
+    if (l) l.inspected = !!done;
+  }
+
   removeBarrier(id) {
     const b = this.barriers.get(id);
     if (!b) return;
@@ -1184,6 +1516,9 @@ export class WorldView {
     }
     for (const [id, p] of this.pickups) {
       this.setPickupVisible(id, !run.flags.pickups.includes(id));
+    }
+    for (const [id, l] of this.lore) {
+      this.setLoreInspected(id, (run.flags.lore || []).includes(id));
     }
     for (const [id, b] of this.barriers) {
       if (run.flags.barriers.includes(id)) this.removeBarrier(id); else this.restoreBarrier(id);
@@ -1226,6 +1561,10 @@ export class WorldView {
     this._time = time;
     // мерцание ореолов свечения — в шейдере одного инстансного меша
     if (this.glowMesh) this.glowMesh.mat.uniforms.uTime.value = time;
+    for (let i = 0; i < this.waterMeshes.length; i++) {
+      const wm = this.waterMeshes[i];
+      wm.position.y = wm.userData.baseY + Math.sin(time * 0.9 + i * 1.7) * 0.012;
+    }
     // пыль/пепел/ледяная крошка вокруг игрока
     if (this.dust && playerPos && this.dustBase) {
       const pos = this.dust.geo.attributes.position.array;
@@ -1324,7 +1663,7 @@ export class WorldView {
         return;
       }
       if (o.isMesh || o.isInstancedMesh) {
-        if (o.geometry) o.geometry.dispose();
+        if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose();
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
           if (!m || m.userData.shared) continue;
@@ -1342,6 +1681,7 @@ export class WorldView {
     this.chests.clear(); this.altars.clear(); this.statues.clear(); this.pickups.clear(); this.barriers.clear();
     this.animated = [];
     this.cache = null; this.seal = null; this.exitGroups = [];
+    this.lore.clear(); this.waterMeshes = [];
     this.flameInst = null;
     this.torchPositions = [];
     for (const l of this.torchLights) { l.intensity = 0; l.userData.on = false; }

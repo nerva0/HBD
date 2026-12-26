@@ -1,6 +1,6 @@
 // Управление прогрессом: чекпоинты, отложенная запись, защита архива и сводка сохранения.
 // Вынесено из game.js, чтобы сбои localStorage и миграции тестировались отдельно.
-import { saveRun, saveArchive, loadRun, storageState } from '../core/save.js?v=043';
+import { saveRun, saveArchive, loadRun, storageState } from '../core/save.js?v=044';
 
 export class Progress {
   constructor(game) {

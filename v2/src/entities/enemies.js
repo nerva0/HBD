@@ -1,8 +1,8 @@
 // Враги HBD: Тени, Гончие, Стражи, Алхимики (дальний бой), Ледяные духи (телепорт/рывок).
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=043';
-import { assets } from '../world/assets.js?v=043';
-import { attachBlobShadow } from '../world/shadows.js?v=043';
+import { ENEMIES } from '../data/config.js?v=044';
+import { assets } from '../world/assets.js?v=044';
+import { attachBlobShadow } from '../world/shadows.js?v=044';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
@@ -176,6 +176,12 @@ export class Enemy {
     this.model.position.set(this.x, this.groundY, this.z);
     this.prevX = this.x; this.prevZ = this.z; this.prevY = this.groundY; this.prevFacing = this.facing;
     this.heardCooldown = 0;
+    // 0.6.0: патруль, фланг, кружение, отход после атаки
+    let h = 0; for (const ch of String(spawn.id || 'e')) h += ch.charCodeAt(0);
+    this.strafeDir = (h % 2) ? 1 : -1;
+    this.patrolTimer = 1.6 + (h % 5) * 0.5;
+    this.patrolTarget = null;
+    this.retreatTimer = 0;
   }
 
   // Переключение клипа GLB с коротким кроссфейдом (повторный вызов с тем же именем — no-op).
@@ -269,7 +275,7 @@ export class Enemy {
     });
   }
 
-  hearNoise(x, z) {
+  hearNoise(x, z, ctx = null) {
     if (!this.alive || this.aggro) {
       if (this.alive && this.aggro) { this.lastKnown = { x, z }; }
       return;
@@ -279,6 +285,8 @@ export class Enemy {
     this.sawTimer = 0;
     this.state = 'chase';
     this.pathTimer = 0;
+    this.patrolTarget = null;
+    if (ctx && ctx.alertAllies) ctx.alertAllies(this, x, z);
   }
 
   canSee(player, ctx) {
@@ -363,11 +371,14 @@ export class Enemy {
     if (!this.aggro) {
       if (!player.inSafeZone && this.canSee(player, ctx)) {
         this.aggro = true; this.lastKnown = { x: player.x, z: player.z };
-        this.sawTimer = 3; this.state = 'chase'; this.pathTimer = 0;
+        this.sawTimer = 3; this.state = 'chase'; this.pathTimer = 0; this.patrolTarget = null;
         ctx.audio.enemyAlert(this.type, { x: this.x, z: this.z });
+        if (ctx.alertAllies) ctx.alertAllies(this, player.x, player.z);
       } else {
-        // лёгкое покачивание дома
+        // Патруль/лёгкое покачивание дома: враг не стоит столбом, а обходит ближние клетки.
+        this._patrol(dt, ctx);
         this.model.position.set(this.x, this.groundY + Math.sin(this.animT * 1.3) * 0.015, this.z);
+        this.model.rotation.y = this.facing;
         return;
       }
     }
@@ -409,9 +420,88 @@ export class Enemy {
     } else {
       this._updateGuard(dt, ctx, player, dist, los, target);
     }
+    this._separate(dt, ctx);
     this._syncGround(ctx);
     this.model.position.set(this.x, this.groundY, this.z);
     this.model.rotation.y = this.facing;
+  }
+
+  // Патруль без агра: блуждание по ближним клеткам зоны (если передан ctx.zone; в юнит-тестах без зоны — стоит).
+  _patrol(dt, ctx) {
+    if (!ctx || !ctx.zone || !ctx.zone.floorCells || !ctx.nav) return;
+    this.patrolTimer -= dt;
+    const t = this.patrolTarget;
+    if (t && Math.hypot(t.x - this.x, t.z - this.z) < 0.6) { this.patrolTarget = null; this.patrolTimer = 1.5 + this._rnd(ctx) * 2.5; }
+    if (this.patrolTimer <= 0 && !this.patrolTarget) {
+      this.patrolTimer = 3.0 + this._rnd(ctx) * 3.5;
+      const cells = ctx.zone.floorCells;
+      const altars = (ctx.zone.content && ctx.zone.content.altars) || [];
+      for (let i = 0; i < 14; i++) {
+        const c = cells[Math.floor(this._rnd(ctx) * cells.length)];
+        if (ctx.nav.isBlockedCell(c.x, c.y)) continue;
+        const wx = c.x * 3 + 1.5, wz = c.y * 3 + 1.5;
+        const dh = Math.hypot(wx - this.home.x, wz - this.home.z);
+        if (dh < 2.2 || dh > 9.5) continue;
+        if (altars.some((a) => Math.hypot(a.x - wx, a.z - wz) < 4.2)) continue;
+        this.patrolTarget = { x: wx, z: wz };
+        this.path = []; this.pathTimer = 0;
+        break;
+      }
+    }
+    if (this.patrolTarget) this.followPath(this.patrolTarget, this.cfg.speed * 0.42, dt, ctx, 0.4);
+  }
+  _rnd(ctx) {
+    const r = ctx && (ctx.rng && ctx.rng.ai ? ctx.rng.ai : ctx.rng);
+    return r && typeof r.float === 'function' ? r.float() : 0.5;
+  }
+  // Расталкивание союзников, чтобы не слипались в одну точку.
+  _separate(dt, ctx) {
+    const allies = ctx && ctx.allies;
+    if (!allies || allies.length < 2) return;
+    let px = 0, pz = 0;
+    for (const o of allies) {
+      if (!o || o === this || !o.alive) continue;
+      const dx = this.x - o.x, dz = this.z - o.z, d = Math.hypot(dx, dz);
+      if (d > 0.001 && d < 1.35) { const w = (1.35 - d) / 1.35; px += dx / d * w; pz += dz / d * w; }
+    }
+    if (!px && !pz) return;
+    const l = Math.hypot(px, pz) || 1, sp = 1.3 * dt;
+    const nx = this.x + px / l * sp, nz = this.z + pz / l * sp;
+    if (!ctx.nav.isWallAt(nx, this.z, this.cfg.radius)) this.x = nx;
+    if (!ctx.nav.isWallAt(this.x, nz, this.cfg.radius)) this.z = nz;
+  }
+  // Кружение/фланг вокруг игрока: касательная + подтягивание/отход к желаемой дистанции.
+  _orbit(dt, ctx, player, speed, dir = 1, radius = 4, inward = 0.55) {
+    const dx = this.x - player.x, dz = this.z - player.z, d = Math.hypot(dx, dz) || 1;
+    const nx = dx / d, nz = dz / d;
+    let mx = -nz * this.strafeDir * dir, mz = nx * this.strafeDir * dir;
+    if (d < radius) { mx += nx * 0.7; mz += nz * 0.7; }
+    else if (d > radius + 1.8) { mx -= nx * 0.85; mz -= nz * 0.85; }
+    else if (inward > 0) { mx -= nx * inward; mz -= nz * inward; }
+    const l = Math.hypot(mx, mz) || 1;
+    this.moveToward(this.x + mx / l * 2.0, this.z + mz / l * 2.0, speed, dt, ctx);
+    this.faceTo(player.x, player.z, dt, 7);
+  }
+  // Отход в темноту от света факелов (Ледяной дух/Тень).
+  _fleeLight(dt, ctx, player) {
+    if (!ctx.isInTorchLight) return;
+    const r = this.cfg.radius;
+    for (let k = 0; k < 8; k++) {
+      const a = this.facing + 0.4 + k * (Math.PI * 2 / 8) * ((k % 2) ? 1 : -1) * 0.5;
+      for (const dd of [3.2, 2.2]) {
+        const nx = this.x + Math.sin(a) * dd, nz = this.z + Math.cos(a) * dd;
+        if (ctx.nav.isWallAt(nx, nz, r)) continue;
+        if (ctx.isInTorchLight(nx, nz)) continue;
+        this.moveToward(nx, nz, this.cfg.speed * 1.05, dt, ctx, 0.2);
+        this.faceTo(player.x, player.z, dt, 6);
+        return true;
+      }
+    }
+    // вокруг всё светло — отступаем от игрока
+    const dx = this.x - player.x, dz = this.z - player.z, l = Math.hypot(dx, dz) || 1;
+    this.moveToward(this.x + dx / l * 2, this.z + dz / l * 2, this.cfg.speed, dt, ctx);
+    this.faceTo(player.x, player.z, dt, 6);
+    return true;
   }
 
   _updateShadow(dt, ctx, player, dist, los, target) {
@@ -429,14 +519,22 @@ export class Enemy {
       }
       return;
     }
-    const speed = inLight ? cfg.speed * cfg.lightSpeedFactor : cfg.speed;
-    if (dist < cfg.attackRange && los && this.cooldown <= 0 && !inLight) {
+    // Свет факела: Тень не лезет в освещённый круг, а отходит/кружит в тени.
+    if (inLight) {
+      if (dist < 6.5) this._orbit(dt, ctx, player, cfg.speed * 0.95, 1, 5.2);
+      else this._fleeLight(dt, ctx, player);
+      return;
+    }
+    const speed = cfg.speed;
+    if (dist < cfg.attackRange && los && this.cooldown <= 0) {
       this.state = 'windup'; this.timer = cfg.windup;
       ctx.audio.enemyTelegraph('shadow', { x: this.x, z: this.z });
       return;
     }
-    if (this.sawTimer > 0 && los && dist < cfg.detect && !inLight && this.cooldown <= 0 && dist < cfg.attackRange + 3) {
-      // сближение
+    // После удара или на средней дистанции — заход с фланга/кружение, а не лоб в лоб.
+    if (los && dist < 6.2 && (this.cooldown > 0 || dist > cfg.attackRange + 1.2)) {
+      this._orbit(dt, ctx, player, speed * 0.9, 1, cfg.orbitDist);
+      return;
     }
     this.followPath(target, speed, dt, ctx, cfg.attackRange - 0.4);
   }
@@ -472,6 +570,12 @@ export class Enemy {
     }
     if (this.state === 'recover') {
       this.recoverTimer -= dt;
+      // отскок после рывка: первые 60% восстановления Гончая отходит назад
+      if (this.recoverTimer > cfg.recover * 0.4) {
+        const dx = this.x - player.x, dz = this.z - player.z, l = Math.hypot(dx, dz) || 1;
+        this.moveToward(this.x + dx / l * 2, this.z + dz / l * 2, 2.4, dt, ctx);
+        this.faceTo(player.x, player.z, dt, 8);
+      }
       if (this.recoverTimer <= 0) this.state = 'chase';
       return;
     }
@@ -479,6 +583,11 @@ export class Enemy {
       this.state = 'windup'; this.timer = cfg.lungeWindup;
       ctx.audio.enemyAlert('hound', { x: this.x, z: this.z }, 0.8);
       ctx.audio.enemyTelegraph('hound', { x: this.x, z: this.z });
+      return;
+    }
+    // Перезарядка или средняя дистанция: кружит по дуге, заходя сбоку (не бежит по прямой).
+    if (los && (this.cooldown > 0 || dist < 7.5)) {
+      this._orbit(dt, ctx, player, cfg.speed * 0.82, 1, cfg.orbitDist || 4.6);
       return;
     }
     this.followPath(target, cfg.speed, dt, ctx, 2.4);
@@ -503,6 +612,11 @@ export class Enemy {
       this.blockTimer = 0;
       this.state = 'windup'; this.timer = cfg.windupTime;
       ctx.audio.enemyTelegraph('guard', { x: this.x, z: this.z });
+      return;
+    }
+    // Ветеран: после взмаха не стоит, а переступает по дуге, держа щит к игроку.
+    if (los && this.cooldown > 0 && dist < 4.6) {
+      this._orbit(dt, ctx, player, cfg.speed * 0.62, 1, cfg.orbitDist || 3.2);
       return;
     }
     this.followPath(target, cfg.speed, dt, ctx, cfg.attackRange - 0.5);
@@ -537,11 +651,17 @@ export class Enemy {
       }
       return;
     }
-    const speed = inLight ? cfg.speed * cfg.lightSpeedFactor : cfg.speed;
-    if (dist < cfg.attackRange && los && this.cooldown <= 0 && !inLight) {
+    // Свет факела: дух уходит в темноту и не начинает замах.
+    if (inLight) { this._fleeLight(dt, ctx, player); return; }
+    const speed = cfg.speed;
+    if (dist < cfg.attackRange && los && this.cooldown <= 0) {
       this.state = 'windup'; this.timer = cfg.windupTime;
       ctx.audio.enemyAlert('wraith', { x: this.x, z: this.z }, 0.8);
       ctx.audio.enemyTelegraph('wraith', { x: this.x, z: this.z });
+      return;
+    }
+    if (los && this.cooldown > 0 && dist < 6.5) {
+      this._orbit(dt, ctx, player, speed * 0.85, 1, cfg.orbitDist || 3.4);
       return;
     }
     this.followPath(target, speed, dt, ctx, cfg.attackRange - 0.45);
@@ -568,17 +688,27 @@ export class Enemy {
       ctx.audio.enemyTelegraph('alchemist', { x: this.x, z: this.z });
       return;
     }
+    // Потерял линию огня — меняет позицию, чтобы снова видеть игрока.
+    if (!los && this.cooldown <= 0) {
+      this.followPath(target, cfg.speed * 1.1, dt, ctx, 2.0);
+      return;
+    }
     if (dist < cfg.minRange) {
       const dx = this.x - player.x, dz = this.z - player.z, l = Math.hypot(dx, dz) || 1;
-      const ax = player.x + (dx / l) * cfg.minRange * 1.15, az = player.z + (dz / l) * cfg.minRange * 1.15;
+      // отход по диагонали, а не строго спиной
+      const sx = -dz / l * this.strafeDir * 0.55, sz = dx / l * this.strafeDir * 0.55;
+      const ax = player.x + (dx / l) * cfg.minRange * 1.18 + sx * cfg.minRange * 0.5, az = player.z + (dz / l) * cfg.minRange * 1.18 + sz * cfg.minRange * 0.5;
       if (!ctx.nav.isWallAt(ax, az, cfg.radius)) this.moveToward(ax, az, cfg.retreatSpeed, dt, ctx);
       else {
-        const sx = this.x - (dz / l) * 1.6, sz = this.z + (dx / l) * 1.6;
-        if (!ctx.nav.isWallAt(sx, sz, cfg.radius)) { this.x = sx; this.z = sz; }
-        this.faceTo(player.x, player.z, dt, 6);
+        const bx = this.x - (dz / l) * 1.6 * this.strafeDir, bz = this.z + (dx / l) * 1.6 * this.strafeDir;
+        if (!ctx.nav.isWallAt(bx, bz, cfg.radius)) { this.x = bx; this.z = bz; }
       }
+      this.faceTo(player.x, player.z, dt, 6);
     } else if (dist > cfg.preferredMax) {
       this.followPath(target, cfg.speed, dt, ctx, cfg.preferredMax - 0.5);
+    } else if (los && this.cooldown > 0) {
+      // в удобной зоне на перезарядке — смещается по дуге, не давая себя обойти
+      this._orbit(dt, ctx, player, cfg.speed * 0.7, 1, cfg.orbitDist || 6.2, 0);
     } else {
       this.faceTo(player.x, player.z, dt, 5);
     }
@@ -632,7 +762,6 @@ export class Enemy {
       this.blockTimer = 0.5;
       this._setClip('Block', 1.0, true);
     }
-    if (!blocked && weaponId === 'file' && this.type === 'shadow') dmg *= 1.15;
     this._applyRawDamage(dmg, ctx);
     ctx.fx.burst(new THREE.Vector3(this.x, 1.2, this.z), blocked ? 0xcfd6dd : 0xb9332a, blocked ? 4 : 7, 3.2, 0.4);
     if (this.alive) ctx.audio.enemyHurt(this.type, { x: this.x, z: this.z });

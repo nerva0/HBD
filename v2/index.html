@@ -6,7 +6,7 @@
   <title>HBD</title>
   <meta name="description" content="HBD — атмосферный хоррор от первого лица в подземелье Вальдхейма." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.min.js" } }
   </script>
@@ -36,6 +36,7 @@
     <div id="hud-left" class="panel">
       <div class="hud-head"><span class="brand">HBD</span><span id="fps-counter">60 FPS</span></div>
       <div id="zone-name">ТЕМНИЦА</div>
+      <div id="objective"><span id="objective-text"></span></div>
       <div class="bar-block">
         <div class="bar-label"><span>ЗДОРОВЬЕ <span id="regen-indicator">+ РЕГЕН</span></span><span id="hp-text">100 / 100</span></div>
         <div class="bar-track"><div id="hp-fill" class="bar-fill"></div></div>
@@ -49,7 +50,7 @@
     <div id="hud-right">
       <div id="stats-panel" class="panel">
         <div class="stat" title="Души"><svg class="ico" viewBox="0 0 16 16"><path d="M8 1l4 5-4 9-4-9z"/></svg><span id="souls-count">0</span></div>
-        <div class="stat" title="Сундуки"><svg class="ico" viewBox="0 0 16 16"><path d="M2 6h12v8H2zM2 6l2-3h8l2 3M8 6v3"/></svg><span id="chests-count">0/20</span></div>
+        <div class="stat" title="Сундуки"><svg class="ico" viewBox="0 0 16 16"><path d="M2 6h12v8H2zM2 6l2-3h8l2 3M8 6v3"/></svg><span id="chests-count">0/34</span></div>
         <div class="stat" title="Основные записки"><svg class="ico" viewBox="0 0 16 16"><path d="M4 2h7l2 2v10H4zM6 6h5M6 9h5"/></svg><span id="main-notes-count">0/8</span></div>
       </div>
       <div class="hud-buttons">
@@ -205,7 +206,7 @@
   <!-- ===================== ПОБЕДА ===================== -->
   <div id="screen-victory" class="overlay hidden">
     <div class="modal-panel panel victory-panel">
-      <div class="kicker">КОНЦОВКА</div>
+      <div class="kicker" id="victory-kicker">КОНЦОВКА</div>
       <h2 id="victory-title">УНИЧТОЖЕНИЕ</h2>
       <div id="victory-lines"></div>
       <div id="victory-stats" class="stats-lines hidden"></div>
@@ -233,7 +234,7 @@
         <div id="journal-text" class="journal-text"></div>
       </div>
       <div class="journal-foot">
-        <span class="muted" id="journal-hint">Читай внимательно: печать поддаётся лишь тому, кто помнит.</span>
+        <span class="muted" id="journal-hint">Найденные записки и обрывки памяти сохраняются в журнале и архиве.</span>
         <button id="btn-journal-close" class="btn-primary" type="button">ЗАКРЫТЬ [J]</button>
       </div>
     </div>
@@ -254,7 +255,9 @@
   <!-- ===================== ВОСПОМИНАНИЕ ===================== -->
   <div id="modal-narration" class="overlay hidden">
     <div class="modal-panel panel narration-panel">
-      <div id="narration-title" class="kicker"></div>
+      <div id="narration-kicker" class="kicker"></div>
+      <h2 id="narration-title"></h2>
+      <div id="narration-meta" class="jmeta"></div>
       <div id="narration-text"></div>
       <button id="btn-narration-close" class="btn-primary" type="button">ДАЛЬШЕ</button>
     </div>
@@ -285,6 +288,6 @@
 
   <div id="fatal-error" class="hidden"></div>
 
-  <script type="module" src="./src/main.js?v=043"></script>
+  <script type="module" src="./src/main.js?v=044"></script>
 </body>
 </html>

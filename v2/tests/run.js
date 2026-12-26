@@ -1,26 +1,27 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=043';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=043';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=043';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=043';
+import * as THREE from '../vendor/three/three.module.min.js?v=044';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=044';
+import { ZONES, ZONE_BY_ID, ZONE_CHAIN, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=044';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=044';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
-  CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=043';
-import { generateZone } from '../src/world/map.js?v=043';
-import { Nav } from '../src/world/nav.js?v=043';
-import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=043';
-import { Input } from '../src/core/input.js?v=043';
-import { UI } from '../src/ui/ui.js?v=043';
+  CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS, KEY_ITEMS, RELICS, ENDINGS,
+} from '../src/data/config.js?v=044';
+import { generateZone } from '../src/world/map.js?v=044';
+import { Nav } from '../src/world/nav.js?v=044';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=044';
+import { Input } from '../src/core/input.js?v=044';
+import { UI } from '../src/ui/ui.js?v=044';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=043';
-import { Boss } from '../src/entities/boss.js?v=043';
-import { Enemy } from '../src/entities/enemies.js?v=043';
-import { assets } from '../src/world/assets.js?v=043';
-import { Game } from '../src/systems/game.js?v=043';
-import { SCENES } from '../src/data/scenes.js?v=043';
+} from '../src/systems/rules.js?v=044';
+import { Boss } from '../src/entities/boss.js?v=044';
+import { Enemy } from '../src/entities/enemies.js?v=044';
+import { assets } from '../src/world/assets.js?v=044';
+import { Game } from '../src/systems/game.js?v=044';
+import { SCENES, EPILOGUES } from '../src/data/scenes.js?v=044';
+import { LORE, LORE_IDS } from '../src/data/lore.js?v=044';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -44,12 +45,14 @@ check('4 стадии босса в конфиге', [1, 2, 3, 4].every((s) => B
 check('Алтари: 5 улучшений, лимиты', ALTAR_UPGRADES.length === 5 && ALTAR_STOCK === 2 && ALTAR_MAX_PURCHASES === 4);
 check('Палитры для всех зон', ZONES.every((z) => PALETTES[z.palette]));
 check('Названия зон заданы', ZONES.every((z) => z.name && z.zoneTitle));
-check('CHESTS_TOTAL = 20', CHESTS_TOTAL === 20);
+check('CHESTS_TOTAL = 34 (7 зон)', CHESTS_TOTAL === 34);
+check('Цепочка прохождения: 7 зон, старые id сохранены', ZONE_CHAIN.length === 7 && [0, 1, 2, 3, 4, 5, 6].every((id) => ZONE_BY_ID[id]) && new Set(ZONE_CHAIN).size === 7);
 for (const z of ZONES) {
-  if (z.id === 0) check('Темница: обратного выхода нет', !z.backExit);
-  else check(`Зона ${z.id}: обратный выход ведёт в зону ${z.id - 1}`, !!z.backExit && z.backExit.toZone === z.id - 1 && !!z.backExit.label);
-  if (z.id < 4) check(`Зона ${z.id}: прямой выход ведёт в зону ${z.id + 1}`, !!z.exit && z.exit.toZone === z.id + 1);
-  else check('Тронный зал: прямого выхода нет', !z.exit);
+  const ci = ZONE_CHAIN.indexOf(z.id);
+  if (ci === 0) check('Темница: обратного выхода нет', !z.backExit);
+  else check(`Зона ${z.id}: обратный выход ведёт в зону ${ZONE_CHAIN[ci - 1]}`, !!z.backExit && z.backExit.toZone === ZONE_CHAIN[ci - 1] && !!z.backExit.label);
+  if (ci === ZONE_CHAIN.length - 1) check('Тронный зал: прямого выхода нет', !z.exit);
+  else check(`Зона ${z.id}: прямой выход ведёт в зону ${ZONE_CHAIN[ci + 1]}`, !!z.exit && z.exit.toZone === ZONE_CHAIN[ci + 1]);
 }
 {
   const meta = generateZone(ZONE_BY_ID[1], makeZoneStreams('meta', 1));
@@ -67,23 +70,31 @@ for (const z of ZONES) {
     if (p.kind === 'weapon') check(`Зона ${z.id}: оружие ${p.ref} существует`, !!WEAPON_BY_ID[p.ref]);
     else if (p.kind === 'memory') check(`Зона ${z.id}: память ${p.ref} существует`, !!MEMORY[p.ref]);
     else if (p.kind === 'secret') check(`Зона ${z.id}: секрет ${p.ref} существует`, NOTES[p.ref] && NOTES[p.ref].cat === 'secret');
+    else if (p.kind === 'key') check(`Зона ${z.id}: ключ ${p.ref} существует`, !!KEY_ITEMS[p.ref]);
+    else if (p.kind === 'relic') check(`Зона ${z.id}: реликвия ${p.ref} существует`, !!RELICS[p.ref]);
+    else if (p.kind === 'souls') check(`Зона ${z.id}: души-награда ${p.id}`, !!p.amount);
     else check(`Зона ${z.id}: записка ${p.ref} существует`, !!NOTES[p.ref]);
   }
+  for (const lo of z.lore || []) check(`Зона ${z.id}: лор ${lo.id} описан`, !!LORE[lo.id] && (!lo.kind || LORE[lo.id].kind === lo.kind));
   chestsTotal += z.chests.length;
   for (const e of z.enemies) check(`Зона ${z.id}: враг ${e.id} имеет тип`, ['shadow', 'hound', 'guard', 'alchemist', 'wraith'].includes(e.type));
-  for (const b of z.barriers) check(`Зона ${z.id}: барьер ${b.id} имеет тип`, ['chain', 'cracked', 'seal'].includes(b.type));
+  for (const b of z.barriers) check(`Зона ${z.id}: барьер ${b.id} имеет тип`, ['chain', 'cracked', 'seal', 'lock'].includes(b.type));
+  if (z.barriers.some((b) => b.type === 'lock')) check(`Зона ${z.id}: у замка есть ключ и ссылка`, z.barriers.filter((b) => b.type === 'lock').every((b) => !!KEY_ITEMS[b.key] && Array.isArray(b.link)));
 }
-check('Всего сундуков ровно 20', chestsTotal === 20 && chestsTotal === CHESTS_TOTAL, `сейчас ${chestsTotal}`);
+check('Всего сундуков ровно 34', chestsTotal === 34 && chestsTotal === CHESTS_TOTAL, `сейчас ${chestsTotal}`);
+check('Ключи и реликвии: по 3, все размещены в зонах', Object.keys(KEY_ITEMS).length === 3 && Object.keys(RELICS).length === 3 && Object.keys(KEY_ITEMS).every((k) => ZONES.some((z) => z.pickups.some((p) => p.kind === 'key' && p.ref === k))) && Object.keys(RELICS).every((r) => ZONES.some((z) => z.pickups.some((p) => p.kind === 'relic' && p.ref === r))));
+check('Лор: не меньше 20 осматриваемых мест, у всех тексты', LORE_IDS.length >= 20 && Object.values(LORE).every((l) => l.title && l.text && l.text.length > 40));
+check('Зоны-локации: 7 зон с палитрами garrison/mines', !!PALETTES.garrison && !!PALETTES.mines && ZONE_BY_ID[5].palette === 'garrison' && ZONE_BY_ID[6].palette === 'mines');
 for (const id of MAIN_NOTE_IDS) check(`Основная записка ${id} имеет находку`, ZONES.some((z) => z.pickups.some((p) => p.kind === 'note' && p.ref === id)));
 for (const id of SECRET_NOTE_IDS) check(`Секрет ${id} доступен (находка или тайник)`, ZONES.some((z) => z.pickups.some((p) => p.ref === id)) || (ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.secret === id));
 for (const id of MEMORY_IDS) check(`Память ${id} доступна (находка или тайник)`, ZONES.some((z) => z.pickups.some((p) => p.ref === id)) || (ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === id));
 for (const id of ['file', 'hammer', 'sword', 'katana', 'gun']) check(`Оружие ${id} где-то лежит`, ZONES.some((z) => z.pickups.some((p) => p.kind === 'weapon' && p.ref === id)));
-check('Алтари есть в 3 зонах (склепы, катакомбы, руины)', [1, 2, 3].every((id) => ZONE_BY_ID[id].altars.length === 1));
+check('Алтари есть в 4 зонах (гарнизон, склепы, катакомбы, руины)', [5, 1, 2, 3].every((id) => ZONE_BY_ID[id].altars.length === 1));
 check('4 статуи в руинах и 4 в тронном зале', ZONE_BY_ID[3].statues.length === 4 && ZONE_BY_ID[4].statues.length === 4);
 check('Тайник короля в руинах', ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === 'mem_crown');
 
 // ================= КАРТА И СВЯЗНОСТЬ (много сидов) =================
-section('Генерация карт: 300 сидов × 5 зон');
+section('Генерация карт: 300 сидов × 7 зон');
 const SEEDS = 300;
 let mapErrors = [];
 let determinismOk = true;
@@ -142,6 +153,16 @@ for (let i = 0; i < SEEDS; i++) {
     if (def.id === 0) {
       const ex = zone.content.exit;
       if (nav.reachableFrom(zone.content.spawn.x, zone.content.spawn.z, [{ x: ex.x, z: ex.z }])) mapErrors.push(`${tag}: выход темницы достижим без перепиливания цепи`);
+      const relic = zone.content.pickups.find((p) => p.ref === 'relic_warden');
+      if (relic && nav.reachableFrom(zone.content.spawn.x, zone.content.spawn.z, [{ x: relic.x, z: relic.z }])) mapErrors.push(`${tag}: запертая камера достижима без ключа тюремщика`);
+    }
+    if (def.id === 1) {
+      const relic = zone.content.pickups.find((p) => p.ref === 'relic_alchemist');
+      if (relic && nav.reachableFrom(zone.content.spawn.x, zone.content.spawn.z, [{ x: relic.x, z: relic.z }])) mapErrors.push(`${tag}: архивная ниша достижима без ключа алхимика`);
+    }
+    if (def.id === 5) {
+      const relic = zone.content.pickups.find((p) => p.ref === 'relic_miner');
+      if (relic && nav.reachableFrom(zone.content.spawn.x, zone.content.spawn.z, [{ x: relic.x, z: relic.z }])) mapErrors.push(`${tag}: казённик достижим без ключа штейгера`);
     }
     if (def.id === 2) {
       const al = zone.content.chests.find((c) => c.room === 'alcove');
@@ -1516,7 +1537,7 @@ section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, д�
         playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
 
       // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
-      const { AudioSys } = await import('../src/systems/audio.js?v=043');
+      const { AudioSys } = await import('../src/systems/audio.js?v=044');
       const a = new AudioSys();
       a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
       a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;
@@ -1754,12 +1775,12 @@ section('0.5.0: новые враги, события, услуги алтаря
       try {
         const ui = new UI();
         const archive = defaultArchive(); archive.notes = { m1: true, m2: true, o1: true }; archive.memory = { mem_ring: true };
-        const run = freshRun('journal-050'); run.flags.notes = ['m2']; run.flags.memory = [];
+        const run = freshRun('journal-050'); run.flags.notes = ['m2']; run.flags.memory = []; run.flags.visited = [0, 1, 2, 3, 4, 5, 6];
         ui.showJournal(archive, run);
         const listText = els['journal-list'].textContent;
         const hint = els['journal-hint'].textContent;
         const hasRunBadge = listText.includes('СЕЙЧАС') && listText.includes('АРХИВ');
-        const hasZoneHint = hint.includes('Не хватает в забеге') && (hint.includes('СКЛЕПЫ') || hint.includes('КАТАКОМБЫ') || hint.includes('РУИНЫ'));
+        const hasZoneHint = hint.includes('Не найдено в пройденных местах') && (hint.includes('СКЛЕПЫ') || hint.includes('КАТАКОМБЫ') || hint.includes('РУИНЫ'));
         const firstText = els['journal-text'].textContent;
         // выбрать архивную запись m1 (кнопка с её заголовком)
         const btns = Array.from(els['journal-list'].querySelectorAll('button'));
@@ -1803,15 +1824,16 @@ section('0.5.0: новые враги, события, услуги алтаря
       const started = g.state === 'cinematic' && events.cin.length === 1;
       g.updateCinematic(0.1);
       const firstLine = events.lines[events.lines.length - 1];
-      g.updateCinematic(2.35);
+      const ls = SCENES.awake.lineMs / 1000;
+      g.updateCinematic(ls + 0.02);
       const secondLine = events.lines[events.lines.length - 1];
       const lineChanged = firstLine !== secondLine && secondLine === SCENES.awake.lines[1];
-      const durOk = Math.abs(g.cinematic.dur - SCENES.awake.lines.length * SCENES.awake.lineMs / 1000) < 1e-6;
-      g.updateCinematic(4.6);
+      const durOk = Math.abs(g.cinematic.dur - SCENES.awake.lines.length * ls) < 1e-6;
+      g.updateCinematic(ls * 2);
       const naturalEnd = g.state === 'playing' && done === 1 && !g.cinematic && events.hidden === 1;
       g.startCinematic('awake', () => { done++; });
       g.skipCinematic();
-      check('0.5.0 сцена: стартует, строки меняются по времени, сама завершается за ~6.9 с и пропускается', started && lineChanged && durOk && naturalEnd && done === 2 && g.state === 'playing' && events.hidden === 2, `started=${started} lineChanged=${lineChanged} durOk=${durOk} natural=${naturalEnd} done=${done} state=${g.state}`);
+      check('0.6.0 сцена: стартует, строки меняются по времени, сама завершается по длительности и пропускается', started && lineChanged && durOk && naturalEnd && done === 2 && g.state === 'playing' && events.hidden === 2, `started=${started} lineChanged=${lineChanged} durOk=${durOk} natural=${naturalEnd} done=${done} state=${g.state}`);
     }
   } finally {
     restore();
@@ -1856,6 +1878,406 @@ section('0.5.0: руки и хват для 5 оружий, освещаемые
       !!g.playerShadow && g.playerShadow.userData.noDispose === true && g.enemies.length > 0 && g.enemies.every((e) => !!e.blobShadow && e.blobShadow.userData.noDispose === true),
       `player=${!!g.playerShadow} enemies=${g.enemies.filter((e) => e.blobShadow).length}/${g.enemies.length}`);
   } finally { restore(); }
+}
+
+// ================= 0.6.0: ЛОКАЦИИ, МЕТРОИДВАНИЯ, ЛОР, ПОДАЧА СЮЖЕТА, ИИ И БАЛАНС =================
+section('0.6.0: 7 зон, ключи/реликвии, лор, записки-панели, пролог/эпилог, цели, ИИ');
+{
+  const noop = () => {};
+  const keysN = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+  const backupN = keysN.map((k) => [k, localStorage.getItem(k)]);
+  const restoreN = () => { for (const [k, v] of backupN) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const mkEl = (id, tag = 'div') => { const e = document.createElement(tag); e.id = id; document.body.appendChild(e); return e; };
+  const mkUI = () => {
+    const rec = { nav: [], cine: [], won: [] };
+    const ui = new Proxy({
+      toasts: [], rec,
+      toast(t) { this.toasts.push(t); },
+      showNarration(title, text, opts) { rec.nav.push({ title, text, opts }); },
+      showCinematic(c) { rec.cine.push(c); },
+      showVictory(id, rows) { rec.won.push({ id, rows }); },
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    return { ui, rec };
+  };
+  const mkGame = (opts = {}) => {
+    const engine = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100), ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10), render: noop, setQuality: noop };
+    const input = { enabled: false, keys: new Set(), reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; } };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const { ui, rec } = mkUI();
+    const g = new Game({ engine, input, audio, ui });
+    if (opts.booted) { g.booted = true; g.skipCinematics = false; g.autoPause = false; }
+    return { g, rec, ui };
+  };
+  const placeAt = (g, x, z) => { g.player.x = x; g.player.z = z; g.player.y = g.nav.heightAt(x, z); g.player.yaw = 0; g.resetInterpolation(); g.acc = 0; };
+  try {
+    // ---- 1. Данные мира 0.6.0 и отсутствие спойлеров в начале ----
+    {
+      check('0.6.0 мир: 7 зон в цепочке, 34 сундука, 21 осматриваемое место', ZONE_CHAIN.length === 7 && CHESTS_TOTAL === 34 && LORE_IDS.length === 21, `${ZONE_CHAIN.length}/${CHESTS_TOTAL}/${LORE_IDS.length}`);
+      const kinds = new Set();
+      for (const z of ZONES) for (const r of z.rooms) if (r.kind) kinds.add(r.kind);
+      const needKinds = ['cell', 'kitchen', 'mess', 'barracks', 'captain', 'armory', 'chapel', 'embalm', 'lab', 'library', 'cold', 'mine', 'foreman', 'pump', 'bedroom', 'study', 'dining', 'throne', 'vestibule', 'shrine'];
+      const missed = needKinds.filter((k) => !kinds.has(k));
+      check('0.6.0 локации: комнаты-функции (жилые, рабочие, культовые, шахтёрские) заданы', missed.length === 0, `нет: ${missed.join(',')}`);
+      check('0.6.0 локации: у новых зон Гарнизон и Штольни не меньше 10 комнат и 3 мест лора', ZONE_BY_ID[5].rooms.length >= 10 && ZONE_BY_ID[6].rooms.length >= 7 && ZONE_BY_ID[5].lore.length >= 3 && ZONE_BY_ID[6].lore.length >= 3);
+      check('0.6.0 сюжет: пролог и пробуждение не раскрывают твист и зверя', SCENES.prologue && SCENES.prologue.lines.length === 4 && SCENES.awake.lines.length === 3 && ![...SCENES.prologue.lines, ...SCENES.awake.lines].join(' ').match(/химер|ОТЕЦ|король — это ты|ты — король|Печать|Пятый зверь/i), SCENES.awake.lines.join(' ').slice(0, 80));
+      check('0.6.0 сюжет: эпилоги для обеих концовок заданы (по 3 строки)', EPILOGUES.destroy && EPILOGUES.free && EPILOGUES.destroy.lines.length === 3 && EPILOGUES.free.lines.length === 3 && EPILOGUES.free.title !== EPILOGUES.destroy.title);
+      check('0.6.0 сюжет: прологовая сцена с артом, пробуждение без арта', !!SCENES.prologue.art && !SCENES.awake.art);
+    }
+
+    // ---- 2. Журнал: без спойлеров, зоны только для посещённых, вкладка «Места», ключи/реликвии ----
+    {
+      const ids = ['modal-journal', 'journal-tabs', 'journal-progress', 'journal-hint', 'journal-list', 'journal-text'];
+      const els = {}; for (const id of ids) els[id] = mkEl(id);
+      try {
+        const ui = new UI();
+        const archive = defaultArchive();
+        const run = freshRun('j-spoiler'); run.flags.visited = [0];
+        ui.showJournal(archive, run);
+        const hint0 = els['journal-hint'].textContent;
+        const list0 = els['journal-list'].textContent;
+        const spoilers0 = /Печать в тронный зал|Зверь отступил|Освобождени|СКЛЕПЫ|КАТАКОМБЫ|РУИНЫ|ТРОННЫЙ/i.test(hint0 + ' ' + list0);
+        check('0.6.0 журнал: в начале нет спойлеров про печать/зверя/финалы и зоны впереди', !spoilers0, hint0.slice(0, 120));
+        run.flags.visited = [0, 1]; ui.showJournal(archive, run);
+        const list1 = els['journal-list'].textContent;
+        const hint1 = els['journal-hint'].textContent;
+        check('0.6.0 журнал: после посещения склепов подсказка показывает знакомую зону, но не непройденные', hint1.includes('СКЛЕПЫ') && hint1.includes('впереди') && !hint1.includes('КАТАКОМБЫ'), hint1.slice(0, 140));
+        // вкладка «Места»
+        const loreTab = Array.from(els['journal-tabs'].querySelectorAll('button')).find((b) => b.textContent.includes('Места'));
+        check('0.6.0 журнал: есть вкладка «Места»', !!loreTab && loreTab.textContent.includes('/21'));
+        if (loreTab) {
+          loreTab.click();
+          const lt = els['journal-list'].textContent;
+          check('0.6.0 журнал: вкладка «Места» показывает неосмотренные места без названий', lt.includes('место не осмотрено') && !lt.includes(LORE.lore_ru_portrait.title));
+          run.flags.lore = ['lore_ru_portrait']; archive.lore = { lore_ru_portrait: true }; ui._journal.tab = 'lore'; ui._renderJournal();
+          const lt2 = els['journal-list'].textContent + ' ' + els['journal-text'].textContent;
+          check('0.6.0 журнал: осмотренное место открывается с текстом', lt2.includes(LORE.lore_ru_portrait.title) && lt2.includes(LORE.lore_ru_portrait.text.slice(0, 30)));
+        }
+        const prog = els['journal-progress'].textContent;
+        check('0.6.0 журнал: прогресс показывает ключи и реликвии', prog.includes('ключи') && prog.includes('реликвии') && prog.includes('места'));
+      } finally { for (const id of ids) els[id].remove(); }
+    }
+
+    // ---- 3. Записка и секрет открываются панелью с автором и текстом; лор осматривается ----
+    {
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g, rec } = mkGame();
+      g.startNewGame('note-panel');
+      g.goToZone(1, { from: 'forward' });
+      const pm1 = g.zone.content.pickups.find((p) => p.ref === 'm1');
+      g.currentInteract = { type: 'pickup', obj: pm1 };
+      g.tryInteract();
+      const nav1 = rec.nav[rec.nav.length - 1];
+      check('0.6.0 подача: основная записка сразу открывается панелью (заголовок, автор, текст, счётчик)', g.state === 'narration' && nav1 && nav1.title === NOTES.m1.title && nav1.text === NOTES.m1.text && nav1.opts.kicker === 'ОСНОВНАЯ ЗАПИСКА' && nav1.opts.meta.includes(NOTES.m1.author) && nav1.opts.meta.includes('1/8'), JSON.stringify(nav1 && nav1.opts));
+      g.closeNarration();
+      check('0.6.0 подача: после закрытия панели игра возвращается в playing', g.state === 'playing' && g.run.flags.notes.includes('m1'));
+
+      // лор в темнице
+      g.enterZone(0, {});
+      const lo = g.zone.content.lore.find((l) => l.id === 'lore_dun_scratches');
+      placeAt(g, lo.x, lo.z + 0.6);
+      const cur = g.findInteract();
+      const loreType = cur && cur.type === 'lore' && cur.obj.id === 'lore_dun_scratches';
+      g.tryInteract();
+      const nav2 = rec.nav[rec.nav.length - 1];
+      check('0.6.0 лор: объект осматривается через E, открывает текст и пишется в журнал/архив', loreType && g.state === 'narration' && nav2 && nav2.title === LORE.lore_dun_scratches.title && nav2.opts.kicker === 'ОСМОТР МЕСТА' && g.run.flags.lore.includes('lore_dun_scratches') && g.archive.lore.lore_dun_scratches === true, JSON.stringify({ loreType, state: g.state, t: nav2 && nav2.title }));
+      g.closeNarration();
+      g.currentInteract = null;
+      const cur2 = g.findInteract();
+      check('0.6.0 лор: повторно осмотренное место не предлагается', !cur2 || cur2.type !== 'lore', cur2 && cur2.type);
+      // секретный документ
+      g.enterZone(2, {});
+      const ps1 = g.zone.content.pickups.find((p) => p.ref === 's1');
+      g.currentInteract = { type: 'pickup', obj: ps1 };
+      g.tryInteract();
+      const nav3 = rec.nav[rec.nav.length - 1];
+      check('0.6.0 подача: секретный документ открывается панелью с пометкой', g.state === 'narration' && nav3 && nav3.opts.kicker === 'СЕКРЕТНЫЙ ДОКУМЕНТ' && nav3.title === NOTES.s1.title && nav3.opts.meta.includes(NOTES.s1.author));
+      g.closeNarration();
+    }
+
+    // ---- 4. Метроидвания: ключи из новых зон открывают запертые комнаты ранних зон, реликвии дают бонусы ----
+    {
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g } = mkGame();
+      g.startNewGame('metro-06');
+      // без ключа запертая камера не открывается
+      g.enterZone(0, {});
+      const bVault = g.zone.content.barriers.find((b) => b.id === 'b_vault');
+      placeAt(g, bVault.x, bVault.z + 0.8);
+      const curNoKey = g.findInteract();
+      const lockedInfo = curNoKey && curNoKey.type === 'info' && curNoKey.label.includes('Заперто') && curNoKey.label.includes('Ключ тюремщика');
+      g.tryInteract();
+      check('0.6.0 замок: без ключа показывается «Заперто. Нужен ключ…», барьер на месте', lockedInfo && !g.run.flags.barriers.includes('b_vault') && g.nav.blocked.size >= 1, JSON.stringify(curNoKey && { type: curNoKey.type, label: curNoKey.label }));
+      // подбираем ключ тюремщика в гарнизоне
+      g.goToZone(5, { from: 'forward' });
+      const pKey = g.zone.content.pickups.find((p) => p.ref === 'key_warden');
+      g.currentInteract = { type: 'pickup', obj: pKey };
+      g.tryInteract();
+      check('0.6.0 ключ: ключ тюремщика подбирается в гарнизоне', g.run.flags.keys.includes('key_warden') && g.run.flags.pickups.includes(pKey.id));
+      // возвращаемся в темницу (метроидвания!)
+      g.goToZone(0, { from: 'back' });
+      const bV2 = g.zone.content.barriers.find((b) => b.id === 'b_vault');
+      placeAt(g, bV2.x, bV2.z + 0.8);
+      const curKey = g.findInteract();
+      const lockPrompt = curKey && curKey.type === 'lockGate';
+      g.tryInteract();
+      check('0.6.0 метроидвания: с ключом замок открывается, барьер снят', lockPrompt && g.run.flags.barriers.includes('b_vault') && g.world.barriers.get('b_vault').removed === true && !g.nav.blocked.has(`${bV2.cx},${bV2.cy}`), JSON.stringify(curKey && { type: curKey.type, label: curKey.label }));
+      const rel = g.zone.content.pickups.find((p) => p.ref === 'relic_warden');
+      g.currentInteract = { type: 'pickup', obj: rel };
+      const hp0 = g.run.maxHp;
+      g.tryInteract();
+      check('0.6.0 реликвия: Печать тюремщика даёт +20 к максимуму здоровья', g.run.flags.relics.includes('relic_warden') && g.run.maxHp === hp0 + 20 && g.hasRelic('relic_warden'));
+      // ключ алхимика (катакомбы) → архивная ниша (склепы) → +1 заряд оберега
+      g.goToZone(2, { from: 'forward' });
+      const pKA = g.zone.content.pickups.find((p) => p.ref === 'key_alchemist');
+      g.currentInteract = { type: 'pickup', obj: pKA }; g.tryInteract();
+      g.goToZone(1, { from: 'back' });
+      const bArch = g.zone.content.barriers.find((b) => b.id === 'b_archive');
+      placeAt(g, bArch.x, bArch.z - 0.8);
+      g.currentInteract = g.findInteract(); g.tryInteract();
+      const relA = g.zone.content.pickups.find((p) => p.ref === 'relic_alchemist');
+      g.currentInteract = { type: 'pickup', obj: relA }; g.tryInteract();
+      check('0.6.0 метроидвания: ключ алхимика открывает архивную нишу в склепах, реликвия даёт 3-й заряд оберега', g.run.flags.barriers.includes('b_archive') && g.run.flags.relics.includes('relic_alchemist') && g.wardCap() === 3 && g.run.wardCharges === 3, `cap=${g.wardCap()} charges=${g.run.wardCharges}`);
+      // ключ штейгера (штольни) → казённик (гарнизон) → +1 аптечка
+      g.goToZone(6, { from: 'forward' });
+      const pKM = g.zone.content.pickups.find((p) => p.ref === 'key_miner');
+      g.currentInteract = { type: 'pickup', obj: pKM }; g.tryInteract();
+      g.goToZone(5, { from: 'back' });
+      const bSB = g.zone.content.barriers.find((b) => b.id === 'b_strongbox');
+      placeAt(g, bSB.x, bSB.z - 0.8);
+      g.currentInteract = g.findInteract(); g.tryInteract();
+      const relM = g.zone.content.pickups.find((p) => p.ref === 'relic_miner');
+      g.currentInteract = { type: 'pickup', obj: relM }; g.tryInteract();
+      check('0.6.0 метроидвания: ключ штейгера открывает казённик в гарнизоне, реликвия даёт +1 слот аптечки', g.run.flags.barriers.includes('b_strongbox') && g.run.flags.relics.includes('relic_miner') && g.medkitCap() === 3, `medkitCap=${g.medkitCap()}`);
+    }
+
+    // ---- 5. Цели в HUD без спойлеров и этапы финала ----
+    {
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g } = mkGame();
+      g.startNewGame('objective-06');
+      const o0 = g.currentObjective();
+      check('0.6.0 цель: в начале темницы без спойлеров', o0 === 'Найти оружие в камере' && !/Печать|Зверь|Химер/i.test(o0), o0);
+      g.run.owned.push('file'); g.equipWeapon('file', true);
+      check('0.6.0 цель: с оружием — выбраться из темницы', g.currentObjective() === 'Выбраться из темницы');
+      g.goToZone(5, { from: 'forward' });
+      check('0.6.0 цель: гарнизон ведёт к склепам', g.currentObjective().includes('гарнизон') && !/Печать|Зверь/i.test(g.currentObjective()));
+      g.goToZone(3, { from: 'forward' });
+      const o3a = g.currentObjective();
+      g.run.flags.notes = MAIN_NOTE_IDS.slice();
+      const o3b = g.currentObjective();
+      g.run.flags.rewards.push('repel_3');
+      const o3c = g.currentObjective();
+      check('0.6.0 цель: руины ведут по этапам (записки → отступивший зверь → тронный зал)', o3a.includes('основные записки (0/8)') && o3b.includes('Зверь должен отступить') && o3c === 'Войти в тронный зал', `${o3a} | ${o3b} | ${o3c}`);
+    }
+    {
+      // 3-фазный финал: последствия → эпилог → итоги
+      const ids = ['screen-victory', 'victory-kicker', 'victory-title', 'victory-lines', 'victory-stats', 'victory-next-row', 'victory-actions', 'btn-victory-next', 'btn-victory-skip'];
+      const els = {}; for (const id of ids) els[id] = mkEl(id, id.startsWith('btn-') ? 'button' : 'div');
+      try {
+        const ui = new UI();
+        ui.showVictory('free', [['Души', '77']]);
+        const p0 = els['victory-kicker'].textContent === 'КОНЦОВКА' && els['victory-title'].textContent === ENDINGS.free.title && els['victory-lines'].textContent.includes('Вальдхейм') && els['btn-victory-next'].textContent.includes('ЭПИЛОГ') && els['victory-stats'].classList.contains('hidden') && !els['victory-actions'].classList.contains('hidden') === false;
+        ui.victoryNext();
+        const p1 = els['victory-kicker'].textContent === 'ЭПИЛОГ' && els['victory-title'].textContent === EPILOGUES.free.title && els['victory-lines'].textContent.includes(EPILOGUES.free.lines[0].slice(0, 20)) && els['btn-victory-next'].textContent.includes('ИТОГИ') && els['victory-stats'].classList.contains('hidden') && els['victory-actions'].classList.contains('hidden');
+        ui.victoryNext();
+        const p2 = els['screen-victory'].classList.contains('show-stats') && !els['victory-stats'].classList.contains('hidden') && !els['victory-actions'].classList.contains('hidden') && els['victory-next-row'].classList.contains('hidden') && els['victory-stats'].textContent.includes('77');
+        ui.showVictory('destroy', [['Души', '5']]); ui.showVictoryStats();
+        const skipped = els['victory-kicker'].textContent === 'ИТОГИ' && !els['victory-stats'].classList.contains('hidden') && els['victory-lines'].textContent.includes('Вальдхейм') && els['victory-stats'].textContent.includes('5');
+        ui.hideAllOverlays();
+        check('0.6.0 финал: последствия → эпилог → статистика, «Пропустить» сразу открывает итоги', p0 && p1 && p2 && skipped, `p0=${p0} p1=${p1} p2=${p2} skip=${skipped}`);
+      } finally { for (const id of ids) els[id].remove(); }
+    }
+
+    // ---- 6. Пролог → пробуждение → игра ----
+    {
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g, rec } = mkGame({ booted: true });
+      g.startNewGame('prologue-06');
+      const first = g.cinematic && g.cinematic.id;
+      const art1 = rec.cine[0] && rec.cine[0].art;
+      g.skipCinematic();
+      const second = g.cinematic && g.cinematic.id;
+      const stillCine = g.state === 'cinematic';
+      g.skipCinematic();
+      check('0.6.0 сцены: новый забег запускает пролог с артом, затем пробуждение, затем игру', first === 'prologue' && !!art1 && second === 'awake' && stillCine && g.state === 'playing' && g.run.flags.cutscenes.includes('prologue') && g.run.flags.cutscenes.includes('awake'), `${first}/${second}/${g.state}`);
+    }
+
+    // ---- 7. Миграция сохранений 0.5.0 → 3 и совместимость зон 0..6 ----
+    {
+      const old = { version: 2, seed: 'old-050', zone: 6, time: 50, hp: 80, maxHp: 100, flags: { notes: ['m1'], chests: ['c_cr_1'], pickups: ['p_m1'] }, deadEnemies: [] };
+      const m = migrateRun(old);
+      check('0.6.0 миграция: сохранение 0.5.0 получает версию 3, зоны 0..6, пустые ключи/реликвии/лор/посещённые', m && m.version === SAVE_VERSION && SAVE_VERSION === 3 && m.zone === 6 && Array.isArray(m.flags.keys) && Array.isArray(m.flags.relics) && Array.isArray(m.flags.lore) && m.flags.visited.includes(6) && m.flags.notes.includes('m1'), JSON.stringify(m && { v: m.version, z: m.zone, vis: m.flags.visited }));
+      const old2 = { seed: 'old-050z3', zone: 3, flags: {} };
+      const m2 = migrateRun(old2);
+      check('0.6.0 миграция: старая зона 3 (руины) остаётся руинами, ID находок не меняются', m2.zone === 3 && m2.flags.visited.includes(3));
+    }
+
+    // ---- 8. Полная зачистка не нужна: печать и финалы зависят только от сюжетных находок ----
+    {
+      const run = freshRun('no-clear');
+      const open = sealGateState({ flags: { notes: MAIN_NOTE_IDS.slice(), rewards: ['repel_3'] } });
+      const blocked = sealGateState({ flags: { notes: MAIN_NOTE_IDS.slice() } });
+      const releaseRun = { flags: { notes: [], memory: MEMORY_IDS.slice(), secret: SECRET_NOTE_IDS.slice(), chests: [], lore: [], relics: [] } };
+      const g = new Game({ engine: { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), ambient: new THREE.AmbientLight(), playerLight: new THREE.PointLight(), render: noop, setQuality: noop }, input: { keys: new Set(), reset: noop, exitLock: noop, requestLock: noop }, audio: new Proxy({}, { get: () => noop }), ui: new Proxy({ toast: noop }, { get: (t, p) => (p in t ? t[p] : noop) }) });
+      g.run = releaseRun;
+      g.zone = { content: { chests: [] } };
+      const knows = g.knowsRelease();
+      const emptyRun = { flags: { memory: [], secret: [], chests: Array(34).fill('c'), lore: ['x'] } };
+      g.run = emptyRun;
+      check('0.6.0 без зачистки: печать открывается сюжетными записками и отступлением зверя, «Освобождение» — памятью и секретами (без сундуков/лора/реликвий)', open === 'open' && blocked === 'beast' && knows === true && g.knowsRelease() === false && run.flags.chests.length === 0, `${open}/${blocked}/${knows}/${g.knowsRelease()}`);
+    }
+
+    // ---- 9. Баланс оружия/врагов и бонусы по типам ----
+    {
+      const w = WEAPON_BY_ID;
+      check('0.6.0 баланс: роли оружия (напильник 12, молот 42, меч 30, катана 20+кровотечение, огнестрел 60)', w.file.damage === 12 && w.hammer.damage === 42 && w.sword.damage === 30 && w.katana.damage === 20 && w.katana.bleed >= 9 && w.gun.damage === 60, JSON.stringify([w.file.damage, w.hammer.damage, w.sword.damage, w.katana.damage, w.gun.damage]));
+      check('0.6.0 баланс: бонусы оружия (напильник ×1.2 по Теням, меч ×1.25 по Гончим)', w.file.bonusVs.shadow === 1.2 && w.sword.bonusVs.hound === 1.25);
+      check('0.6.0 баланс: здоровье врагов (Тень 40, Гончая 36, Страж 110, Алхимик 50, Дух 38)', ENEMIES.shadow.hp === 40 && ENEMIES.hound.hp === 36 && ENEMIES.guard.hp === 110 && ENEMIES.alchemist.hp === 50 && ENEMIES.wraith.hp === 38);
+      // фактический урон с бонусом в игре
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g } = mkGame();
+      g.startNewGame('bonus-06');
+      g.run.owned.push('file', 'sword'); g.equipWeapon('file', true);
+      const rm = g.zone.roomById.guard;
+      const e = g.enemies.find((en) => en.id === 'e_dun_1');
+      e.aggro = false; e.x = (rm.x + 4) * CELL + 1.5; e.z = (rm.y + 4) * CELL + 1.5;
+      placeAt(g, e.x, e.z + 1.3); g.player.yaw = Math.atan2(-(e.x - g.player.x), -(e.z - g.player.z));
+      // страховка: прямая атака по цели (LOS не нужен в комнате)
+      g.player.attackCooldown = 0;
+      const hp0 = e.hp;
+      g.playerAttack();
+      const dealt = hp0 - e.hp;
+      check('0.6.0 баланс: напильник наносит Тени 12×1.2 = 14.4 урона', Math.abs(dealt - 14.4) < 0.01, `dealt=${dealt.toFixed(2)}`);
+    }
+
+    // ---- 10. ИИ: патруль, оповещение союзников, кружение/фланг, отход, свет ----
+    {
+      const fakeNav = { isWallAt: () => false, isBlockedCell: () => false, lineOfSight: () => true, findPath: (ax, az, bx, bz) => [{ x: bx, z: bz }], heightAt: () => 0 };
+      const mkCtx = (player, extra = {}) => ({
+        nav: fakeNav, player: { inSafeZone: false, ...player }, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop },
+        rng: new Rng(11), damagePlayer: noop, onEnemyDied: noop, isInTorchLight: () => false, ...extra,
+      });
+      // Патруль в реальной зоне
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g } = mkGame();
+      g.startNewGame('ai-patrol');
+      const pe = g.enemies.find((en) => en.id === 'e_dun_1');
+      const hx = pe.x, hz = pe.z;
+      pe.aggro = false;
+      const pctx = g._enemyCtx();
+      // игрок в стартовой камере далеко и вне видимости
+      for (let i = 0; i < 60 * 7; i++) pe.update(1 / 60, pctx);
+      const distP = Math.hypot(pe.x - hx, pe.z - hz);
+      check('0.6.0 ИИ: без агра враг патрулирует ближние клетки (сдвигается с места)', distP > 0.6 && pe.alive, `shift=${distP.toFixed(2)}`);
+
+      // Оповещение союзников
+      const en1 = new Enemy({ id: 'al1', x: 10, z: 10 }, 'shadow');
+      const en2 = new Enemy({ id: 'al2', x: 14, z: 10 }, 'shadow');
+      const en3 = new Enemy({ id: 'al3', x: 40, z: 30 }, 'shadow');
+      g.enemies = [en1, en2, en3];
+      g._alertNearbyEnemies(en1, 20, 20);
+      check('0.6.0 ИИ: союзник рядом (≤10 м) узнаёт о замеченном игроке, дальний — нет', en2.aggro === true && Math.abs(en2.lastKnown.x - 20) < 1e-6 && en3.aggro === false);
+      en1.dispose(); en2.dispose(); en3.dispose();
+
+      // Гончая: отскок после рывка
+      {
+        const hd = new Enemy({ id: 'ai-hound', x: 0, z: 0 }, 'hound');
+        hd.aggro = true; hd.state = 'recover'; hd.recoverTimer = ENEMIES.hound.recover; hd.cooldown = 1.5;
+        const ctxH = mkCtx({ x: 0, z: 1.8 });
+        const d0 = Math.hypot(hd.x - 0, hd.z - 1.8);
+        for (let i = 0; i < 24; i++) hd.update(1 / 60, ctxH);
+        const d1 = Math.hypot(hd.x - 0, hd.z - 1.8);
+        check('0.6.0 ИИ: Гончая после рывка отскакивает (дистанция растёт), клип Recover', d1 > d0 + 0.3 && hd.curClip === 'Recover', `d0=${d0.toFixed(2)} d1=${d1.toFixed(2)} clip=${hd.curClip}`);
+        hd.dispose();
+      }
+      // Тень с дистанции 3.6 м: спираль-фланг не зацикливается, а доводит до удара
+      {
+        const sh = new Enemy({ id: 'ai-shadow-spiral', x: 0, z: 3.6 }, 'shadow');
+        sh.aggro = true; sh.state = 'chase'; sh.sawTimer = 3; sh.cooldown = 0;
+        let hits = 0, pathLen = 0, lx = sh.x, lz = sh.z;
+        const ctxS = mkCtx({ x: 0, z: 0 }, { damagePlayer: () => { hits++; return true; } });
+        for (let i = 0; i < 360 && hits === 0; i++) { sh.update(1 / 60, ctxS); pathLen += Math.hypot(sh.x - lx, sh.z - lz); lx = sh.x; lz = sh.z; }
+        check('0.6.0 ИИ: Тень с 3.6 м обходит по спирали и всё равно доводит до удара (не зависает в кружении)', hits >= 1 && pathLen > 1.5, `hits=${hits} path=${pathLen.toFixed(2)} x=${sh.x.toFixed(2)} z=${sh.z.toFixed(2)} state=${sh.state}`);
+        sh.dispose();
+      }
+      // Гончая с 6 м: фланговый заход заканчивается рывком
+      {
+        const hd = new Enemy({ id: 'ai-hound-flank', x: 0, z: 6 }, 'hound');
+        hd.aggro = true; hd.state = 'chase'; hd.sawTimer = 3; hd.cooldown = 0;
+        let hits = 0;
+        const ctxHF = mkCtx({ x: 0, z: 0 }, { damagePlayer: () => { hits++; return true; } });
+        for (let i = 0; i < 420 && hits === 0; i++) hd.update(1 / 60, ctxHF);
+        check('0.6.0 ИИ: Гончая с 6 м заходит с фланга и совершает рывок', hits >= 1, `hits=${hits} dist=${Math.hypot(hd.x, hd.z).toFixed(2)} state=${hd.state}`);
+        hd.dispose();
+      }
+      // Страж: кружит после взмаха, не стоит столбом
+      {
+        const gd = new Enemy({ id: 'ai-guard', x: 0, z: 2.6 }, 'guard');
+        gd.aggro = true; gd.state = 'chase'; gd.cooldown = 1.2; gd.sawTimer = 3;
+        const ctxG = mkCtx({ x: 0, z: 0 });
+        gd.facing = Math.atan2(0 - gd.x, 0 - gd.z);
+        const x0 = gd.x, z0 = gd.z;
+        for (let i = 0; i < 40; i++) gd.update(1 / 60, ctxG);
+        const moved = Math.hypot(gd.x - x0, gd.z - z0);
+        const lateral = Math.abs(gd.x - x0);
+        check('0.6.0 ИИ: Страж на перезарядке переступает по дуге (боковое смещение), а не стоит', moved > 0.25 && lateral > 0.15, `moved=${moved.toFixed(2)} lat=${lateral.toFixed(2)}`);
+        gd.dispose();
+      }
+      // Тень в свете факела не атакует и смещается
+      {
+        const sh = new Enemy({ id: 'ai-shadow-light', x: 0, z: 1.4 }, 'shadow');
+        sh.aggro = true; sh.state = 'chase'; sh.sawTimer = 3; sh.cooldown = 0;
+        let hit = 0;
+        const ctxL = mkCtx({ x: 0, z: 0 }, { isInTorchLight: () => true, damagePlayer: () => { hit++; return true; } });
+        const x0 = sh.x, z0 = sh.z;
+        for (let i = 0; i < 60; i++) sh.update(1 / 60, ctxL);
+        check('0.6.0 ИИ: Тень в свете не начинает замах/атаку и уходит по дуге', hit === 0 && sh.state !== 'windup' && Math.hypot(sh.x - x0, sh.z - z0) > 0.4, `hit=${hit} state=${sh.state} moved=${Math.hypot(sh.x - x0, sh.z - z0).toFixed(2)}`);
+        sh.dispose();
+      }
+      // Алхимик: после выстрела смещается по дуге
+      {
+        const al = new Enemy({ id: 'ai-alch', x: 0, z: 0 }, 'alchemist');
+        al.aggro = true; al.state = 'chase'; al.cooldown = 2.0; al.sawTimer = 3;
+        const ctxA = mkCtx({ x: 0, z: 6 });
+        const x0 = al.x, z0 = al.z;
+        for (let i = 0; i < 40; i++) al.update(1 / 60, ctxA);
+        check('0.6.0 ИИ: Алхимик на перезарядке в удобной зоне смещается по дуге', Math.hypot(al.x - x0, al.z - z0) > 0.3, `moved=${Math.hypot(al.x - x0, al.z - z0).toFixed(2)}`);
+        al.dispose();
+      }
+      // Ледяной дух в свете уходит от игрока
+      {
+        const wr = new Enemy({ id: 'ai-wraith-light', x: 0, z: 1.4 }, 'wraith');
+        wr.aggro = true; wr.state = 'chase'; wr.sawTimer = 3; wr.cooldown = 0;
+        let hit = 0;
+        const ctxW = mkCtx({ x: 0, z: 0 }, { isInTorchLight: () => true, damagePlayer: () => { hit++; return true; } });
+        const d0 = Math.hypot(wr.x, wr.z);
+        for (let i = 0; i < 45; i++) wr.update(1 / 60, ctxW);
+        const d1 = Math.hypot(wr.x, wr.z);
+        check('0.6.0 ИИ: Ледяной дух в свете отступает и не бьёт', hit === 0 && wr.state !== 'windup' && d1 > d0 + 0.5, `hit=${hit} d=${d0.toFixed(2)}→${d1.toFixed(2)} state=${wr.state}`);
+        wr.dispose();
+      }
+    }
+
+    // ---- 11. Визуальные системы 0.6.0: мебель, лор-модели, оверлеи, новые палитры ----
+    {
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g } = mkGame();
+      g.startNewGame('vis-06');
+      const stats = {};
+      for (const zid of [0, 5, 1, 2, 6, 3, 4]) {
+        g.enterZone(zid, {});
+        let propInst = 0, loreMeshes = 0, water = 0;
+        g.world.root.traverse((o) => { if (o.isInstancedMesh && o.material && String(o.material.name || '').length >= 0) propInst++; });
+        for (const [, l] of g.world.lore) if (l.group && l.group.children.length >= 2) loreMeshes++;
+        stats[zid] = { lore: loreMeshes, loreExpected: g.zone.content.lore.length, water: g.world.waterMeshes.length, inst: propInst };
+      }
+      check('0.6.0 графика: лор-объекты ставятся во всех 7 зонах', Object.values(stats).every((s) => s.lore === s.loreExpected && s.loreExpected >= 2), JSON.stringify(stats));
+      check('0.6.0 графика: в затопленном забое есть вода, в гарнизоне/склепах/руинах — мебель (инстансы)', stats[6].water === 1 && stats[5].inst > 20 && stats[1].inst > 25 && stats[3].inst > 25, JSON.stringify(stats));
+      check('0.6.0 текстуры: новые PBR-наборы plaster/planks/slate/ice загружены', assets.hasTextures('plaster', 'color', 'normal', 'rough') && assets.hasTextures('planks', 'color', 'normal', 'rough') && assets.hasTextures('slate', 'color', 'normal', 'rough') && assets.hasTextures('ice', 'color', 'rough'));
+    }
+  } finally {
+    restoreN();
+  }
 }
 
 // ================= ИТОГ =================

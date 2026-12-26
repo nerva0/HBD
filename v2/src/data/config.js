@@ -7,14 +7,16 @@ export const ZONE_LIGHTS = {
   catacombs: { lanternI: 13, lanternD: 17, torchI: 34, torchD: 23 },
   ruins: { lanternI: 14, lanternD: 17, torchI: 30, torchD: 22 },
   throne: { lanternI: 15, lanternD: 19, torchI: 38, torchD: 34 },
+  garrison: { lanternI: 14, lanternD: 18, torchI: 34, torchD: 24 },
+  mines: { lanternI: 13, lanternD: 17, torchI: 30, torchD: 21 },
 };
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
 export const PLAYER_RADIUS = 0.42;
-export const CHESTS_TOTAL = 20;   // сундуков на весь мир
+export const CHESTS_TOTAL = 34;   // сундуков на весь мир (7 зон)
 
 // Восприятие и поиск химеры (слух/зрение/поиск после потери следа).
 export const BOSS_SENSES = {
@@ -35,7 +37,7 @@ export const BOSS_SENSES = {
 export const ACHIEVEMENTS = {
   crypt_keeper: {
     id: 'crypt_keeper', title: 'Хранитель крипты',
-    desc: 'Открыть все 20 сундуков за один забег', souls: 50,
+    desc: 'Открыть все 34 сундука за один забег', souls: 70,
   },
 };
 
@@ -80,61 +82,81 @@ export const NOISE = {
 export const WEAPONS = [
   {
     id: 'file', name: 'НАПИЛЬНИК', slot: 1, kind: 'melee',
-    damage: 14, range: 1.8, arc: 70, cooldown: 0.42, stamina: 6, noise: NOISE.swing,
-    desc: 'Быстрый и дешёвый. Перепиливает ржавые цепи (удерживай E).',
+    damage: 12, range: 1.8, arc: 70, cooldown: 0.40, stamina: 5, noise: NOISE.swing,
+    bonusVs: { shadow: 1.2 },
+    desc: 'Быстрый и дешёвый. Хорош против Теней (+20%). Перепиливает ржавые цепи (удерживай E).',
   },
   {
     id: 'hammer', name: 'МОЛОТ', slot: 2, kind: 'melee',
-    damage: 34, range: 2.1, arc: 80, cooldown: 0.95, stamina: 18, noise: NOISE.swing + 1,
+    damage: 42, range: 2.1, arc: 80, cooldown: 1.0, stamina: 18, noise: NOISE.swing + 1,
     stun: 2.2, breaksGuard: true, breaksCracked: true,
-    desc: 'Тяжёлый. Оглушает, ломает щиты и треснувшие преграды.',
+    desc: 'Тяжёлый. Оглушает, пробивает щиты Стражей и треснувшие преграды.',
   },
   {
     id: 'sword', name: 'МЕЧ', slot: 3, kind: 'melee',
-    damage: 26, range: 2.3, arc: 110, cooldown: 0.62, stamina: 12, noise: NOISE.swing,
-    desc: 'Универсальный. Широкая дуга по нескольким целям.',
+    damage: 30, range: 2.3, arc: 115, cooldown: 0.64, stamina: 12, noise: NOISE.swing,
+    bonusVs: { hound: 1.25 },
+    desc: 'Универсальный. Широкая дуга по нескольким целям, хорош против Гончих (+25%).',
   },
   {
     id: 'katana', name: 'КАТАНА', slot: 4, kind: 'melee',
-    damage: 20, range: 2.3, arc: 85, cooldown: 0.36, stamina: 9, noise: NOISE.swing,
-    bleed: 6, bleedTime: 3.0,
-    desc: 'Быстрая. Высокий урон, вызывает кровотечение.',
+    damage: 20, range: 2.3, arc: 85, cooldown: 0.34, stamina: 8, noise: NOISE.swing,
+    bleed: 9, bleedTime: 3.5,
+    desc: 'Быстрая. Высокий урон по одной цели, вызывает сильное кровотечение.',
   },
   {
     id: 'gun', name: 'ОГНЕСТРЕЛ', slot: 5, kind: 'ranged',
-    damage: 55, range: 18, arc: 6, cooldown: 0.8, stamina: 0, noise: NOISE.gun,
+    damage: 60, range: 18, arc: 6, cooldown: 0.8, stamina: 0, noise: NOISE.gun,
     ammoPerShot: 1,
-    desc: 'Дальний бой. Патронов мало, выстрел слышно далеко.',
+    desc: 'Дальний бой. Патронов мало, выстрел слышит всё подземелье.',
   },
 ];
 export const WEAPON_BY_ID = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));
 
 export const ENEMIES = {
   shadow: {
-    id: 'shadow', name: 'Тень', hp: 42, speed: 1.5, radius: 0.45,
+    id: 'shadow', name: 'Тень', hp: 40, speed: 1.55, radius: 0.45,
     detect: 7.5, damage: 8, attackRange: 1.7, windup: 0.45, cooldown: 1.5,
     windupTime: 0.45, souls: 6, lightSlowRadius: 3.6, lightSpeedFactor: 0.45,
+    strafe: 0.55, orbitDist: 2.6, flank: 1.0,
   },
   hound: {
-    id: 'hound', name: 'Гончая', hp: 32, speed: 4.2, radius: 0.45,
-    detect: 11, damage: 10, lungeWindup: 0.5, lungeSpeed: 13, lungeTime: 0.26,
-    lungeCooldown: 1.5, recover: 0.9, souls: 5,
+    id: 'hound', name: 'Гончая', hp: 36, speed: 4.25, radius: 0.45,
+    detect: 11, damage: 9, lungeWindup: 0.5, lungeSpeed: 13, lungeTime: 0.26,
+    lungeCooldown: 1.5, recover: 0.9, souls: 5, orbitDist: 3.2, strafe: 0.8,
   },
   guard: {
-    id: 'guard', name: 'Страж', hp: 95, speed: 1.6, radius: 0.52,
+    id: 'guard', name: 'Страж', hp: 110, speed: 1.65, radius: 0.52,
     detect: 9.5, damage: 16, attackRange: 2.0, windupTime: 0.7, cooldown: 1.7,
-    blockArc: 120, blockFactor: 0.15, stunBreak: 1.6, souls: 9,
+    blockArc: 120, blockFactor: 0.15, stunBreak: 2.2, souls: 12,
+    strafe: 0.42, orbitDist: 3.2,
   },
   alchemist: {
-    id: 'alchemist', name: 'Алхимик', hp: 46, speed: 1.35, radius: 0.48,
-    detect: 11.5, damage: 12, range: 11, minRange: 4.2, preferredMax: 8.5,
-    windupTime: 0.85, cooldown: 2.3, projectileSpeed: 8.5, retreatSpeed: 1.9, souls: 10,
+    id: 'alchemist', name: 'Алхимик', hp: 50, speed: 1.4, radius: 0.48,
+    detect: 11.5, damage: 13, range: 11, minRange: 4.2, preferredMax: 8.5,
+    windupTime: 0.85, cooldown: 2.2, projectileSpeed: 8.5, retreatSpeed: 1.9, souls: 11,
+    strafe: 0.5, orbitDist: 6.2,
   },
   wraith: {
-    id: 'wraith', name: 'Ледяной дух', hp: 34, speed: 2.45, radius: 0.42,
-    detect: 10.5, damage: 11, attackRange: 2.6, windupTime: 0.55, cooldown: 1.9,
-    blinkDist: 5.2, lightSlowRadius: 3.6, lightSpeedFactor: 0.55, souls: 8,
+    id: 'wraith', name: 'Ледяной дух', hp: 38, speed: 2.5, radius: 0.42,
+    detect: 10.5, damage: 12, attackRange: 2.6, windupTime: 0.55, cooldown: 1.9,
+    blinkDist: 5.2, lightSlowRadius: 3.6, lightSpeedFactor: 0.55, souls: 9,
+    strafe: 0.65, orbitDist: 3.4,
   },
+};
+
+// Ключи и реликвии 0.6.0: ключи открывают запертые комнаты в ранних зонах (метроидвания),
+// реликвии внутри дают постоянные бонусы за возврат. Не требуются для прохождения.
+export const KEY_ITEMS = {
+  key_warden: { id: 'key_warden', name: 'Ключ тюремщика', desc: 'Открывает запертую камеру в темнице.' },
+  key_alchemist: { id: 'key_alchemist', name: 'Ключ алхимика', desc: 'Открывает архивную нишу в старых склепах.' },
+  key_miner: { id: 'key_miner', name: 'Ключ штейгера', desc: 'Открывает казённик в гарнизоне.' },
+};
+
+export const RELICS = {
+  relic_warden: { id: 'relic_warden', name: 'Печать тюремщика', desc: '+20 к максимуму здоровья.', effect: 'maxhp' },
+  relic_alchemist: { id: 'relic_alchemist', name: 'Ледяное стекло', desc: '+1 заряд оберега (до 3) и полное восстановление.', effect: 'ward' },
+  relic_miner: { id: 'relic_miner', name: 'Горный оберег', desc: '+1 слот аптечки.', effect: 'medkit' },
 };
 
 export const BOSS = {
@@ -279,5 +301,25 @@ export const PALETTES = {
     floor: { base: '#312521', a: '#503c33', b: '#3f2e28' },
     ceiling: 0x5e493d,
     pbr: { wallSet: 'wall', wallTint: 0x96665b, floorTint: 0x7d6252, ceilTint: 0x412a22, wallRough: 0.82, floorRough: 0.96, dust: 0xe6bd90, dustOpacity: 0.5, hemiSky: 0xa87a5a, hemiGround: 0x1f100c, hemiInt: 0.55 },
+  },
+  // Гарнизон: обжитое каменное помещение с тёплой штукатуркой, деревом и красными знамёнами.
+  garrison: {
+    key: 'garrison',
+    fog: 0x0d0a07, fogDensity: 0.032, ambient: 0x8a765c, ambIntensity: 1.0,
+    lantern: 0xffcf96, torch: 0xffa24a, flame: '#ffb85c',
+    wall: { base: '#4a3f33', a: '#8a7459', b: '#63513f', moss: 'rgba(90,105,70,0.2)' },
+    floor: { base: '#3a2e24', a: '#5e4b3a', b: '#47382c' },
+    ceiling: 0x6a5a48,
+    pbr: { wallSet: 'plaster', floorSet: 'planks', wallTint: 0xe2cfae, floorTint: 0xb09270, ceilTint: 0x6a5642, wallRough: 0.9, floorRough: 0.93, dust: 0xf2d8ae, dustOpacity: 0.4, hemiSky: 0xd6b284, hemiGround: 0x2a1c12, hemiInt: 0.6 },
+  },
+  // Затопленные штольни: мокрый сланец, крепь, холодная вода.
+  mines: {
+    key: 'mines',
+    fog: 0x050b0d, fogDensity: 0.05, ambient: 0x5a6a70, ambIntensity: 0.95,
+    lantern: 0xffd09a, torch: 0xffa858, flame: '#ffc070',
+    wall: { base: '#2c3438', a: '#4c5a5e', b: '#3a4549', moss: 'rgba(70,120,110,0.3)' },
+    floor: { base: '#222c2f', a: '#3d4c50', b: '#2d3a3d' },
+    ceiling: 0x2e3a3c,
+    pbr: { wallSet: 'slate', floorSet: 'slate', wallTint: 0x7e959a, floorTint: 0x6a8086, ceilTint: 0x28333a, wallRough: 0.68, floorRough: 0.62, normal: 1.18, dust: 0xbfe6ea, dustOpacity: 0.46, hemiSky: 0x6f9aa8, hemiGround: 0x0a1418, hemiInt: 0.48 },
   },
 };
