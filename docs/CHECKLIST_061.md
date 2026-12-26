@@ -65,3 +65,10 @@
 
 - Проверить 0.6.1 на `/HBD/v2/`: ощущение масштаба комнат и мебели, проходы, свет рук/оружия, новые обои меню/пролога, цели HUD, плавность на Windows/RTX 5060 Ti.
 - Канон `m5`/`s1` (кто предложил пятую душу) — вопрос авторам остаётся открытым.
+
+## Итоги релиза 0.6.1 (26.12.2026)
+
+- Коммит `f5cce74` в `v2`, CI GitHub Actions `52001083477`: test + deploy — success.
+- Живой сайт `https://nerva0.github.io/HBD/v2/`: `VERSION` 0.6.1, `main.js?v=045`, `styles.css?v=10`, `assets/img/waldheim.jpg` 200, `menu_bg.jpg` 404; живые тесты `tests.html` — **458/458**.
+- Тег `v0.6.1`, релиз https://github.com/nerva0/HBD/releases/tag/v0.6.1, архив `hbd-v0.6.1.zip` (4 656 400 байт).
+- `main` и `preview` (v1 0.2.1) — SHA-256 `59c18a7fdaea5f69…` без изменений; `v3` не тронута.
