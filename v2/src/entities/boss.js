@@ -1,7 +1,7 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { BOSS, CELL, BOSS_SENSES } from '../data/config.js';
-import { sealIsExposed, bossSeesPlayer, markRepelled } from '../systems/rules.js';
+import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint } from '../systems/rules.js';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -141,11 +141,15 @@ export class Boss {
     this.rewardGiven = false;
     this.investigate = null;     // точка шума, куда идёт зверь
     this.investigateTimer = 0;
-    this.lastKnown = null;       // последнее известное место игрока (увидел/услышал/получил удар)
+    this.lastKnown = null;       // последнее известное место игрока (след/шум/удар)
     this.seesPlayer = false;
     this.lostTimer = 0;
-    this.searchPos = null;       // точка обыска после потери следа
+    this.searching = false;      // активный обыск после потери следа
+    this.searchPos = null;       // текущая точка обыска
     this.searchTimer = 0;
+    this.searchLeft = 0;         // сколько ещё длится обыск
+    this.patrolPos = null;       // точка медленного патруля, когда след потерян
+    this.patrolTimer = 0;
     this._tmp = new THREE.Vector3();
   }
 
@@ -188,33 +192,15 @@ export class Boss {
     this.path = []; this.pathTimer = 0; this.stepTimer = 0; this.growlTimer = 2.5 + Math.random() * 2;
     this.hitFlash = 0; this.moving = false;
 
-    let target = null;
-    if (ctx.zone.bossStart) {
-      target = { x: ctx.zone.bossStart.x, z: ctx.zone.bossStart.z };
-    } else {
-      // ищем клетку в 8–16 клетках от игрока вне прямой видимости
-      const cells = ctx.zone.floorCells;
-      const cands = [];
-      for (let i = 0; i < 120; i++) {
-        const c = cells[Math.floor(ctx.rng.spawns.float() * cells.length)];
-        const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
-        const d = Math.hypot(wx - player.x, wz - player.z);
-        if (d < 8 * CELL || d > 16 * CELL) continue;
-        if (ctx.nav.lineOfSight(player.x, player.z, wx, wz)) continue;
-        cands.push({ x: wx, z: wz });
-        if (cands.length >= 6) break;
-      }
-      target = cands.length ? cands[Math.floor(ctx.rng.spawns.float() * cands.length)] : null;
-      if (!target) {
-        const c = cells[Math.floor(ctx.rng.spawns.float() * cells.length)];
-        target = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
-      }
-    }
+    // точка появления — только в области, достижимой от игрока с учётом активных барьеров
+    const target = pickBossSpawn(ctx.zone, ctx.nav, player, ctx.rng.spawns);
     this.x = target.x; this.z = target.z;
-    this.lastKnown = { x: player.x, z: player.z };
+    // приблизительный след рядом с игроком (не точные координаты): зверь идёт в тот район
+    this.lastKnown = pickScentPoint(ctx.zone, ctx.nav, player, ctx.rng.spawns);
     this.seesPlayer = false; this.lostTimer = 0;
     this.investigate = null; this.investigateTimer = 0;
-    this.searchPos = null; this.searchTimer = 0;
+    this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
+    this.patrolPos = null; this.patrolTimer = 0;
     this.yaw = Math.atan2(player.x - this.x, player.z - this.z);
     this.model.visible = true;
     this.model.position.set(this.x, 0, this.z);
@@ -234,7 +220,8 @@ export class Boss {
     this.model.visible = false;
     this.seesPlayer = false;
     this.investigate = null; this.investigateTimer = 0;
-    this.searchPos = null;
+    this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
+    this.patrolPos = null; this.patrolTimer = 0;
     this.retreatTimer = this.stage === 4 ? 0 : cfg.retreatTime;
     ctx.audio.bossRetreat(this.pos);
     ctx.onBossRetreat(this);
@@ -249,7 +236,9 @@ export class Boss {
       this.lastKnown = { x: ctx.player.x, z: ctx.player.z };
       this.lostTimer = 0;
       this.investigate = null; this.investigateTimer = 0;
-      this.searchPos = null; this.pathTimer = 0;
+      this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
+      this.patrolPos = null; this.patrolTimer = 0;
+      this.pathTimer = 0;
     }
     ctx.audio.bossHurt(this.pos);
     ctx.fx.burst(new THREE.Vector3(this.x, 2.0, this.z), 0xff4422, 8, 4.2, 0.5);
@@ -325,7 +314,8 @@ export class Boss {
       this.lastKnown = { x: player.x, z: player.z };
       this.lostTimer = 0;
       this.investigate = null; this.investigateTimer = 0;
-      this.searchPos = null;
+      this.searching = false; this.searchPos = null; this.searchLeft = 0;
+      this.patrolPos = null; this.patrolTimer = 0;
     } else {
       this.lostTimer += dt;
     }
@@ -437,7 +427,7 @@ export class Boss {
       }
     }
 
-    // ---- цель движения: видимый игрок → услышанный шум → последний след → обыск рядом ----
+    // ---- цель движения: видимый игрок → шум → обыск → след → патруль ----
     if (this.investigateTimer > 0) {
       this.investigateTimer -= dt;
       if (this.investigateTimer <= 0) this.investigate = null;
@@ -449,23 +439,24 @@ export class Boss {
       pace = 1;
     } else if (this.investigate) {
       if (Math.hypot(this.investigate.x - this.x, this.investigate.z - this.z) < 1.2) {
-        // дошёл до источника шума: обследовал место, дальше — последний след или обыск
+        // дошёл до источника шума: обследовал место и начинает обыск вокруг него
         this.lastKnown = { x: this.investigate.x, z: this.investigate.z };
         this.investigate = null; this.investigateTimer = 0;
-        this.searchPos = null; this.searchTimer = 0;
+        this._beginSearch();
       } else {
         hunt = { x: this.investigate.x, z: this.investigate.z };
         pace = 0.9;
       }
-    }
-    if (!hunt && !sees) {
-      const lk = this.lastKnown;
-      if (lk && Math.hypot(lk.x - this.x, lk.z - this.z) >= 1.2) {
-        hunt = { x: lk.x, z: lk.z };
-        pace = 0.85;
+    } else if (this.searching) {
+      // обыск — самостоятельное состояние: идёт от точки к точке, не возвращаясь к старому следу
+      this.searchLeft -= dt;
+      if (this.searchLeft <= 0) {
+        // не нашёл — теряет интерес и переходит к медленному патрулю
+        this.searching = false; this.searchPos = null;
+        this.lastKnown = null;
+        this.patrolPos = null; this.patrolTimer = 0;
       } else {
-        // на месте следа никого — обыскивает окрестности, пока не увидит или не услышит снова
-        pace = 0.7;
+        pace = 0.75;
         this.searchTimer -= dt;
         const reached = !this.searchPos || Math.hypot(this.searchPos.x - this.x, this.searchPos.z - this.z) < 1.0;
         if (reached || this.searchTimer <= 0) {
@@ -474,6 +465,24 @@ export class Boss {
         }
         hunt = this.searchPos;
       }
+    } else if (this.lastKnown) {
+      if (Math.hypot(this.lastKnown.x - this.x, this.lastKnown.z - this.z) < 1.2) {
+        this._beginSearch();
+      } else {
+        hunt = { x: this.lastKnown.x, z: this.lastKnown.z };
+        pace = 0.85;
+      }
+    }
+    if (!sees && !hunt && !this.investigate && !this.searching) {
+      // патруль: медленно бродит рядом, пока не увидит или не услышит игрока
+      pace = 0.55;
+      this.patrolTimer -= dt;
+      const reachedP = !this.patrolPos || Math.hypot(this.patrolPos.x - this.x, this.patrolPos.z - this.z) < 1.0;
+      if (reachedP || this.patrolTimer <= 0) {
+        this.patrolPos = this._pickSearchPoint(ctx, this.x, this.z);
+        this.patrolTimer = BOSS_SENSES.patrolInterval;
+      }
+      hunt = this.patrolPos;
     }
 
     if (!safe) {
@@ -519,28 +528,70 @@ export class Boss {
     this._syncModel();
   }
 
-  // Точка обыска после потери следа: случайная клетка пола рядом с последним известным местом.
-  _pickSearchPoint(ctx) {
-    const anchor = this.lastKnown || { x: this.x, z: this.z };
+  _beginSearch() {
+    this.searching = true;
+    this.searchLeft = BOSS_SENSES.searchDuration;
+    this.searchPos = null;
+    this.searchTimer = 0;
+    this.patrolPos = null;
+    this.patrolTimer = 0;
+  }
+
+  // Точка обыска/патруля: случайная достижимая клетка пола в радиусе обыска от якоря
+  // (якорь — последний след, либо переданная точка; для патруля — текущая позиция).
+  _pickSearchPoint(ctx, ax, az) {
+    const anchor = (ax != null && az != null) ? { x: ax, z: az } : (this.lastKnown || { x: this.x, z: this.z });
     const rng = ctx.rng && ctx.rng.ai;
+    const nav = ctx.nav;
+    const w = nav && nav.w;
+    const reach = nav && typeof nav.reachableMask === 'function' ? nav.reachableMask(this.x, this.z) : null;
+    const canReach = (c) => !reach || !!(w && reach[c.y * w + c.x]);
     const cells = ctx.zone && ctx.zone.floorCells;
     if (rng && cells && cells.length) {
       const acx = Math.floor(anchor.x / CELL), acz = Math.floor(anchor.z / CELL);
       const R = BOSS_SENSES.searchRadiusCells;
+      const MAXD = BOSS_SENSES.searchMaxDist;
       const cands = [];
-      for (let i = 0; i < 48; i++) {
+      for (let i = 0; i < 64 && cands.length < 8; i++) {
         const c = cells[Math.floor(rng.float() * cells.length)];
         if (Math.abs(c.x - acx) > R || Math.abs(c.y - acz) > R) continue;
-        if (ctx.nav.isBlockedCell && ctx.nav.isBlockedCell(c.x, c.y)) continue;
+        if (!canReach(c)) continue;
+        if (nav.isBlockedCell && nav.isBlockedCell(c.x, c.y)) continue;
         const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
-        if (Math.hypot(p.x - this.x, p.z - this.z) < 1.5) continue;
+        const db = Math.hypot(p.x - this.x, p.z - this.z);
+        if (db < 2.5 || db > MAXD) continue;
         cands.push(p);
       }
       if (cands.length) return cands[Math.floor(rng.float() * cands.length)];
+      // детерминированный запасной вариант: ближайшая подходящая достижимая клетка рядом с якорем
+      let best = null, bd = 1e9;
+      for (const c of cells) {
+        if (Math.abs(c.x - acx) > R || Math.abs(c.y - acz) > R) continue;
+        if (!canReach(c)) continue;
+        if (nav.isBlockedCell && nav.isBlockedCell(c.x, c.y)) continue;
+        const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+        const db = Math.hypot(p.x - this.x, p.z - this.z);
+        if (db < 2.5 || db > MAXD) continue;
+        const da = Math.hypot(p.x - anchor.x, p.z - anchor.z);
+        if (da < bd) { bd = da; best = p; }
+      }
+      if (best) return best;
+      // и совсем запасной: любая достижимая клетка в радиусе обыска не вплотную
+      let far = null, fd = 1e9;
+      for (const c of cells) {
+        if (Math.abs(c.x - acx) > R || Math.abs(c.y - acz) > R) continue;
+        if (!canReach(c)) continue;
+        if (nav.isBlockedCell && nav.isBlockedCell(c.x, c.y)) continue;
+        const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+        const db = Math.hypot(p.x - this.x, p.z - this.z);
+        if (db < 2.5) continue;
+        const da = Math.hypot(p.x - anchor.x, p.z - anchor.z);
+        if (da < fd) { fd = da; far = p; }
+      }
+      if (far) return far;
     }
-    const a = rng ? rng.float() * Math.PI * 2 : 0;
-    const d = 3 + (rng ? rng.float() * 5 : 0);
-    return { x: anchor.x + Math.cos(a) * d, z: anchor.z + Math.sin(a) * d };
+    // без карты/клеток — остаёмся на месте (лучше, чем уходить в стену)
+    return { x: this.x, z: this.z };
   }
 
   _beginWindup(kind, time, ctx, player) {

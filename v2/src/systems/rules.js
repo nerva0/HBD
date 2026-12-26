@@ -1,7 +1,7 @@
 // Чистые правила игры (без DOM и Three.js): восприятие химеры, печать в руинах,
-// обнажение финальной печати, достижения. Используются Game/Boss и автотестами.
+// обнажение финальной печати, достижения, выбор точек появления/следа/обыска.
 import { MAIN_NOTE_IDS } from '../data/notes.js';
-import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS } from '../data/config.js';
+import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS, CELL } from '../data/config.js';
 
 export const BEAST_STAGE = 3;
 
@@ -34,10 +34,12 @@ export function sealIsExposed(stage, active, state, hp, maxHp) {
   return hp / maxHp <= 0.25 + 1e-9;
 }
 
-// Восприятие игрока химерой: вплотную — всегда, иначе LOS + дальность + сектор обзора.
+// Восприятие игрока химерой: нужна линия видимости; вплотную — замечает без оглядки на сектор,
+// иначе — только впереди в пределах дальности зрения.
 export function bossSeesPlayer(dist, los, facingDot) {
+  if (!los) return false;
   if (dist < BOSS_SENSES.touchRadius) return true;
-  return !!los && dist < BOSS_SENSES.sightRange && facingDot > BOSS_SENSES.facingDot;
+  return dist < BOSS_SENSES.sightRange && facingDot > BOSS_SENSES.facingDot;
 }
 
 // Начисляет новые достижения в архив по итогам забега. Возвращает список новых достижений.
@@ -51,4 +53,87 @@ export function unlockAchievements(run, archive) {
     unlocked.push(keeper);
   }
   return unlocked;
+}
+
+// Маска клеток, достижимых от точки (с учётом активных барьеров навигации).
+function reachMask(nav, x, z) {
+  return nav && typeof nav.reachableMask === 'function' ? nav.reachableMask(x, z) : null;
+}
+function cellOf(p) {
+  return {
+    cx: p.cx != null ? p.cx : Math.floor(p.x / CELL),
+    cy: p.cy != null ? p.cy : Math.floor(p.z / CELL),
+  };
+}
+
+// Точка появления химеры: только в области, достижимой от игрока с учётом активных барьеров
+// (печать, треснувшая стена и т.п.). Приоритет — bossStart (тронный зал), если он достижим;
+// затем клетка в 8–16 клетках от игрока вне LOS; затем мягкие запасные варианты среди достижимых клеток.
+export function pickBossSpawn(zone, nav, player, rng) {
+  const w = nav && nav.w;
+  const reach = reachMask(nav, player.x, player.z);
+  const okCell = (cx, cy) => !reach || !!(w && reach[cy * w + cx]);
+  if (zone.bossStart) {
+    const bs = cellOf(zone.bossStart);
+    if (okCell(bs.cx, bs.cy)) return { x: zone.bossStart.x, z: zone.bossStart.z };
+  }
+  const cells = zone.floorCells || [];
+  const pool = reach ? cells.filter((c) => reach[c.y * w + c.x]) : cells;
+  if (!pool.length) return { x: player.x, z: player.z };
+  const far = [];
+  for (let i = 0; i < 160 && far.length < 6; i++) {
+    const c = pool[Math.floor(rng.float() * pool.length)];
+    const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
+    const d = Math.hypot(wx - player.x, wz - player.z);
+    if (d < 8 * CELL || d > 16 * CELL) continue;
+    if (nav.lineOfSight(player.x, player.z, wx, wz)) continue;
+    far.push({ x: wx, z: wz });
+  }
+  if (far.length) return far[Math.floor(rng.float() * far.length)];
+  // запасной вариант: любая достижимая клетка не вплотную и вне LOS
+  const alt = [];
+  for (const c of pool) {
+    const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
+    const d = Math.hypot(wx - player.x, wz - player.z);
+    if (d < 4 * CELL) continue;
+    if (nav.lineOfSight(player.x, player.z, wx, wz)) continue;
+    alt.push({ x: wx, z: wz });
+  }
+  if (alt.length) return alt[Math.floor(rng.float() * alt.length)];
+  // самый дальний достижимый угол — лишь бы не за барьером
+  let best = null, bd = -1;
+  for (const c of pool) {
+    const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
+    const d = Math.hypot(wx - player.x, wz - player.z);
+    if (d > bd) { bd = d; best = { x: wx, z: wz }; }
+  }
+  return best || { x: player.x, z: player.z };
+}
+
+// Приблизительный след игрока для старта охоты: достижимая клетка в 2–6 клетках от игрока
+// (не точные координаты). Если рядом клеток нет — ближайшая достижимая клетка или сам игрок.
+export function pickScentPoint(zone, nav, player, rng) {
+  const cells = (zone && zone.floorCells) || [];
+  if (!cells.length || !rng) return { x: player.x, z: player.z };
+  const w = nav && nav.w;
+  const reach = reachMask(nav, player.x, player.z);
+  const pc = cellOf(player);
+  const minD = BOSS_SENSES.scentMinCells, maxD = BOSS_SENSES.scentMaxCells;
+  const cands = [];
+  for (let i = 0; i < 160 && cands.length < 8; i++) {
+    const c = cells[Math.floor(rng.float() * cells.length)];
+    if (reach && !reach[c.y * w + c.x]) continue;
+    const d = Math.abs(c.x - pc.cx) + Math.abs(c.y - pc.cy);
+    if (d < minD || d > maxD) continue;
+    cands.push({ x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 });
+  }
+  if (cands.length) return cands[Math.floor(rng.float() * cands.length)];
+  let best = null, bd = 1e9;
+  for (const c of cells) {
+    if (reach && !reach[c.y * w + c.x]) continue;
+    const d = Math.abs(c.x - pc.cx) + Math.abs(c.y - pc.cy);
+    if (d < 1 || d >= bd) continue;
+    bd = d; best = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+  }
+  return best || { x: player.x, z: player.z };
 }
