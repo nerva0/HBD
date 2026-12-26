@@ -1,10 +1,10 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN, BOSS_SWIPE_ARC_DEG } from '../data/config.js?v=044';
+import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN, BOSS_SWIPE_ARC_DEG } from '../data/config.js?v=045';
 import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
-  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=044';
-import { assets } from '../world/assets.js?v=044';
-import { attachBlobShadow } from '../world/shadows.js?v=044';
+  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=045';
+import { assets } from '../world/assets.js?v=045';
+import { attachBlobShadow } from '../world/shadows.js?v=045';
 
 function angDiff(a, b) {
   let d = a - b;

@@ -238,7 +238,7 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 
 /* ===================== 0.4.0: ключевые иллюстрации и готическое оформление ===================== */
 #screen-start {
-  background: #050404 url('./assets/img/menu_bg.jpg') center 34% / cover no-repeat;
+  background: #050404 url('./assets/img/waldheim.jpg') center 34% / cover no-repeat;
 }
 #screen-start::before {
   content: ''; position: absolute; inset: 0; pointer-events: none;
@@ -376,6 +376,9 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 #objective { margin: -4px 0 10px; padding: 5px 8px; border-left: 2px solid rgba(214,160,76,.7); background: rgba(0,0,0,.28); font-size: 11.5px; line-height: 1.45; color: #d8c19a; letter-spacing: .02em; }
 #objective.hidden { display: none; }
 #objective-text::before { content: 'ЦЕЛЬ · '; color: #c59a52; font-size: 9.5px; letter-spacing: .14em; }
+#objective-optional { margin: -6px 0 10px; padding: 3px 8px; border-left: 2px solid rgba(140,150,165,.45); background: rgba(0,0,0,.16); font-size: 10.5px; line-height: 1.4; color: #a2a9b4; letter-spacing: .01em; }
+#objective-optional.hidden { display: none; }
+#objective-optional-text::before { content: 'НЕОБЯЗАТЕЛЬНО · '; color: #8d96a3; font-size: 9px; letter-spacing: .12em; }
 #journal-progress { max-width: 62%; text-align: right; line-height: 1.45; }
 .journal-head { align-items: flex-start; gap: 12px; }
 #journal-tabs { flex-wrap: wrap; }

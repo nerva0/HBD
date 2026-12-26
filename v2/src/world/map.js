@@ -1,8 +1,9 @@
 // Генерация карты HBD 0.5.0: комнаты с высотами/потолками, сдвиги по сиду, коридоры-рампы,
 // обходные связи, секретные комнаты, барьеры на коридорах, факелы и лут.
-import { CELL, WALL_H } from '../data/config.js?v=044';
-import { roomCell } from '../data/zones.js?v=044';
-import { LORE } from '../data/lore.js?v=044';
+import { CELL, WALL_H } from '../data/config.js?v=045';
+import { roomCell } from '../data/zones.js?v=045';
+import { LORE } from '../data/lore.js?v=045';
+import { collectStructural, planZoneLayout } from './layout.js?v=045';
 
 export const SOLID = 0;
 export const FLOOR = 1;
@@ -222,16 +223,34 @@ export function generateZone(def, streams) {
     occupied.add(`${px},${py}`);
   }
 
-  // Свободная клетка внутри комнаты рядом с желаемой (без пересечений с другими объектами).
+  // Клетка комнаты в зоне двери: 3×3 вокруг каждой дверной клетки (соседней с коридором вне комнаты).
+  // Контент и планировочная мебель не должны перекрывать дверь и шаг от неё.
+  function isDoorCell(r, x, y) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const qx = x + dx, qy = y + dy;
+        if (!inRoom(r, qx, qy)) continue;
+        for (const [ex, ey] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = qx + ex, ny = qy + ey;
+          if (inRoom(r, nx, ny)) continue;
+          if (isFloor(nx, ny) && roomAtCell(nx, ny) < 0) return true;
+        }
+      }
+    }
+    return false;
+  }
+  const cellFree = (r, x, y) => !occupied.has(`${x},${y}`) && !isDoorCell(r, x, y);
+
+  // Свободная клетка внутри комнаты рядом с желаемой (без пересечений с другими объектами и дверями).
   function freeCell(roomId, fx, fy, label) {
     const r = roomById[roomId];
     if (!r) { warnings.push(`нет комнаты ${roomId} (${label})`); return [1, 1]; }
     const [tx, ty] = roomCell(r, fx, fy);
-    if (!occupied.has(`${tx},${ty}`)) { occupied.add(`${tx},${ty}`); return [tx, ty]; }
+    if (cellFree(r, tx, ty)) { occupied.add(`${tx},${ty}`); return [tx, ty]; }
     let best = null;
     for (let y = r.y; y < r.y + r.h; y++) {
       for (let x = r.x; x < r.x + r.w; x++) {
-        if (occupied.has(`${x},${y}`)) continue;
+        if (!cellFree(r, x, y)) continue;
         const d = Math.abs(x - tx) * 4 + Math.abs(y - ty) * 3;
         if (!best || d < best.d) best = { x, y, d };
       }
@@ -385,10 +404,15 @@ export function generateZone(def, streams) {
   const floorCells = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (grid[idx(x, y)] === FLOOR) floorCells.push({ x, y });
 
-  return {
+  const zone = {
     def, id: def.id, key: def.key, name: def.name, palette: def.palette,
     w, h, grid, floorY, ceilY, gradX, gradZ, roomAt, secretMask, cellSecret,
     rooms, roomById, activeLinks, secretRooms,
     floorCells, content, bossStart, warnings, chestCount: chestCounter,
+    props: [], solids: [], solidCells: new Set(),
   };
+  // 19. Планировка обстановки и твёрдых тел (мебель/архитектура/контент) — единый источник для рендера и навигации.
+  const structural = collectStructural(zone, def);
+  planZoneLayout(zone, def, structural);
+  return zone;
 }

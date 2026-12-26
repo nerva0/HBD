@@ -4,7 +4,7 @@ export const SCENES = {
   prologue: {
     kicker: 'ПРОЛОГ',
     title: 'ВАЛЬДХЕЙМ',
-    art: 'assets/img/menu_bg.jpg',
+    art: 'assets/img/waldheim.jpg',
     lineMs: 2600,
     lines: [
       'Вальдхейм стоял, пока в его земле жили четыре духа: Конь, Лошадь, Медведь и Собака.',
