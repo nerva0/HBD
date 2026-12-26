@@ -78,8 +78,8 @@ export class Nav {
   }
 
   // BFS-путь по клеткам. Возвращает массив мировых точек (центры клеток) от старта (не включён) до цели.
-  // Если цель недостижима — пустой массив.
-  findPath(ax, az, bx, bz) {
+  // Если цель недостижима — пустой массив. avoid — необязательный Set клеток "cx,cy", которые обходятся (зоны алтарей).
+  findPath(ax, az, bx, bz, avoid = null) {
     const w = this.w, h = this.h;
     let [sx, sy] = this.cellAt(ax, az);
     let [gx, gy] = this.cellAt(bx, bz);
@@ -87,7 +87,8 @@ export class Nav {
     if (!this.isFloorCell(gx, gy)) { const n = this.nearestFloorCell(gx, gy); if (!n) return []; [gx, gy] = n; }
     const start = sy * w + sx, goal = gy * w + gx;
     if (start === goal) return [];
-    if (this.isBlockedCell(gx, gy)) return [];
+    const avoided = (cx, cy) => !!(avoid && avoid.has(`${cx},${cy}`));
+    if (this.isBlockedCell(gx, gy) || avoided(gx, gy)) return [];
     const stamp = ++this._stamp;
     const seen = this._seen, parent = this._parent, queue = this._queue;
     let head = 0, tail = 0;
@@ -98,10 +99,10 @@ export class Nav {
       if (cur === goal) { found = true; break; }
       const cx = cur % w, cy = (cur / w) | 0;
       // 4 соседа
-      if (cx + 1 < w) { const n = cur + 1; if (seen[n] !== stamp && !this.isBlockedCell(cx + 1, cy)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
-      if (cx - 1 >= 0) { const n = cur - 1; if (seen[n] !== stamp && !this.isBlockedCell(cx - 1, cy)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
-      if (cy + 1 < h) { const n = cur + w; if (seen[n] !== stamp && !this.isBlockedCell(cx, cy + 1)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
-      if (cy - 1 >= 0) { const n = cur - w; if (seen[n] !== stamp && !this.isBlockedCell(cx, cy - 1)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cx + 1 < w) { const n = cur + 1; if (seen[n] !== stamp && !this.isBlockedCell(cx + 1, cy) && !avoided(cx + 1, cy)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cx - 1 >= 0) { const n = cur - 1; if (seen[n] !== stamp && !this.isBlockedCell(cx - 1, cy) && !avoided(cx - 1, cy)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cy + 1 < h) { const n = cur + w; if (seen[n] !== stamp && !this.isBlockedCell(cx, cy + 1) && !avoided(cx, cy + 1)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cy - 1 >= 0) { const n = cur - w; if (seen[n] !== stamp && !this.isBlockedCell(cx, cy - 1) && !avoided(cx, cy - 1)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
     }
     if (!found) return [];
     const path = [];

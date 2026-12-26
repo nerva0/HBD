@@ -1,7 +1,10 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL, BOSS_SENSES } from '../data/config.js';
-import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint } from '../systems/rules.js';
+import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js';
+import {
+  sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
+  altarBlocked, altarAvoidCells,
+} from '../systems/rules.js';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -150,6 +153,9 @@ export class Boss {
     this.searchLeft = 0;         // сколько ещё длится обыск
     this.patrolPos = null;       // точка медленного патруля, когда след потерян
     this.patrolTimer = 0;
+    this.avoidCells = null;      // клетки у алтарей, которые маршрут обходит
+    this.stuckTime = 0;          // детектор застревания (движение есть, а смещения нет)
+    this._stuckRef = { x: 0, z: 0 };
     this._tmp = new THREE.Vector3();
   }
 
@@ -201,6 +207,8 @@ export class Boss {
     this.investigate = null; this.investigateTimer = 0;
     this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
     this.patrolPos = null; this.patrolTimer = 0;
+    this.avoidCells = altarAvoidCells(ctx.zone);
+    this.stuckTime = 0; this._stuckRef = { x: this.x, z: this.z };
     this.yaw = Math.atan2(player.x - this.x, player.z - this.z);
     this.model.visible = true;
     this.model.position.set(this.x, 0, this.z);
@@ -222,6 +230,7 @@ export class Boss {
     this.investigate = null; this.investigateTimer = 0;
     this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
     this.patrolPos = null; this.patrolTimer = 0;
+    this.stuckTime = 0;
     this.retreatTimer = this.stage === 4 ? 0 : cfg.retreatTime;
     ctx.audio.bossRetreat(this.pos);
     ctx.onBossRetreat(this);
@@ -351,9 +360,11 @@ export class Boss {
       const step = sp * dt;
       const nx = this.x + this.dashDir.x * step, nz = this.z + this.dashDir.z * step;
       const r = cfg.radius;
-      if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, 4.2)) this.x = nx;
-      if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, 4.2)) this.z = nz;
-      this.moving = true; this.stepTimer -= dt;
+      const bx = this.x, bz = this.z;
+      if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, BOSS_ALTAR_MARGIN + 0.2)) this.x = nx;
+      if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, BOSS_ALTAR_MARGIN + 0.2)) this.z = nz;
+      if (Math.hypot(this.x - bx, this.z - bz) > 1e-4) this.moving = true;
+      this.stepTimer -= dt;
       if (this.stepTimer <= 0) { this.stepTimer = 0.16; ctx.audio.bossStep(this.pos); }
       if (!this.hitDone && Math.hypot(player.x - this.x, player.z - this.z) < 1.9) {
         this.hitDone = true;
@@ -490,7 +501,9 @@ export class Boss {
         this.pathTimer -= dt;
         if (this.pathTimer <= 0) {
           this.pathTimer = 0.45;
-          this.path = ctx.nav.findPath(this.x, this.z, hunt.x, hunt.z);
+          // маршрут обходит запретные зоны алтарей (там химера двигаться не может)
+          const avoid = this.avoidCells && this.avoidCells.size ? this.avoidCells : null;
+          this.path = ctx.nav.findPath(this.x, this.z, hunt.x, hunt.z, avoid);
         }
         let tx = hunt.x, tz = hunt.z;
         while (this.path.length) {
@@ -503,13 +516,15 @@ export class Boss {
         const stop = sees ? cfg.swipeRange - 0.7 : 0.4;
         const toHunt = Math.hypot(hunt.x - this.x, hunt.z - this.z);
         if (l > 0.05 && (!sees ? toHunt > 0.6 : dist > stop)) {
+          const bx = this.x, bz = this.z;
           const sp = cfg.speed * rageMul * (sees ? 1 : pace);
           const step = Math.min(l, sp * dt);
           const nx = this.x + (dx / l) * step, nz = this.z + (dz / l) * step;
           const r = cfg.radius;
-          if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, 4.0)) this.x = nx;
-          if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, 4.0)) this.z = nz;
-          this.moving = true;
+          if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, BOSS_ALTAR_MARGIN)) this.x = nx;
+          if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, BOSS_ALTAR_MARGIN)) this.z = nz;
+          // moving — только если реально сдвинулись (заблокированный шаг не считается движением)
+          if (Math.hypot(this.x - bx, this.z - bz) > 1e-4) this.moving = true;
           const targetYaw = Math.atan2(dx, dz);
           this.yaw += angDiff(targetYaw, this.yaw) * Math.min(1, dt * 4.5);
         }
@@ -522,6 +537,35 @@ export class Boss {
       // у алтаря зверь ждёт снаружи
       const targetYaw = Math.atan2(player.x - this.x, player.z - this.z);
       this.yaw += angDiff(targetYaw, this.yaw) * Math.min(1, dt * 3);
+    }
+
+    // детектор застревания: цель есть, попытки идти есть, а смещения нет — меняем цель
+    const trying = !safe && !sees && !!hunt;
+    if (trying) {
+      if (Math.hypot(this.x - this._stuckRef.x, this.z - this._stuckRef.z) > 0.6) {
+        this._stuckRef = { x: this.x, z: this.z };
+        this.stuckTime = 0;
+      } else {
+        this.stuckTime += dt;
+        if (this.stuckTime >= 1.6) {
+          this.stuckTime = 0;
+          this._stuckRef = { x: this.x, z: this.z };
+          this.path = []; this.pathTimer = 0;
+          if (this.searching) {
+            this.searchPos = null; this.searchTimer = 0;
+          } else if (this.investigate) {
+            this.investigate = null; this.investigateTimer = 0;
+            this._beginSearch();
+          } else if (this.lastKnown) {
+            this.lastKnown = { x: this.x, z: this.z };
+          } else {
+            this.patrolPos = null; this.patrolTimer = 0;
+          }
+        }
+      }
+    } else {
+      this.stuckTime = 0;
+      this._stuckRef = { x: this.x, z: this.z };
     }
 
     this._updateVisual(dt, ctx, false);
@@ -558,6 +602,7 @@ export class Boss {
         if (!canReach(c)) continue;
         if (nav.isBlockedCell && nav.isBlockedCell(c.x, c.y)) continue;
         const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+        if (altarBlocked(ctx.zone, p.x, p.z)) continue;
         const db = Math.hypot(p.x - this.x, p.z - this.z);
         if (db < 2.5 || db > MAXD) continue;
         cands.push(p);
@@ -570,6 +615,7 @@ export class Boss {
         if (!canReach(c)) continue;
         if (nav.isBlockedCell && nav.isBlockedCell(c.x, c.y)) continue;
         const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+        if (altarBlocked(ctx.zone, p.x, p.z)) continue;
         const db = Math.hypot(p.x - this.x, p.z - this.z);
         if (db < 2.5 || db > MAXD) continue;
         const da = Math.hypot(p.x - anchor.x, p.z - anchor.z);
@@ -583,6 +629,7 @@ export class Boss {
         if (!canReach(c)) continue;
         if (nav.isBlockedCell && nav.isBlockedCell(c.x, c.y)) continue;
         const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+        if (altarBlocked(ctx.zone, p.x, p.z)) continue;
         const db = Math.hypot(p.x - this.x, p.z - this.z);
         if (db < 2.5) continue;
         const da = Math.hypot(p.x - anchor.x, p.z - anchor.z);
@@ -604,7 +651,7 @@ export class Boss {
       const lim = cfg.leapSpeed * cfg.leapTime * 0.85;
       const d = Math.hypot(tx - this.x, tz - this.z);
       if (d > lim) { tx = this.x + (tx - this.x) / d * lim; tz = this.z + (tz - this.z) / d * lim; }
-      if (ctx.nav.isWallAt(tx, tz, 0.6) || ctx.isNearAltar(tx, tz, 4.5)) { tx = this.x; tz = this.z; }
+      if (ctx.nav.isWallAt(tx, tz, 0.6) || ctx.isNearAltar(tx, tz, BOSS_ALTAR_MARGIN + 0.5)) { tx = this.x; tz = this.z; }
       this.leapFrom = { x: this.x, z: this.z };
       this.leapTo = { x: tx, z: tz };
     }
