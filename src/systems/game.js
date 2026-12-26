@@ -2,7 +2,7 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import {
   APP_VERSION, CELL, EYE_H, PLAYER, PLAYER_RADIUS, WEAPON_BY_ID, NOISE, PALETTES,
-  ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
+  ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
 } from '../data/config.js?v=042';
@@ -23,6 +23,8 @@ import { assets } from '../world/assets.js?v=042';
 import { Enemy } from '../entities/enemies.js?v=042';
 import { Boss } from '../entities/boss.js?v=042';
 import { FX } from './fx.js?v=042';
+import { RandomEvents } from './events.js?v=042';
+import { SCENES } from '../data/scenes.js?v=042';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -71,6 +73,13 @@ export class Game {
     this.booted = false;
     this._forceRender = false;
     this.cinematic = null;
+    this._cinematicT = 0; this._cinematicDur = 0;
+    this.skipCinematics = false;
+    this.events = new RandomEvents(this);
+    this.tempMods = { lanternMul: 1, coldTimer: 0 };
+    this.baseLanternI = 17;
+    this.projectiles = [];
+    this._projGeo = null;
     this.progress = new Progress(this);
     this.resetInterpolation();
   }
@@ -82,7 +91,7 @@ export class Game {
 
     // отладочные параметры URL
     const qs = new URLSearchParams(location.search);
-    if (qs.has('test')) this.autoPause = false;
+    if (qs.has('test')) { this.autoPause = false; this.skipCinematics = true; }
     if (qs.has('debug')) document.body.classList.add('debug');
 
     this.isTouch = (('ontouchstart' in window) || navigator.maxTouchPoints > 0) && window.matchMedia('(pointer: coarse)').matches;
@@ -228,6 +237,11 @@ export class Game {
     this.enterZone(0, {});
     this.saveCheckpoint();
     this.beginPlay();
+    if (this.booted && !this.run.flags.cutscenes.includes('awake')) {
+      this.run.flags.cutscenes.push('awake');
+      this.saveCheckpoint();
+      this.startCinematic('awake');
+    }
   }
 
   continueGame() {
@@ -319,6 +333,11 @@ export class Game {
   }
 
   // ===================== ЗОНЫ =====================
+  applyLighting() {
+    const mul = (this.tempMods && this.tempMods.lanternMul) || 1;
+    if (this.engine && this.engine.playerLight) this.engine.playerLight.intensity = this.baseLanternI * mul;
+  }
+
   applyBarriersNav() {
     const blocked = [];
     for (const b of this.zone.content.barriers) {
@@ -337,6 +356,7 @@ export class Game {
     this.applyBarriersNav();
 
     // очистка старых сущностей
+    this._clearProjectiles();
     for (const e of this.enemies) e.dispose();
     this.enemies = [];
     if (this.boss) { this.boss.dispose(); this.boss = null; }
@@ -404,10 +424,19 @@ export class Game {
     const pal = PALETTES[def.palette];
     const zl = ZONE_LIGHTS[def.palette] || ZONE_LIGHTS.crypts;
     this.engine.playerLight.color.setHex(pal.lantern);
-    this.engine.playerLight.intensity = zl.lanternI;
+    this.baseLanternI = zl.lanternI;
     this.engine.playerLight.distance = zl.lanternD;
+    this.tempMods = { lanternMul: 1, coldTimer: 0 };
+    this.applyLighting();
+    // Случайное событие зоны (по сиду; не заменяет сюжетные объекты)
+    if (!opts.skipEvent) this._pendingZoneEvent = true;
     this.zoneClass = def.palette === 'catacombs' ? 'cold' : def.palette === 'ruins' ? 'ruins' : '';
+    if (this._pendingZoneEvent) {
+      this._pendingZoneEvent = false;
+      try { this.events.onEnterZone(zoneId); } catch (e) { console.warn('[HBD event]', e); }
+    }
     this.audio.setMode('calm');
+    if (this.audio.setZone) this.audio.setZone(def.palette);
     this.audio.setListener(p.x, p.z, p.yaw);
     this.ui.zoneCard(def.zoneTitle);
     this.hudTimer = 0; this.minimapTimer = 0;
@@ -534,6 +563,10 @@ export class Game {
 
   // ===================== ВВОД =====================
   onKey(code) {
+    if (this.state === 'cinematic') {
+      if (code === 'Escape' || code === 'Space' || code === 'Enter') this.skipCinematic();
+      return;
+    }
     if (this.state === 'playing') {
       if (code === 'Escape') { this.pause(false); return; }
       if (code === 'KeyJ') { this.openJournal(); return; }
@@ -916,9 +949,37 @@ export class Game {
     const a = this.zone.content.altars.find((x) => x.id === this.altarId);
     this.ui.showAltar({
       title: a ? a.name.toUpperCase() : 'АЛТАРЬ ДУШ',
-      souls: run.souls, stockUsed, total: run.upgrades.total,
+      souls: run.souls, stockUsed, total: run.upgrades.total, wardCharges: run.wardCharges || 0,
+      fullHp: run.hp >= run.maxHp && run.stamina >= run.staminaMax && !run.exhausted,
       upgrades: ALTAR_UPGRADES.map((up) => ({ id: up.id, name: up.name, desc: up.desc, cost: up.cost, owned: !!run.upgrades[up.id] })),
+      services: ALTAR_SERVICES.map((sv) => ({ ...sv, charges: sv.id === 'ward' ? (run.wardCharges || 0) : undefined })),
     });
+  }
+
+  // Расходники/восстановление у алтаря: применение избытку душ после постоянных улучшений.
+  buyService(id) {
+    const sv = ALTAR_SERVICES.find((x) => x.id === id);
+    if (!sv || !this.run) return false;
+    const run = this.run;
+    if (run.souls < sv.cost) { this.ui.toast('Не хватает душ.', 1300); return false; }
+    if (id === 'rest') {
+      if (run.hp >= run.maxHp && run.stamina >= run.staminaMax && !run.exhausted) { this.ui.toast('Силы уже восстановлены.', 1300); return false; }
+      run.souls -= sv.cost;
+      run.hp = run.maxHp; run.stamina = run.staminaMax; run.exhausted = false;
+      this.audio.heal();
+      this.ui.toast(`Отдых у алтаря: здоровье и выносливость восстановлены (−${sv.cost})`, 1800);
+    } else if (id === 'ward') {
+      const max = sv.max || 2;
+      if ((run.wardCharges || 0) >= max) { this.ui.toast('Оберег уже заряжен полностью.', 1300); return false; }
+      run.souls -= sv.cost;
+      run.wardCharges = (run.wardCharges || 0) + 1;
+      this.audio.altar();
+      this.ui.toast(`Оберег алтаря: заряд защиты ${run.wardCharges}/${max}`, 1700);
+    } else return false;
+    this.saveCheckpoint();
+    this.refreshAltarUI();
+    this.hudTimer = 0;
+    return true;
   }
   buyUpgrade(id) {
     const up = ALTAR_UPGRADES.find((u) => u.id === id);
@@ -1138,10 +1199,57 @@ export class Game {
       nav: this.nav, player: { x: p.x, z: p.z, inSafeZone: this.playerInSafeZone() },
       audio: this.audio, fx: this.fx, rng: this.streams ? this.streams.ai : null,
       damagePlayer: (a, s, t) => this.damagePlayer(a, s, t),
+      spawnProjectile: (x, z, tx, tz, dmg, speed, type) => this.spawnProjectile(x, z, tx, tz, dmg, speed, type),
       isInTorchLight: (x, z) => this.isInTorchLight(x, z),
       onEnemyDied: (e) => this.onEnemyDied(e),
       now: this.animTime, run: this.run,
     };
+  }
+
+  // Снаряды Алхимиков: медленный светящийся шар, который можно переждать рывком или обойти стеной.
+  spawnProjectile(x, z, tx, tz, dmg, speed = 8.5, type = 'alchemist') {
+    const dx = tx - x, dz = tz - z, l = Math.hypot(dx, dz) || 1;
+    if (!this._projGeo) this._projGeo = new THREE.SphereGeometry(0.16, 8, 6);
+    const mat = new THREE.MeshBasicMaterial({ color: type === 'wraith' ? 0x8fe6ff : 0x8fe6a0 });
+    const mesh = new THREE.Mesh(this._projGeo, mat);
+    const gy = this.nav && typeof this.nav.heightAt === 'function' ? this.nav.heightAt(x, z) : 0;
+    mesh.position.set(x, gy + 1.25, z);
+    this.scene.add(mesh);
+    this.projectiles.push({ mesh, mat, x, z, dx: dx / l, dz: dz / l, speed, dmg, life: 4.5, type });
+  }
+
+  _clearProjectiles() {
+    for (const p of this.projectiles) {
+      if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+      if (p.mat) p.mat.dispose();
+    }
+    this.projectiles = [];
+  }
+
+  updateProjectiles(dt) {
+    if (!this.projectiles.length) return;
+    const pl = this.player;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.x += p.dx * p.speed * dt; p.z += p.dz * p.speed * dt;
+      const gy = this.nav && typeof this.nav.heightAt === 'function' ? this.nav.heightAt(p.x, p.z) : 0;
+      p.mesh.position.set(p.x, gy + 1.25, p.z);
+      let remove = false;
+      if (p.life <= 0 || this.nav.isWallAt(p.x, p.z, 0.14)) {
+        this.fx.burst(new THREE.Vector3(p.x, gy + 1.2, p.z), 0x9fe6a8, 6, 2.6, 0.35);
+        remove = true;
+      } else if (Math.hypot(p.x - pl.x, p.z - pl.z) < 0.68) {
+        this.damagePlayer(p.dmg, { x: p.x, z: p.z }, p.type);
+        this.fx.burst(new THREE.Vector3(p.x, gy + 1.2, p.z), 0x9fe6a8, 8, 3.2, 0.4);
+        remove = true;
+      }
+      if (remove) {
+        if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+        p.mat.dispose();
+        this.projectiles.splice(i, 1);
+      }
+    }
   }
 
   _bossCtx() {
@@ -1200,6 +1308,17 @@ export class Game {
     const p = this.player, run = this.run;
     if (p.dodgeTimer > 0 || p.invulnTimer > 0) return false;
     if (this.playerInSafeZone()) return false;
+    if ((run.wardCharges || 0) > 0) {
+      run.wardCharges -= 1;
+      p.invulnTimer = 0.55;
+      p.hitFlash = 0.2;
+      this.audio.block(0.6);
+      const gy = (p.y || 0) + EYE_H - 0.2;
+      this.fx.burst(new THREE.Vector3(p.x, gy, p.z), 0x8fe6ff, 10, 3.4, 0.5);
+      this.ui.toast(`Оберег поглощает удар (осталось ${run.wardCharges}).`, 1500);
+      this.hudTimer = 0;
+      return false;
+    }
     run.hp = Math.max(0, run.hp - amount);
     p.invulnTimer = PLAYER.invulnAfterHit;
     run.timeSinceDamage = 0;
@@ -1260,7 +1379,12 @@ export class Game {
     boss.revealed = true;
     this.audio.setMode('boss');
     this.audio.bossRoar(boss.pos);
-    if (boss.stage === 1) { this.subtitleLines(SUBTITLES.reveal1); this.screamer('first'); }
+    if (boss.stage === 1) {
+      if (this.booted && !this.run.flags.cutscenes.includes('meet')) {
+        this.run.flags.cutscenes.push('meet');
+        this.startCinematic('meet', () => { this.subtitleLines(SUBTITLES.reveal1); this.screamer('first'); this.hudTimer = 0; });
+      } else { this.subtitleLines(SUBTITLES.reveal1); this.screamer('first'); }
+    }
     else if (boss.stage === 2) this.subtitleLines(SUBTITLES.reveal2);
     else if (boss.stage === 3) this.subtitleLines(SUBTITLES.reveal3);
     else if (boss.stage === 4) this.subtitleLines(SUBTITLES.finalIntro);
@@ -1291,6 +1415,41 @@ export class Game {
       }, i * msEach);
       this._subTimeouts.push(id);
     });
+  }
+
+  // ===================== ПОСТАНОВОЧНЫЕ СЦЕНЫ =====================
+  startCinematic(id, onDone = null) {
+    const sc = SCENES[id];
+    if (!sc || this.skipCinematics) { if (onDone) onDone(); return; }
+    const lineMs = sc.lineMs || 2300;
+    this.cinematic = { id, lines: sc.lines, lineMs, t: 0, onDone, dur: sc.lines.length * lineMs };
+    this._cinematicLastLine = -1;
+    this.state = 'cinematic'; document.body.dataset.state = 'cinematic';
+    this.input.enabled = false; this.input.reset();
+    this.audio.setHeartbeat(false, 0);
+    this.ui.showCinematic({ kicker: sc.kicker, title: sc.title, art: sc.art || null, text: sc.lines[0] });
+    this.updateCinematic(0);
+  }
+  skipCinematic() { if (this.cinematic) this.finishCinematic(); }
+  finishCinematic() {
+    if (!this.cinematic) return;
+    const cb = this.cinematic.onDone;
+    this.cinematic = null;
+    this.ui.hideCinematic();
+    this.state = 'playing'; document.body.dataset.state = 'playing';
+    this.input.enabled = true; this.input.reset(); this.input.requestLock();
+    this.ui.setHudVisible(true);
+    this.acc = 0; this._forceRender = true; this.resetInterpolation();
+    this.updateHeartbeat();
+    if (cb) { try { cb(); } catch (e) { console.error('[HBD scene]', e); } }
+  }
+  updateCinematic(dt) {
+    const c = this.cinematic; if (!c) return;
+    c.t += dt;
+    const idx = Math.min(c.lines.length - 1, Math.floor(c.t / c.lineMs));
+    if (idx !== this._cinematicLastLine) this._cinematicLastLine = idx;
+    this.ui.setCinematicText(c.lines[idx], c.t / c.dur);
+    if (c.t >= c.dur) this.finishCinematic();
   }
 
   onBossPhase(boss, phase) {
@@ -1356,6 +1515,7 @@ export class Game {
       }
     } else this.deaths = (this.deaths || 0) + 1;
     this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this._clearProjectiles();
     this.audio.setHeartbeat(false, 0);
     this.resetInterpolation();
     this.audio.death();
@@ -1417,6 +1577,7 @@ export class Game {
     this._snapshotPrev();
     run.time += dt;
     this._stepCount++;
+    this.events.update(dt);
 
     // обзор и колесо обрабатываются каждый кадр рендера в applyFrameInput (без двойного consume)
 
@@ -1520,6 +1681,7 @@ export class Game {
     if (this.state === 'playing' && this.boss) {
       this.boss.update(dt, this._bossCtx());
     }
+    if (this.state === 'playing') this.updateProjectiles(dt);
   }
 
   updateHeartbeat() {
@@ -1644,6 +1806,18 @@ export class Game {
     // В меню мир не обновляется и не рисуется: статичный фон, ноль draw calls подземелья.
     if (this.state === 'menu' || !this.zone) return;
 
+    if (this.state === 'cinematic') {
+      this.updateCinematic(dt);
+      if (this.state === 'cinematic') {
+        const rp = this.applyRenderPose(0);
+        this.world.update(dt, this.animTime, rp, this.camera, this.engine.renderer);
+        this.fx.update(dt);
+        this.updateCamera(dt, rp);
+        this.engine.render();
+      }
+      return;
+    }
+
     if (this.state !== 'playing') {
       // Пауза/оверлеи/финал держат последний кадр; перерисовываем только после resize/входа.
       if (this._forceRender) {
@@ -1720,7 +1894,7 @@ export class Game {
       souls: run.souls, chestsOpened: run.flags.chests.length, chestsTotal: CHESTS_TOTAL,
       mainNotes: this.mainCount(), totalMain: MAIN_NOTE_IDS.length,
       weaponName: weapon ? weapon.name : 'БЕЗ ОРУЖИЯ', weaponSub, weaponExtra,
-      medkits: run.medkits, fps: this.fps || 0,
+      medkits: run.medkits, wardCharges: run.wardCharges || 0, fps: this.fps || 0,
       zoneName: this.zoneDef.zoneTitle, zoneClass: this.zoneClass,
       bossVisible, bossFrac, bossName, bossSub, hearingActive, hearingAngle,
     });

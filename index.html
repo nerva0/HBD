@@ -208,8 +208,12 @@
       <div class="kicker">КОНЦОВКА</div>
       <h2 id="victory-title">УНИЧТОЖЕНИЕ</h2>
       <div id="victory-lines"></div>
-      <div id="victory-stats" class="stats-lines"></div>
-      <div class="stack row">
+      <div id="victory-stats" class="stats-lines hidden"></div>
+      <div id="victory-next-row" class="stack row">
+        <button id="btn-victory-next" class="btn-primary" type="button">ДАЛЬШЕ — ИТОГИ</button>
+        <button id="btn-victory-skip" class="btn-secondary" type="button">ПРОПУСТИТЬ</button>
+      </div>
+      <div id="victory-actions" class="stack row hidden">
         <button id="btn-again" class="btn-primary" type="button">ЗАНОВО</button>
         <button id="btn-menu-victory" class="btn-secondary" type="button">В МЕНЮ</button>
       </div>
@@ -241,6 +245,8 @@
       <h2 id="altar-title">АЛТАРЬ ДУШ</h2>
       <p class="muted" id="altar-info">Души: 0 · алтарь: 0/2 · за забег: 0/4</p>
       <div id="altar-list" class="altar-list"></div>
+      <div class="altar-services-title">УСЛУГИ У АЛТАРЯ</div>
+      <div id="altar-services" class="altar-list altar-services"></div>
       <button id="btn-altar-close" class="btn-primary" type="button">ОТОЙТИ</button>
     </div>
   </div>

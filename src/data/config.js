@@ -125,6 +125,16 @@ export const ENEMIES = {
     detect: 9.5, damage: 16, attackRange: 2.0, windupTime: 0.7, cooldown: 1.7,
     blockArc: 120, blockFactor: 0.15, stunBreak: 1.6, souls: 9,
   },
+  alchemist: {
+    id: 'alchemist', name: 'Алхимик', hp: 46, speed: 1.35, radius: 0.48,
+    detect: 11.5, damage: 12, range: 11, minRange: 4.2, preferredMax: 8.5,
+    windupTime: 0.85, cooldown: 2.3, projectileSpeed: 8.5, retreatSpeed: 1.9, souls: 10,
+  },
+  wraith: {
+    id: 'wraith', name: 'Ледяной дух', hp: 34, speed: 2.45, radius: 0.42,
+    detect: 10.5, damage: 11, attackRange: 2.6, windupTime: 0.55, cooldown: 1.9,
+    blinkDist: 5.2, lightSlowRadius: 3.6, lightSpeedFactor: 0.55, souls: 8,
+  },
 };
 
 export const BOSS = {
@@ -167,6 +177,10 @@ export const ALTAR_UPGRADES = [
   { id: 'damage', name: 'Хватка', desc: '+20% к урону оружия', cost: 70 },
   { id: 'medkit', name: 'Сумка', desc: '+1 слот аптечки', cost: 45 },
   { id: 'hearing', name: 'Чуткий слух', desc: 'Индикатор направления зверя', cost: 40 },
+];
+export const ALTAR_SERVICES = [
+  { id: 'rest', name: 'Отдых у алтаря', desc: 'Полностью восстановить здоровье и выносливость (многократно)', cost: 15 },
+  { id: 'ward', name: 'Оберег', desc: 'Заряд защиты: поглощает следующий удар (до 2 зарядов)', cost: 30, max: 2 },
 ];
 export const ALTAR_STOCK = 2;       // покупок на один алтарь
 export const ALTAR_MAX_PURCHASES = 4; // всего за забег

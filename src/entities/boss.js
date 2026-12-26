@@ -713,6 +713,7 @@ export class Boss {
     }
     const snd = kind === 'dash' || kind === 'leap' ? 'roar' : kind === 'slam' ? 'growl' : 'growl';
     if (snd === 'roar') ctx.audio.bossRoar(this.pos); else ctx.audio.bossGrowl(this.pos, 1.15);
+    if (ctx.audio.bossTelegraph) ctx.audio.bossTelegraph(kind, this.pos);
     if (ctx.settings.hints) {
       if (kind === 'slam') ctx.fx.hintCircle(this.pos, cfg.slamRadius, time, 0xff3a22);
       if (kind === 'leap') ctx.fx.hintCircle(this.leapTo, cfg.leapRadius, cfg.leapWindup + 0.5, 0xff7a3a);

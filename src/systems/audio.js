@@ -15,6 +15,9 @@ export class AudioSys {
     this._heartTimer = 0;
     this._heartbeat = false;
     this._heartbeatGain = 0;
+    this.zoneKey = null;
+    this._ambient = null;
+    this._ambientTime = 0;
   }
 
   init() {
@@ -53,6 +56,44 @@ export class AudioSys {
     this._buildMusic();
     this.ready = true;
     this.applySettings(this.settings);
+    if (this.zoneKey) this._buildAmbient();
+  }
+
+  // Атмосфера зоны на канале эффектов: гул/ветер/капель/лёд/пламя (не зависит от выключателя музыки).
+  setZone(key) {
+    this.zoneKey = key || 'crypts';
+    if (this.ready) this._buildAmbient();
+  }
+
+  _buildAmbient() {
+    if (!this.ready || !this.ctx) return;
+    if (this._ambient) {
+      try {
+        for (const src of this._ambient.sources) { try { src.stop(); } catch (e) { /* ignore */ } }
+        this._ambient.gain.disconnect();
+      } catch (e) { /* ignore */ }
+      this._ambient = null;
+    }
+    const ctx = this.ctx;
+    const key = this.zoneKey || 'crypts';
+    const presets = {
+      dungeon: { freq: 150, q: 0.7, gain: 0.055, drone: 52, droneGain: 0.022, mod: 0.11 },
+      crypts: { freq: 260, q: 0.9, gain: 0.045, drone: 61, droneGain: 0.018, mod: 0.08 },
+      catacombs: { freq: 620, q: 1.4, gain: 0.06, drone: 82, droneGain: 0.016, mod: 0.19 },
+      ruins: { freq: 340, q: 0.8, gain: 0.055, drone: 46, droneGain: 0.02, mod: 0.13 },
+      throne: { freq: 190, q: 0.6, gain: 0.05, drone: 41, droneGain: 0.03, mod: 0.07 },
+    };
+    const pr = presets[key] || presets.crypts;
+    const gain = ctx.createGain(); gain.gain.value = pr.gain; gain.connect(this.fxBus);
+    const sources = [];
+    const wind = ctx.createBufferSource(); wind.buffer = this.noiseBuf; wind.loop = true;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = pr.freq; f.Q.value = pr.q;
+    const wg = ctx.createGain(); wg.gain.value = 0.7;
+    wind.connect(f); f.connect(wg); wg.connect(gain); wind.start(); sources.push(wind);
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = pr.drone;
+    const og = ctx.createGain(); og.gain.value = pr.droneGain / Math.max(0.001, pr.gain);
+    o.connect(og); og.connect(gain); o.start(); sources.push(o);
+    this._ambient = { gain, sources, base: pr.gain, mod: pr.mod, filter: f, baseFreq: pr.freq };
   }
 
   _buildMusic() {
@@ -170,6 +211,13 @@ export class AudioSys {
         this._tone({ freq: f, freqEnd: 32, type: 'sawtooth', dur: 0.19, gain: 0.2, bus: this.boss, filter: 'lowpass', filterFreq: 220 });
         if ((this._bossStep & 3) === 0) this._noise({ dur: 0.05, gain: 0.05, type: 'highpass', freq: 3200, bus: this.boss });
       }
+    }
+    // Дыхание зоны (атмосфера) — на канале эффектов, не зависит от музыки
+    if (this._ambient) {
+      this._ambientTime += dt;
+      const a = this._ambient;
+      a.gain.gain.value = a.base * (0.82 + 0.18 * Math.sin(this._ambientTime * a.mod * 6.28));
+      if (a.filter) a.filter.frequency.value = a.baseFreq * (0.9 + 0.1 * Math.sin(this._ambientTime * 0.23));
     }
     // Сердцебиение
     if (this._heartbeat) {
@@ -352,6 +400,10 @@ export class AudioSys {
     const pan = s.pan, g = s.gain * gainMul;
     if (type === 'shadow') {
       this._noise({ dur: 0.5, gain: 0.1 * g, freq: 900, freqEnd: 350, q: 2, pan });
+    } else if (type === 'alchemist') {
+      this._tone({ freq: 640, freqEnd: 900, type: 'sine', dur: 0.3, gain: 0.08 * g, pan });
+    } else if (type === 'wraith') {
+      this._noise({ dur: 0.5, gain: 0.11 * g, freq: 2000, freqEnd: 900, q: 3.2, pan });
     } else if (type === 'hound') {
       this._tone({ freq: 320, freqEnd: 130, type: 'square', dur: 0.18, gain: 0.11 * g, pan });
       this._tone({ freq: 300, freqEnd: 110, type: 'square', dur: 0.14, gain: 0.08 * g, pan, delay: 0.14 });
@@ -363,6 +415,8 @@ export class AudioSys {
     const s = this.spatial(pos, 20); if (!s) return;
     const pan = s.pan, g = s.gain * gainMul;
     if (type === 'shadow') this._noise({ dur: 0.25, gain: 0.12 * g, freq: 700, freqEnd: 200, q: 1.6, pan });
+    else if (type === 'alchemist') { this._tone({ freq: 880, freqEnd: 420, type: 'sine', dur: 0.28, gain: 0.11 * g, pan }); this._noise({ dur: 0.22, gain: 0.07 * g, freq: 1900, freqEnd: 700, q: 2, pan }); }
+    else if (type === 'wraith') { this._noise({ dur: 0.28, gain: 0.12 * g, freq: 2400, freqEnd: 700, q: 2.6, pan }); }
     else if (type === 'hound') this._noise({ dur: 0.22, gain: 0.13 * g, freq: 1200, freqEnd: 320, q: 1.3, pan });
     else { this._tone({ freq: 190, freqEnd: 120, type: 'sawtooth', dur: 0.22, gain: 0.09 * g, pan }); this._noise({ dur: 0.16, gain: 0.09 * g, freq: 500, pan }); }
   }
@@ -370,13 +424,14 @@ export class AudioSys {
     const s = this.spatial(pos, 20); if (!s) return;
     const pan = s.pan, g = s.gain * gainMul;
     if (type === 'hound') this._tone({ freq: 420, freqEnd: 180, type: 'square', dur: 0.16, gain: 0.1 * g, pan });
+    else if (type === 'alchemist' || type === 'wraith') this._tone({ freq: type === 'wraith' ? 620 : 300, freqEnd: 140, type: 'triangle', dur: 0.18, gain: 0.1 * g, pan });
     else if (type === 'guard') { this._tone({ freq: 130, freqEnd: 70, type: 'sawtooth', dur: 0.18, gain: 0.1 * g, pan }); this._noise({ dur: 0.08, gain: 0.07 * g, type: 'highpass', freq: 1800, pan }); }
     else this._noise({ dur: 0.22, gain: 0.11 * g, freq: 620, freqEnd: 260, q: 2.2, pan });
   }
   enemyDie(type, pos, gainMul = 1) {
     const s = this.spatial(pos, 18); if (!s) return;
     const pan = s.pan, g = s.gain * gainMul;
-    this._tone({ freq: type === 'hound' ? 260 : 140, freqEnd: 45, type: 'sawtooth', dur: 0.45, gain: 0.12 * g, pan });
+    this._tone({ freq: type === 'hound' ? 260 : type === 'wraith' ? 520 : 140, freqEnd: 45, type: 'sawtooth', dur: 0.45, gain: 0.12 * g, pan });
     this._noise({ dur: 0.3, gain: 0.08 * g, freq: 400, freqEnd: 130, q: 1, pan });
   }
 
@@ -444,6 +499,38 @@ export class AudioSys {
     if (!this.ready) return;
     this._tone({ freq: 659.25, type: 'sine', dur: 0.25, gain: 0.06 });
     this._tone({ freq: 783.99, type: 'sine', dur: 0.30, gain: 0.05, delay: 0.07 });
+  }
+  // Новые враги и читаемые телеграфы атак
+  enemyTelegraph(type, pos) {
+    const s = this.spatial(pos, 22); if (!s) return;
+    const pan = s.pan, g = Math.max(0.12, Math.min(1, s.gain * 1.15));
+    if (type === 'alchemist') {
+      this._tone({ freq: 520, freqEnd: 880, type: 'sine', dur: 0.6, gain: 0.09 * g, attack: 0.18, pan });
+      this._noise({ dur: 0.5, gain: 0.05 * g, freq: 2200, freqEnd: 3000, q: 2.2, pan });
+    } else if (type === 'wraith') {
+      this._noise({ dur: 0.45, gain: 0.1 * g, freq: 1600, freqEnd: 2800, q: 3.0, pan });
+      this._tone({ freq: 760, freqEnd: 1180, type: 'sine', dur: 0.42, gain: 0.06 * g, attack: 0.12, pan });
+    } else if (type === 'shadow') {
+      this._noise({ dur: 0.4, gain: 0.08 * g, freq: 900, freqEnd: 420, q: 2.4, pan });
+    } else if (type === 'hound') {
+      this._tone({ freq: 240, freqEnd: 360, type: 'sawtooth', dur: 0.35, gain: 0.06 * g, filter: 'lowpass', filterFreq: 900, pan });
+    } else {
+      this._noise({ dur: 0.35, gain: 0.08 * g, freq: 700, freqEnd: 1200, q: 1.4, pan });
+    }
+  }
+  bossTelegraph(kind, pos) {
+    const s = this.spatial(pos, 32); if (!s) return;
+    const pan = s.pan, g = Math.max(0.18, Math.min(1, s.gain * 1.15 + 0.06));
+    if (kind === 'slam') {
+      this._tone({ freq: 110, freqEnd: 58, type: 'triangle', dur: 0.55, gain: 0.13 * g, attack: 0.08, pan });
+      this._noise({ dur: 0.5, gain: 0.08 * g, freq: 300, freqEnd: 700, q: 1.1, pan });
+    } else if (kind === 'swipe') {
+      this._noise({ dur: 0.4, gain: 0.1 * g, freq: 1200, freqEnd: 380, q: 1.6, pan });
+    } else if (kind === 'leap') {
+      this._tone({ freq: 70, freqEnd: 140, type: 'sawtooth', dur: 0.5, gain: 0.1 * g, filter: 'lowpass', filterFreq: 500, pan });
+    } else {
+      this._noise({ dur: 0.5, gain: 0.1 * g, freq: 400, freqEnd: 1400, q: 0.9, pan });
+    }
   }
   heartbeatOnce() {
     if (!this.ready) return;
