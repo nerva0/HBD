@@ -1,9 +1,9 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js?v=041';
+import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN, BOSS_SWIPE_ARC_DEG } from '../data/config.js?v=042';
 import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
-  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=041';
-import { assets } from '../world/assets.js?v=041';
+  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=042';
+import { assets } from '../world/assets.js?v=042';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -731,8 +731,12 @@ export class Boss {
     if (kind === 'swipe') {
       this.swipeCd = cfg.swipeCooldown * cdMul;
       const los = ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
-      const d = Math.hypot(player.x - this.x, player.z - this.z);
-      if (d < cfg.swipeRange + 0.9 && los) {
+      const dx = player.x - this.x, dz = player.z - this.z;
+      const d = Math.hypot(dx, dz);
+      // Фронтальная дуга лапы: за спиной/сбоку на 168°/90° взмах не достаёт. Slam остаётся круговым.
+      const facing = d > 0.05 ? (dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw)) / d : 1;
+      const inArc = facing >= Math.cos((BOSS_SWIPE_ARC_DEG * Math.PI / 180) / 2);
+      if (d < cfg.swipeRange + 0.9 && los && inArc) {
         ctx.damagePlayer(cfg.swipeDamage, this.pos, 'boss');
       }
       ctx.audio.bossGrowl(this.pos, 1.3);

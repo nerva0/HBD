@@ -1,7 +1,7 @@
 // Обычные враги: Тени, Гончие, Стражи. Процедурные модели + конечные автоматы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=041';
-import { assets } from '../world/assets.js?v=041';
+import { ENEMIES } from '../data/config.js?v=042';
+import { assets } from '../world/assets.js?v=042';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {

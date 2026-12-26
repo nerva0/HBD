@@ -1,9 +1,9 @@
 // Точка входа HBD v2.
-import { Engine } from './core/engine.js?v=041';
-import { Input } from './core/input.js?v=041';
-import { AudioSys } from './systems/audio.js?v=041';
-import { UI } from './ui/ui.js?v=041';
-import { Game } from './systems/game.js?v=041';
+import { Engine } from './core/engine.js?v=042';
+import { Input } from './core/input.js?v=042';
+import { AudioSys } from './systems/audio.js?v=042';
+import { UI } from './ui/ui.js?v=042';
+import { Game } from './systems/game.js?v=042';
 
 function showFatal(msg) {
   const e = document.getElementById('fatal-error');

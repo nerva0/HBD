@@ -1,5 +1,5 @@
 // Навигация и коллизии по сетке. Клетка 3 м; все проверки в мировых координатах.
-import { CELL } from '../data/config.js?v=041';
+import { CELL } from '../data/config.js?v=042';
 
 export class Nav {
   constructor(zone) {
@@ -59,6 +59,28 @@ export class Nav {
       if (this.isBlockedCell(cx, cy)) return false;
     }
     return true;
+  }
+
+  nearestFree(x, z, maxR = 24) {
+    const w = this.w, h = this.h;
+    let cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
+    cx = Math.max(0, Math.min(w - 1, cx)); cy = Math.max(0, Math.min(h - 1, cy));
+    const ok = (ax, ay) => ax >= 0 && ay >= 0 && ax < w && ay < h && this.isFloorCell(ax, ay) && !(this.blocked && this.blocked.has(`${ax},${ay}`));
+    if (Number.isFinite(cx) && Number.isFinite(cy) && ok(cx, cy)) return { cx, cy, ...this.cellCenter(cx, cy) };
+    let best = null, bd = Infinity;
+    for (let r = 1; r <= maxR && !best; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const nx = cx + dx, ny = cy + dy;
+          if (!ok(nx, ny)) continue;
+          const c = this.cellCenter(nx, ny);
+          const d = Math.hypot(c.x - x, c.z - z);
+          if (d < bd) { bd = d; best = { cx: nx, cy: ny, ...c }; }
+        }
+      }
+    }
+    return best;
   }
 
   nearestFloorCell(cx, cy, maxR = 8) {

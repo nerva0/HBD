@@ -1,6 +1,6 @@
 // Процедурные 3D-модели: оружие, статуи духов, сундуки, алтари, барьеры, порталы, трон, печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=041';
+import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=042';
 
 // Общие материалы пропсов (переживают смену зоны вместе с WebGL-программами).
 const _matCache = new Map();

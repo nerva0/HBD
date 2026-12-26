@@ -5,23 +5,24 @@ import {
   ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
-} from '../data/config.js?v=041';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=041';
-import { sealGateState, unlockAchievements } from './rules.js?v=041';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=041';
-import { makeZoneStreams, Rng } from '../core/rng.js?v=041';
+} from '../data/config.js?v=042';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=042';
+import { sealGateState, unlockAchievements } from './rules.js?v=042';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=042';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=042';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
-  defaultArchive, clone, deploymentName,
-} from '../core/save.js?v=041';
-import { generateZone } from '../world/map.js?v=041';
-import { Nav } from '../world/nav.js?v=041';
-import { WorldView } from '../world/build.js?v=041';
-import { createWeaponModel } from '../world/models.js?v=041';
-import { assets } from '../world/assets.js?v=041';
-import { Enemy } from '../entities/enemies.js?v=041';
-import { Boss } from '../entities/boss.js?v=041';
-import { FX } from './fx.js?v=041';
+  defaultArchive, clone, deploymentName, freshRun as makeFreshRun, SAVE_VERSION,
+} from '../core/save.js?v=042';
+import { Progress } from './progress.js?v=042';
+import { generateZone } from '../world/map.js?v=042';
+import { Nav } from '../world/nav.js?v=042';
+import { WorldView } from '../world/build.js?v=042';
+import { createWeaponModel } from '../world/models.js?v=042';
+import { assets } from '../world/assets.js?v=042';
+import { Enemy } from '../entities/enemies.js?v=042';
+import { Boss } from '../entities/boss.js?v=042';
+import { FX } from './fx.js?v=042';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -67,6 +68,10 @@ export class Game {
     this._ctx = null;
     this.assetsReady = false;
     this.assetsProgress = 0;
+    this.booted = false;
+    this._forceRender = false;
+    this.cinematic = null;
+    this.progress = new Progress(this);
     this.resetInterpolation();
   }
 
@@ -86,10 +91,16 @@ export class Game {
     // обработчики ввода
     this.input.onAction = (code) => this.onKey(code);
     this.input.onMouseDown = (button) => { if (this.state === 'playing' && button === 0) this.playerAttack(); };
-    this.input.onWheel = (dir) => { if (this.state === 'playing') this.switchWeapon(dir > 0 ? 1 : -1); };
+    // Колесо обрабатывается только в applyFrameInput (одно накопленное событие за кадр), без onWheel-дубля.
     this.input.onLockLost = () => { if (this.state === 'playing') this.pause(true); };
+    this.booted = true;
+    window.addEventListener('resize', () => { this._forceRender = true; });
+    window.addEventListener('pagehide', () => { this.progress.retry(); });
     window.addEventListener('blur', () => { if (this.state === 'playing' && this.autoPause) this.pause(true); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'playing' && this.autoPause) this.pause(true); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.state === 'playing' && this.autoPause) this.pause(true);
+      if (document.hidden) this.progress.retry();
+    });
 
     if (this.isTouch) {
       document.getElementById('mobile-stub').classList.remove('hidden');
@@ -126,10 +137,14 @@ export class Game {
   }
 
   refreshStartMenu() {
-    this.hasSave = !!loadRun();
+    const saved = this.progress.savedSummary();
+    this.hasSave = !!saved;
     this.ui.showStart({ hasSave: this.hasSave, version: APP_VERSION, isTest: this.isTestBuild(), musicOn: this.settings.musicEnabled });
     document.body.dataset.state = 'menu';
   }
+  getSaveSummary() { return this.progress.savedSummary(); }
+  zoneDefFor(id) { return ZONE_BY_ID[id] || null; }
+  _persistArchive() { return this.progress.archive(this.archive); }
 
   // ===================== НАСТРОЙКИ И МУЗЫКА =====================
   applySettings(patch) {
@@ -153,10 +168,14 @@ export class Game {
   resetAllProgress() {
     clearAllProgress();
     this.archive = defaultArchive();
-    saveArchive(this.archive);
-    this.run = null; this.lastCheckpoint = null; this.hasSave = false;
+    const ok = saveArchive(this.archive);
+    this.progress.pendingRun = false; this.progress.pendingArchive = !ok;
+    this.run = null; this.lastCheckpoint = null; this.hasSave = false; this.deaths = 0;
     this.state = 'menu'; document.body.dataset.state = 'menu';
     this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.audio.setHeartbeat(false, 0);
+    if (this.world) this.world.root.visible = false;
+    if (this.fx) this.fx.root.visible = false;
     this.resetInterpolation();
     this.ui.hideAllOverlays(); this.ui.setHudVisible(false);
     this.refreshStartMenu();
@@ -164,21 +183,7 @@ export class Game {
 
   // ===================== НОВАЯ ИГРА / ПРОДОЛЖЕНИЕ =====================
   freshRun(seed) {
-    return {
-      seed: String(seed), zone: 0, time: 0,
-      hp: PLAYER.hp, maxHp: PLAYER.hp, stamina: PLAYER.stamina, staminaMax: PLAYER.stamina,
-      exhausted: false, timeSinceDamage: 99,
-      souls: 0, weapon: null, owned: [], ammo: 0, medkits: 1,
-      upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 },
-      altarsUsed: {},
-      flags: {
-        notes: [], secret: [], memory: [], pickups: [], chests: [], barriers: [], statues: [],
-        puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [],
-        screamer1: false, screamerFinal: false,
-      },
-      deadEnemies: [],
-      pos: { x: 0, z: 0 }, yaw: 0,
-    };
+    return makeFreshRun(seed);
   }
 
   startOrContinue() {
@@ -218,7 +223,7 @@ export class Game {
     this.audio.init();
     const urlSeed = new URLSearchParams(location.search).get('seed');
     const seed = String(seedArg || urlSeed || Math.floor(Math.random() * 1e9));
-    this.run = this.freshRun(seed);
+    this.run = makeFreshRun(seed);
     this.deaths = 0;
     this.enterZone(0, {});
     this.saveCheckpoint();
@@ -233,7 +238,8 @@ export class Game {
     // сохранённый забег — это и есть последний чекпоинт: после «Продолжить» смерть должна откатывать к нему, а не в меню
     this.lastCheckpoint = clone(saved);
     this.hasSave = true;
-    this.deaths = 0;
+    this.deaths = Math.max(0, Number(saved.deaths) || 0);
+    this.run.deaths = this.deaths;
     const zoneId = this.run.zone;
     this.enterZone(zoneId, { atPos: this.run.pos, yaw: this.run.yaw });
     this.beginPlay();
@@ -244,14 +250,18 @@ export class Game {
     document.body.dataset.state = 'playing';
     this.ui.hideAllOverlays();
     this.ui.setHudVisible(true);
+    if (this.world) this.world.root.visible = true;
+    if (this.fx) this.fx.root.visible = true;
     this.input.enabled = true;
     this.input.reset();
     this.input.requestLock();
     this.audio.setMode('calm');
     this.acc = 0;
     this.hudTimer = 0; this.minimapTimer = 0;
+    this._forceRender = true;
     this.resetInterpolation();
     this.updateHudNow();
+    this.updateHeartbeat();
   }
 
   toMenu() {
@@ -260,13 +270,18 @@ export class Game {
     this.input.enabled = false;
     this.input.exitLock();
     this.input.reset();
+    this.audio.setHeartbeat(false, 0);
+    if (this.world) this.world.root.visible = false;
+    if (this.fx) this.fx.root.visible = false;
     this.resetInterpolation();
     this.acc = 0;
+    this._forceRender = false;
     this.audio.setMode('calm');
     this.ui.setHudVisible(false);
     this.refreshStartMenu();
     this.ui.hideAllOverlays();
-    document.getElementById('screen-start').classList.remove('hidden');
+    const startEl = document.getElementById('screen-start');
+    if (startEl) startEl.classList.remove('hidden');
   }
 
   pause(fromLock = false) {
@@ -275,6 +290,7 @@ export class Game {
     document.body.dataset.state = 'paused';
     this.input.enabled = false;
     this.input.reset();
+    this.audio.setHeartbeat(false, 0);
     this.resetInterpolation();
     this.ui.setHudVisible(false);
     if (!fromLock) this.input.exitLock();
@@ -287,11 +303,15 @@ export class Game {
     document.body.dataset.state = 'playing';
     this.ui.hideAllOverlays();
     this.ui.setHudVisible(true);
+    if (this.world) this.world.root.visible = true;
+    if (this.fx) this.fx.root.visible = true;
     this.input.enabled = true;
     this.input.reset();
     this.acc = 0;
+    this._forceRender = true;
     this.resetInterpolation();
     this.input.requestLock();
+    this.updateHeartbeat();
   }
 
   backToPauseFromSettings() {
@@ -323,6 +343,8 @@ export class Game {
     this.fx.clear();
 
     this.world.buildZone(this.zone, def.palette);
+    this.world.root.visible = true;
+    this.fx.root.visible = true;
     this.world.applyRunVisuals(this.run);
     this.fx.clear();
 
@@ -339,10 +361,22 @@ export class Game {
       }
     }
     if (!pos) pos = { x: spawn.x, z: spawn.z };
+    // Миграция/изменённая карта: сохранённая точка может оказаться в стене/за барьером/вне карты.
+    if (opts.atPos) {
+      const bad = !Number.isFinite(pos.x) || !Number.isFinite(pos.z) || this.nav.isWallAt(pos.x, pos.z, PLAYER_RADIUS);
+      if (bad) {
+        const safe = this.nav.nearestFree(pos.x, pos.z);
+        pos = safe ? { x: safe.x, z: safe.z } : { x: spawn.x, z: spawn.z };
+        if (this.ui && this.ui.toast) this.ui.toast('Точка сохранения перенесена на свободный пол.', 2200);
+      }
+    }
     const p = this.player;
     p.x = pos.x; p.z = pos.z;
     p.yaw = yaw != null ? yaw : (zoneId === 4 ? 0 : -Math.PI / 2);
     p.pitch = 0;
+    this.deaths = Math.max(0, Math.floor(Number(this.run.deaths) || 0));
+    this.run.deaths = this.deaths;
+    if (!Array.isArray(this.run.flags.discovered)) this.run.flags.discovered = [];
     p.dodgeTimer = 0; p.dodgeCooldown = 0; p.attackCooldown = 0; p.swingTimer = 0;
     p.invulnTimer = 0; p.staminaDelay = 0; p.healCooldown = 0; p.throwCooldown = 0;
     p.headBob = 0; p.stepTimer = 0; p.shakeTime = 0; p.shakeIntensity = 0; p.hitFlash = 0;
@@ -378,12 +412,16 @@ export class Game {
   }
 
   saveCheckpoint() {
-    if (!this.run) return;
+    if (!this.run) return false;
+    this.run.version = SAVE_VERSION;
     this.run.pos = { x: this.player.x, z: this.player.z };
     this.run.yaw = this.player.yaw;
+    this.run.deaths = Math.max(0, Math.floor(Number(this.deaths) || 0));
+    delete this.run._migratedFrom;
     this.lastCheckpoint = clone(this.run);
-    saveRun(this.lastCheckpoint);
-    this.hasSave = true;
+    const ok = this.progress.checkpoint(this.lastCheckpoint);
+    this.hasSave = !!loadRun();
+    return ok;
   }
 
   // Точка появления у портала: чуть впереди по направлению взгляда зоны, не в стене.
@@ -651,7 +689,7 @@ export class Game {
           run.flags.pickups.push(pk.id);
           run.flags.memory.push(pk.ref);
           this.archive.memory[pk.ref] = true;
-          saveArchive(this.archive);
+          this._persistArchive();
           this.world.setPickupVisible(pk.id, false);
           this.audio.memory();
           this.saveCheckpoint();
@@ -661,7 +699,7 @@ export class Game {
           run.flags.pickups.push(pk.id);
           run.flags.secret.push(pk.ref);
           this.archive.secret[pk.ref] = true;
-          saveArchive(this.archive);
+          this._persistArchive();
           this.world.setPickupVisible(pk.id, false);
           this.audio.note(0);
           this.ui.toast(`Секретный документ: ${nt.title}`, 2400);
@@ -671,7 +709,7 @@ export class Game {
           run.flags.pickups.push(pk.id);
           run.flags.notes.push(pk.ref);
           this.archive.notes[pk.ref] = true;
-          saveArchive(this.archive);
+          this._persistArchive();
           this.world.setPickupVisible(pk.id, false);
           this.audio.note(0);
           this.ui.toast(`Записка: ${nt.title}`, 2300);
@@ -701,7 +739,7 @@ export class Game {
         let achText = '';
         let toastMs = 2000;
         for (const a of unlockAchievements(run, this.archive)) {
-          saveArchive(this.archive);
+          this._persistArchive();
           run.souls += a.souls || 0;
           achText += ` · Достижение «${a.title}»` + (a.souls ? ` (+${a.souls} душ)` : '');
           toastMs = 3800;
@@ -725,7 +763,7 @@ export class Game {
         this.world.setCacheState('opened');
         this.archive.memory.mem_crown = true;
         this.archive.secret.s2 = true;
-        saveArchive(this.archive);
+        this._persistArchive();
         if (!run.flags.memory.includes('mem_crown')) run.flags.memory.push('mem_crown');
         if (!run.flags.secret.includes('s2')) run.flags.secret.push('s2');
         this.audio.memory();
@@ -1255,33 +1293,49 @@ export class Game {
       ['Обрывки памяти', `${run.flags.memory.length}/${MEMORY_IDS.length}`],
       ['Секретные материалы', `${run.flags.secret.length}/${SECRET_NOTE_IDS.length}`],
     ];
-    if (forDeath) rows.push(['Смертей в забеге', String(this.deaths || 0)]);
+    if (forDeath) rows.push(['Смертей в забеге', String((run.deaths != null ? run.deaths : this.deaths) || 0)]);
     return rows;
   }
 
   die() {
     if (this.state === 'dead') return;
     this.state = 'dead'; document.body.dataset.state = 'dead';
-    this.deaths = (this.deaths || 0) + 1;
+    if (this.run) {
+      this.run.deaths = (this.run.deaths || 0) + 1;
+      this.deaths = this.run.deaths;
+      if (this.lastCheckpoint) {
+        this.lastCheckpoint.deaths = this.run.deaths;
+        this.progress.checkpoint(this.lastCheckpoint);
+        this.hasSave = !!loadRun();
+      }
+    } else this.deaths = (this.deaths || 0) + 1;
     this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.audio.setHeartbeat(false, 0);
     this.resetInterpolation();
     this.audio.death();
     this.audio.setMode('calm');
     for (const t of this._subTimeouts) clearTimeout(t);
+    this._forceRender = true;
     this.ui.showDeath(this.captureStats(true));
   }
 
   respawn() {
     if (!this.lastCheckpoint) { this.toMenu(); return; }
+    const deaths = Math.max(0, Number(this.lastCheckpoint.deaths) || 0);
     this.run = clone(this.lastCheckpoint);
+    this.run.deaths = deaths;
+    this.deaths = deaths;
     const run = this.run;
     this.enterZone(run.zone, { atPos: run.pos, yaw: run.yaw });
     this.state = 'playing'; document.body.dataset.state = 'playing';
     this.ui.hideAllOverlays(); this.ui.setHudVisible(true);
+    if (this.world) this.world.root.visible = true;
+    if (this.fx) this.fx.root.visible = true;
     this.input.enabled = true; this.input.reset(); this.input.requestLock();
     this.audio.setMode('calm');
     this.hudTimer = 0; this.minimapTimer = 0;
-    this.acc = 0;
+    this.acc = 0; this._forceRender = true;
+    this.updateHeartbeat();
   }
 
   endGame(endingId) {
@@ -1289,6 +1343,7 @@ export class Game {
     const run = this.run;
     this.state = 'victory'; document.body.dataset.state = 'victory';
     this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.audio.setHeartbeat(false, 0);
     this.resetInterpolation();
     // архив и рекорды
     if (!this.archive.endings.includes(endingId)) this.archive.endings.push(endingId);
@@ -1296,9 +1351,8 @@ export class Game {
     rec.runsFinished = (rec.runsFinished || 0) + 1;
     if (rec.bestTime == null || run.time < rec.bestTime) rec.bestTime = run.time;
     if (rec.bestSouls == null || run.souls > rec.bestSouls) rec.bestSouls = run.souls;
-    saveArchive(this.archive);
-    clearRun();
-    this.hasSave = false; this.lastCheckpoint = null;
+    const archiveOk = this._persistArchive();
+    if (archiveOk) { clearRun(); this.hasSave = false; this.lastCheckpoint = null; }
     this.audio.victory(endingId === 'free');
     this.audio.setMode('calm');
     for (const t of this._subTimeouts) clearTimeout(t);
@@ -1306,6 +1360,7 @@ export class Game {
     if (this.archive.achievements && this.archive.achievements.crypt_keeper) rows.push(['Достижение', '«Хранитель крипты»']);
     rows.push(['Лучшее время', `${Math.floor(rec.bestTime / 60)}:${String(Math.floor(rec.bestTime % 60)).padStart(2, '0')}`]);
     rows.push(['Лучшие души', String(rec.bestSouls)]);
+    this._forceRender = true;
     this.ui.showVictory(endingId, rows);
   }
 
@@ -1400,9 +1455,14 @@ export class Game {
     if (this.state === 'playing' && this.boss) {
       this.boss.update(dt, this._bossCtx());
     }
-    // сердцебиение
-    const hpFrac = run.hp / run.maxHp;
-    this.audio.setHeartbeat(hpFrac < 0.3 && this.state === 'playing', clamp(1 - hpFrac / 0.3, 0, 1));
+  }
+
+  updateHeartbeat() {
+    const run = this.run;
+    const frac = run ? run.hp / run.maxHp : 1;
+    const active = this.state === 'playing' && !!run && run.hp > 0 && frac < 0.3;
+    const level = active ? clamp(1 - frac / 0.3, 0, 1) : 0;
+    this.audio.setHeartbeat(active, level);
   }
 
   // Обзор и смена оружия колесом — один раз за кадр рендера (не на фиксированных шагах симуляции).
@@ -1510,33 +1570,46 @@ export class Game {
       this.fpsFrames = 0; this.fpsAccum = 0;
     }
     this.audio.update(dt);
-    this.applyFrameInput();
+    this.progress.update(dt);
+    this.updateHeartbeat();
 
-    let alpha = 0;
-    if (this.state === 'playing') {
-      this.acc += Math.min(dt, 0.12);
-      let steps = 0;
-      while (this.acc >= STEP && steps < 5 && this.state === 'playing') {
-        this.stepSim(STEP);
-        this.acc -= STEP;
-        steps++;
+    // В меню мир не обновляется и не рисуется: статичный фон, ноль draw calls подземелья.
+    if (this.state === 'menu' || !this.zone) return;
+
+    if (this.state !== 'playing') {
+      // Пауза/оверлеи/финал держат последний кадр; перерисовываем только после resize/входа.
+      if (this._forceRender) {
+        const rp = this.applyRenderPose(0);
+        this.updateCamera(0, rp);
+        this.world.update(0, this.animTime, rp, this.camera, this.engine.renderer);
+        this.engine.render();
+        this._forceRender = false;
       }
-      if (steps >= 5) this.acc = 0;
-      alpha = clamp(this.acc / STEP, 0, 1);
+      return;
     }
 
-    if (this.zone) {
-      const rp = this.applyRenderPose(this.state === 'playing' ? alpha : 0);
-      this.world.update(dt, this.animTime, rp, this.camera, this.engine.renderer);
-      this.fx.update(this.state === 'playing' ? dt : dt * 0.35);
-      this.updateCamera(dt, rp);
-      this.audio.setListener(rp.x, rp.z, this.player.yaw);
-      this.hudTimer -= dt;
-      if (this.hudTimer <= 0) { this.hudTimer = 0.07; this.updateHudNow(); }
-      this.minimapTimer -= dt;
-      if (this.minimapTimer <= 0) { this.minimapTimer = 0.18; this.updateMinimap(); }
+    this.applyFrameInput();
+    this.acc += Math.min(dt, 0.12);
+    let steps = 0;
+    while (this.acc >= STEP && steps < 5 && this.state === 'playing') {
+      this.stepSim(STEP);
+      this.acc -= STEP;
+      steps++;
     }
+    if (steps >= 5) this.acc = 0;
+    const alpha = clamp(this.acc / STEP, 0, 1);
+
+    const rp = this.applyRenderPose(alpha);
+    this.world.update(dt, this.animTime, rp, this.camera, this.engine.renderer, this.state);
+    this.fx.update(dt);
+    this.updateCamera(dt, rp);
+    this.audio.setListener(rp.x, rp.z, this.player.yaw);
+    this.hudTimer -= dt;
+    if (this.hudTimer <= 0) { this.hudTimer = 0.07; this.updateHudNow(); }
+    this.minimapTimer -= dt;
+    if (this.minimapTimer <= 0) { this.minimapTimer = 0.18; this.updateMinimap(); }
     this.engine.render();
+    this._forceRender = false;
   }
 
   updateHudNow() {

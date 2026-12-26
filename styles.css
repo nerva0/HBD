@@ -291,3 +291,26 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 #screen-victory.ending-free .victory-panel {
   background-image: linear-gradient(180deg, rgba(12,9,6,.85), rgba(8,6,5,.94)), url('./assets/img/ending_free.jpg');
 }
+
+/* ===================== 0.5.0: предупреждение записи, подтверждение, сцена ===================== */
+#save-warning {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 90;
+  max-width: min(620px, 92vw); padding: 8px 16px; border-radius: 3px; text-align: center;
+  background: rgba(72, 18, 10, 0.94); border: 1px solid #d07a3a; color: #ffe0b0;
+  font-size: 12px; letter-spacing: .04em; box-shadow: 0 6px 22px rgba(0,0,0,.75);
+}
+#cinematic {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  padding: 28px; background: radial-gradient(ellipse at center, rgba(10,7,5,.88) 0%, rgba(2,2,2,.98) 75%);
+  color: #e6d6b8; text-align: center;
+}
+#cinematic-inner { max-width: 760px; width: 100%; position: relative; }
+#cinematic-art { width: min(560px, 78vw); height: min(240px, 34vh); margin: 0 auto 18px; background-position: center; background-size: cover; border: 1px solid rgba(190,150,90,.35); box-shadow: 0 12px 44px rgba(0,0,0,.8); }
+#cinematic-kicker { font-size: 10.5px; letter-spacing: .32em; color: #b9894f; margin-bottom: 8px; }
+#cinematic-title { font-size: clamp(26px, 4.6vw, 44px); letter-spacing: .16em; color: #e3b464; text-shadow: 0 4px 18px #000; margin-bottom: 14px; }
+#cinematic-text { font-size: clamp(14.5px, 1.7vw, 18px); line-height: 1.75; color: #d8c8aa; min-height: 3.4em; max-width: 620px; margin: 0 auto; white-space: pre-line; }
+#cinematic-progress { width: 160px; height: 2px; background: rgba(170,130,70,.25); margin: 18px auto 16px; overflow: hidden; }
+#cinematic-progress span { display: block; height: 100%; width: 0%; background: #d6a04c; transition: width .18s linear; }
+#btn-cinematic-skip { pointer-events: auto; background: rgba(15,11,8,.72); }
+#modal-confirm-new { z-index: 45; }
+#confirm-new-info { margin: 14px auto 6px; }

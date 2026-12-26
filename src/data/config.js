@@ -172,6 +172,7 @@ export const ALTAR_STOCK = 2;       // покупок на один алтарь
 export const ALTAR_MAX_PURCHASES = 4; // всего за забег
 export const ALTAR_SAFE_RADIUS = 3.5; // радиус безопасной зоны, м
 // Химера не входит в ALTAR_SAFE_RADIUS + BOSS_ALTAR_MARGIN (7.5 м); точки спавна/маршрута/обыска — ещё с запасом.
+export const BOSS_SWIPE_ARC_DEG = 120; // фронтальная дуга взмаха химеры (Slam — круговая)
 export const BOSS_ALTAR_MARGIN = 4.0;
 export const BOSS_ALTAR_AVOID_RADIUS = ALTAR_SAFE_RADIUS + BOSS_ALTAR_MARGIN + 1.5; // 9.0 м
 

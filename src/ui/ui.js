@@ -1,6 +1,6 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=041';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=041';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=042';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=042';
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,7 +32,9 @@ export class UI {
     const g = () => this.game;
     const click = (id, fn) => { const e = $(id); if (e) e.addEventListener('click', (ev) => { ev.preventDefault(); fn(g(), ev); }); };
     click('btn-start', async (game) => { if (game) await game.startOrContinueFromMenu(); });
-    click('btn-new', async (game) => { if (game) await game.startNewFromMenu(); });
+    click('btn-new', async (game) => { if (game) await this._requestNewGame(game); });
+    click('btn-confirm-new-yes', async (game) => { this.hideNewConfirm(); if (game) await game.startNewFromMenu(); });
+    click('btn-confirm-new-no', () => { this.hideNewConfirm(); });
     click('btn-settings-start', () => this.openSettings('start'));
     click('btn-resume', (game) => game.resume());
     click('btn-settings-pause', () => this.openSettings('pause'));
@@ -41,7 +43,7 @@ export class UI {
     click('btn-reset-progress', (game) => this._resetProgress(game));
     click('btn-respawn', (game) => game.respawn());
     click('btn-menu-death', (game) => game.toMenu());
-    click('btn-again', async (game) => { if (game) await game.startNewFromMenu(); });
+    click('btn-again', async (game) => { if (game) await this._requestNewGame(game); });
     click('btn-menu-victory', (game) => game.toMenu());
     click('btn-journal', (game) => game.openJournal());
     click('btn-journal-close', (game) => game.closeJournal());
@@ -80,6 +82,43 @@ export class UI {
     if (qual) qual.addEventListener('change', () => { if (this.game) this.game.applySettings({ quality: qual.value }); });
   }
 
+  async _requestNewGame(game) {
+    const info = game.getSaveSummary ? game.getSaveSummary() : (game.progress ? game.progress.savedSummary() : null);
+    if (info) { this.showNewConfirm(info); return; }
+    await game.startNewFromMenu();
+  }
+
+  showNewConfirm(info) {
+    const box = $('confirm-new-info');
+    if (box) {
+      box.innerHTML = '';
+      const rows = [
+        ['Текущая зона', info.zoneTitle],
+        ['Время в подземелье', info.time],
+        ['Души', String(info.souls)],
+        ['Основные записки', `${info.mainNotes}/8`],
+        ['Смертей в забеге', String(info.deaths || 0)],
+      ];
+      if (info.zone === 0) rows.push(['Подсказка', 'В самом начале подземелья']);
+      for (const [k, v] of rows) {
+        const line = el('div', 'stat-line');
+        line.appendChild(el('span', '', k));
+        line.appendChild(el('b', '', String(v)));
+        box.appendChild(line);
+      }
+    }
+    const m = $('modal-confirm-new'); if (m) m.classList.remove('hidden');
+  }
+  hideNewConfirm() { const m = $('modal-confirm-new'); if (m) m.classList.add('hidden'); }
+
+  setSaveWarning(text) {
+    const e = $('save-warning');
+    if (!e) return;
+    if (!text) { e.classList.add('hidden'); e.textContent = ''; return; }
+    e.textContent = text;
+    e.classList.remove('hidden');
+  }
+
   _resetProgress(game) {
     const btn = $('btn-reset-progress');
     if (!btn) return;
@@ -97,7 +136,7 @@ export class UI {
 
   // ===================== ЭКРАНЫ =====================
   hideAllOverlays() {
-    for (const id of ['screen-start', 'screen-pause', 'screen-settings', 'screen-death', 'screen-victory', 'modal-journal', 'modal-altar', 'modal-narration']) {
+    for (const id of ['screen-start', 'screen-pause', 'screen-settings', 'screen-death', 'screen-victory', 'modal-journal', 'modal-altar', 'modal-narration', 'modal-confirm-new']) {
       const e = $(id); if (e) e.classList.add('hidden');
     }
   }

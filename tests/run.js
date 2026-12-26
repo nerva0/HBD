@@ -1,23 +1,25 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=041';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=041';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=041';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=041';
+import * as THREE from '../vendor/three/three.module.min.js?v=042';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=042';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=042';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=042';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=041';
-import { generateZone } from '../src/world/map.js?v=041';
-import { Nav } from '../src/world/nav.js?v=041';
-import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js?v=041';
+} from '../src/data/config.js?v=042';
+import { generateZone } from '../src/world/map.js?v=042';
+import { Nav } from '../src/world/nav.js?v=042';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=042';
+import { Input } from '../src/core/input.js?v=042';
+import { UI } from '../src/ui/ui.js?v=042';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=041';
-import { Boss } from '../src/entities/boss.js?v=041';
-import { Enemy } from '../src/entities/enemies.js?v=041';
-import { assets } from '../src/world/assets.js?v=041';
-import { Game } from '../src/systems/game.js?v=041';
+} from '../src/systems/rules.js?v=042';
+import { Boss } from '../src/entities/boss.js?v=042';
+import { Enemy } from '../src/entities/enemies.js?v=042';
+import { assets } from '../src/world/assets.js?v=042';
+import { Game } from '../src/systems/game.js?v=042';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -1265,6 +1267,289 @@ section('0.4.1: ввод, интерполяция, утечки, синхрон
     }
   } finally {
     restoreStorage();
+  }
+}
+
+// ================= 0.5.0: АУДИТ 0.4.1, СЕЙВЫ, ВВОД, ОТРИСОВКА, ЗВУК =================
+section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, дуга Swipe, рендер, сердцебиение');
+{
+  const noop = () => {};
+  const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+  const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+  const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const makeGame = (inputOverride = null) => {
+    const calls = { renders: 0, heartbeat: [], toasts: [], warnings: [] };
+    const engine = {
+      scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100),
+      ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10),
+      render: () => { calls.renders++; }, setQuality: noop,
+    };
+    let lookQ = [];
+    const input = inputOverride || {
+      enabled: false, keys: new Set(), reset() { this.keys = new Set(); lookQ = []; }, exitLock: noop, requestLock: noop,
+      isDown(c) { return this.keys.has(c); }, consumeLook() { return lookQ.shift() || { dx: 0, dy: 0 }; }, consumeWheel() { return 0; },
+      pushLook(dx, dy) { lookQ.push({ dx, dy }); },
+    };
+    const audio = new Proxy({
+      setHeartbeat(active, level) { calls.heartbeat.push([!!active, level]); },
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({
+      toasts: calls.toasts, warnings: calls.warnings,
+      toast(t) { calls.toasts.push(t); }, setSaveWarning(t) { calls.warnings.push(t); },
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    return { g: new Game({ engine, input, audio, ui }), engine, input, calls };
+  };
+  try {
+    // 1. Колесо: один путь обработки, DOM-событие на настоящем canvas, оба направления и трекпад
+    {
+      const canvas = document.createElement('canvas'); document.body.appendChild(canvas);
+      const realInput = new Input(canvas);
+      const { g } = makeGame(realInput);
+      g.state = 'playing'; g.run = freshRun('wheel-050'); g.run.owned = ['file', 'hammer']; g.run.weapon = 'file';
+      const w = (dy) => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true }));
+      w(100); g.applyFrameInput();
+      const afterDown = g.run.weapon;
+      g.applyFrameInput(); // без нового события оружие не должно вернуться/смениться
+      const afterIdle = g.run.weapon;
+      w(-100); g.applyFrameInput();
+      const afterUp = g.run.weapon;
+      for (let i = 0; i < 4; i++) w(3); // трекпад: четыре мелких события в одном кадре
+      g.applyFrameInput(); const trackpad = g.run.weapon;
+      g.applyFrameInput(); const trackpadIdle = g.run.weapon;
+      check('0.5.0 колесо: одно DOM-событие — одна смена (вниз), без возврата в том же/следующем кадре',
+        afterDown === 'hammer' && afterIdle === 'hammer', `down=${afterDown} idle=${afterIdle}`);
+      check('0.5.0 колесо: обратное направление и трекпад (сумма за кадр, одна смена)',
+        afterUp === 'file' && trackpad === 'hammer' && trackpadIdle === 'hammer', `up=${afterUp} track=${trackpad}/${trackpadIdle}`);
+      canvas.remove();
+    }
+
+    // 2. Смерти за забег сохраняются через «Продолжить» и респавн
+    {
+      const { g } = makeGame();
+      g.startNewGame('deaths-050');
+      const dieOnce = () => {
+        g.state = 'playing'; g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.player.dodgeCooldown = 0;
+        g.run.hp = 1; g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+      };
+      dieOnce(); g.respawn();
+      const d1 = g.run.deaths;
+      dieOnce(); g.respawn();
+      const d2 = g.run.deaths;
+      const { g: g2 } = makeGame();
+      g2.continueGame();
+      const dCont = g2.run.deaths, statRows = g2.captureStats(true);
+      const statRow = statRows.find((r) => r[0] === 'Смертей в забеге');
+      check('0.5.0 смерти: счётчик растёт при респавне и переживает «Продолжить»',
+        d1 === 1 && d2 === 2 && dCont === 2 && g2.deaths === 2 && statRow && statRow[1] === '2',
+        `d1=${d1} d2=${d2} cont=${dCont} row=${statRow && statRow[1]}`);
+      check('0.5.0 сохранение: версия забега 2 и поле deaths записано', loadRun().version === SAVE_VERSION && loadRun().deaths === 2);
+    }
+
+    // 3. Отказ записи: временный чекпоинт, предупреждение, повтор, защита архива
+    {
+      const origSet = Storage.prototype.setItem;
+      let failRun = true, failArchive = true;
+      Storage.prototype.setItem = function patchedSet(k, v) {
+        if (failRun && String(k).endsWith(':run')) throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        if (failArchive && (String(k).endsWith(':archive') || String(k).endsWith(':archive_bak'))) throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        return origSet.call(this, k, v);
+      };
+      try {
+        localStorage.removeItem(NS + 'run'); localStorage.removeItem(NS + 'archive'); localStorage.removeItem(NS + 'archive_bak');
+        const { g, calls } = makeGame();
+        g.startNewGame('fail-050');
+        const pending = g.progress.pendingRun;
+        const memZone0 = g.lastCheckpoint && g.lastCheckpoint.zone;
+        g.goToZone(1, { from: 'forward' });
+        const memZone1 = g.lastCheckpoint && g.lastCheckpoint.zone;
+        g.run.hp = 1; g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.damagePlayer(999, { x: 0, z: 0 }, 'test'); g.respawn();
+        const memRespawnZone = g.zoneId;
+        const warned = calls.warnings.some((w) => w && w.includes('временное')) && calls.toasts.some((t) => t.includes('временное') || t.includes('не удалась'));
+        const diskWhileFail = loadRun();
+        check('0.5.0 отказ записи: чекпоинт в памяти работает (зона 1, респавн), диск пуст, есть предупреждение',
+          pending === true && memZone0 === 0 && memZone1 === 1 && memRespawnZone === 1 && warned && diskWhileFail === null,
+          `pending=${pending} zones=${memZone0}/${memZone1}/${memRespawnZone} warned=${warned} disk=${!!diskWhileFail}`);
+        failRun = false;
+        g.progress.update(2.1);
+        const saved = loadRun();
+        check('0.5.0 отказ записи: повтор записывает забег на диск и снимает предупреждение',
+          g.progress.pendingRun === false && saved && saved.zone === 1 && saved.deaths === 1 && calls.warnings[calls.warnings.length - 1] === null,
+          `pending=${g.progress.pendingRun} diskZone=${saved && saved.zone} deaths=${saved && saved.deaths}`);
+
+        // Архив: старый валидный архив не портится при отказе, повтор дописывает
+        const oldArchive = defaultArchive(); oldArchive.notes.o1 = true;
+        failArchive = false; saveJSON('archive', oldArchive);
+        const prevRaw = localStorage.getItem(NS + 'archive');
+        failArchive = true;
+        g.archive.notes.o1 = true;
+        g.archive.endings.push('free');
+        const okArc = g._persistArchive();
+        const rawAfterFail = localStorage.getItem(NS + 'archive');
+        const pendingArc = g.progress.pendingArchive;
+        failArchive = false;
+        g.progress.retry();
+        const loadedArc = loadRun() && JSON.parse(localStorage.getItem(NS + 'archive'));
+        check('0.5.0 архив: при отказе старая запись цела, повтор сохраняет новый архив',
+          okArc === false && rawAfterFail === prevRaw && pendingArc === true && g.progress.pendingArchive === false && loadedArc.notes.o1 === true && loadedArc.endings.includes('free'),
+          `ok=${okArc} pending=${pendingArc}/${g.progress.pendingArchive} endings=${loadedArc && loadedArc.endings}`);
+
+        // Финал при отказе записи архива: забег не удаляется до успешной записи
+        const { g: g3 } = makeGame(); g3.startNewGame('fail-end-050');
+        const beforeRun = localStorage.getItem(NS + 'run');
+        failArchive = true;
+        g3.endGame('destroy');
+        const runKept = localStorage.getItem(NS + 'run') === beforeRun && loadRun() !== null && g3.progress.pendingArchive === true;
+        failArchive = false; g3.progress.retry();
+        const arc3 = JSON.parse(localStorage.getItem(NS + 'archive'));
+        check('0.5.0 архив: при отказе в финале забег не стирается, после повтора концовка в архиве',
+          runKept && arc3.endings.includes('destroy') && g3.progress.pendingArchive === false, `kept=${runKept} endings=${arc3 && arc3.endings}`);
+      } finally {
+        Storage.prototype.setItem = origSet;
+      }
+    }
+
+    // 4. Подтверждение «Начать заново» при существующем сейве (реальный UI на DOM-фикстуре)
+    {
+      const ids = ['btn-new', 'btn-confirm-new-yes', 'btn-confirm-new-no', 'modal-confirm-new', 'confirm-new-info'];
+      const els = {};
+      for (const id of ids) { const e = document.createElement('div'); e.id = id; if (id === 'modal-confirm-new') e.classList.add('hidden'); document.body.appendChild(e); els[id] = e; }
+      let started = 0;
+      const stub = {
+        getSaveSummary: () => ({ zone: 2, zoneTitle: 'ЛЕДЯНЫЕ КАТАКОМБЫ', time: '4:20', souls: 85, mainNotes: 4, deaths: 1 }),
+        startNewFromMenu: async () => { started++; },
+      };
+      const ui = new UI(); ui.game = stub;
+      els['btn-new'].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      const shown = !els['modal-confirm-new'].classList.contains('hidden') && els['confirm-new-info'].textContent.includes('ЛЕДЯНЫЕ КАТАКОМБЫ') && started === 0;
+      els['btn-confirm-new-no'].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const cancelled = els['modal-confirm-new'].classList.contains('hidden') && started === 0;
+      els['btn-new'].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      els['btn-confirm-new-yes'].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      check('0.5.0 новый забег: при сейве показывается зона и подтверждение, отмена сохраняет, подтверждение начинает',
+        shown && cancelled && started === 1, `shown=${shown} cancelled=${cancelled} started=${started}`);
+      for (const id of ids) els[id].remove();
+    }
+
+    // 5. Swipe химеры: фронтальная дуга; бок/спина/стена не получают урон; Slam круговой
+    {
+      const runSwipe = (px, pz, los = true, kind = 'swipe') => {
+        const boss = new Boss(4);
+        boss.active = true; boss.x = 0; boss.z = 0; boss.yaw = 0; boss.model.visible = true;
+        const cfg = BOSS[4];
+        const kindCfg = kind === 'swipe' ? cfg.swipeWindup : cfg.slamWindup;
+        const player = { x: px, z: pz, inSafeZone: false };
+        let dmg = 0;
+        const ctx = {
+          nav: { lineOfSight: () => los, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] },
+          player, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
+          rng: { spawns: new Rng(1), ai: new Rng(2) }, settings: { hints: false }, state: 'playing', run: { flags: { rewards: [] } },
+          damagePlayer: (a) => { dmg += a; return true; }, isNearAltar: () => false, addCameraShake: noop, screamer: noop,
+          revealBoss: noop, onBossRetreat: noop, onBossRepelled: noop, onBossPhase: noop, onBossDyingDone: noop, bossSummon: noop,
+        };
+        boss._beginWindup(kind, kindCfg, ctx, player);
+        // Последний шаг замаха: игрок оказывается в проверяемой точке, доворот yaw ещё ~0°.
+        boss.timer = 1e-9;
+        boss.update(1e-6, ctx);
+        boss.dispose();
+        return dmg;
+      };
+      check('0.5.0 Swipe: фронт (0°) и ±45° в дуге получают 18 урона',
+        runSwipe(0, 2) === 18 && runSwipe(1.4, 1.4) === 18 && runSwipe(-1.4, 1.4) === 18,
+        `front=${runSwipe(0, 2)} diag=${runSwipe(1.4, 1.4)}`);
+      check('0.5.0 Swipe: сбоку (90°), сзади (180°) и 168° урон не проходит',
+        runSwipe(2, 0) === 0 && runSwipe(0, -2) === 0 && runSwipe(0.42, -2) === 0,
+        `side=${runSwipe(2, 0)} back=${runSwipe(0, -2)} 168=${runSwipe(0.42, -2)}`);
+      check('0.5.0 Swipe: стена перекрывает фронтальный удар; Slam остаётся круговым (сзади 26)',
+        runSwipe(0, 2, false) === 0 && runSwipe(0, -2, true, 'slam') === 26,
+        `wall=${runSwipe(0, 2, false)} slamBack=${runSwipe(0, -2, true, 'slam')}`);
+    }
+
+    // 6. Меню не рисует подземелье; пауза держит кадр; resize даёт один кадр; возврат рисует
+    {
+      localStorage.removeItem(NS + 'run');
+      const { g, calls } = makeGame();
+      g.startNewGame('render-050');
+      g.update(1 / 60);
+      const afterPlay = calls.renders;
+      g.pause();
+      const beforePause = calls.renders;
+      g.update(1 / 60); g.update(1 / 60);
+      const pausedNoRender = calls.renders === beforePause;
+      g._forceRender = true;
+      g.update(1 / 60);
+      const resizeRender = calls.renders === beforePause + 1;
+      g.resume();
+      g.update(1 / 60);
+      const resumedRender = calls.renders === beforePause + 2;
+      g.toMenu();
+      const beforeMenu = calls.renders;
+      g.update(1 / 60); g.update(1 / 60);
+      const menuNoRender = calls.renders === beforeMenu && g.world.root.visible === false;
+      await g.startNewFromMenu(); g.update(1 / 60);
+      const returnRender = calls.renders === beforeMenu + 1 && g.world.root.visible === true;
+      check('0.5.0 рендер: игра рисует, пауза и меню не рисуют, resize на паузе даёт 1 кадр, возврат возобновляет',
+        afterPlay >= 1 && pausedNoRender && resizeRender && resumedRender && menuNoRender && returnRender,
+        `play=${afterPlay} pause=${pausedNoRender} resize=${resizeRender} resume=${resumedRender} menu=${menuNoRender} return=${returnRender}`);
+    }
+
+    // 7. Сердцебиение: только в игре, не зависит от выключенной музыки, глохнет на паузе/в меню/смерти
+    {
+      const { g, calls } = makeGame();
+      localStorage.removeItem(NS + 'run');
+      g.startNewGame('heart-050');
+      g.run.hp = 12;
+      g.update(1 / 60);
+      const playingOn = calls.heartbeat.length > 0 && calls.heartbeat[calls.heartbeat.length - 1][0] === true;
+      g.pause();
+      const pausedOff = calls.heartbeat[calls.heartbeat.length - 1][0] === false;
+      g.update(1 / 60);
+      const pausedStillOff = calls.heartbeat[calls.heartbeat.length - 1][0] === false;
+      g.resume(); g.run.hp = 12; g.update(1 / 60);
+      const resumedOn = calls.heartbeat[calls.heartbeat.length - 1][0] === true;
+      g.run.hp = 1; g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+      const deadOff = calls.heartbeat[calls.heartbeat.length - 1][0] === false;
+      check('0.5.0 сердцебиение: играется при низком HP, молчит на паузе и смерти, возвращается после resume',
+        playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
+
+      // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
+      const { AudioSys } = await import('../src/systems/audio.js?v=042');
+      const a = new AudioSys();
+      a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
+      a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;
+      a.calm = { name: 'calm' }; a.fxBus = { name: 'fx' };
+      let tones = 0, calmNotes = 0;
+      a._tone = (o) => { tones++; if (o && o.bus === a.calm) calmNotes++; };
+      a._noise = noop;
+      a.update(0.1);
+      const tonesWithMusicOff = tones, calmWithMusicOff = calmNotes;
+      a.setHeartbeat(false, 0); tones = 0; a.update(10);
+      check('0.5.0 звук: при выключенной музыке сердцебиение звучит, музыкальные ноты не запускаются',
+        tonesWithMusicOff >= 2 && calmWithMusicOff === 0 && tones === 0, `heartTones=${tonesWithMusicOff} calm=${calmWithMusicOff} afterOff=${tones}`);
+    }
+
+    // 8. Миграция старых сохранений (0.3.3 / 0.4.1)
+    {
+      const legacy = {
+        seed: 'old-041', zone: 2, time: 120, hp: 80, maxHp: 100, stamina: 60, staminaMax: 100, exhausted: false, timeSinceDamage: 1,
+        souls: 85, weapon: 'hammer', owned: ['file', 'hammer', 'sword'], ammo: 0, medkits: 1,
+        upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 }, altarsUsed: {},
+        flags: { notes: ['m1', 'm2', 'm3'], secret: [], memory: ['mem_ring', 'mem_decree'], pickups: ['p_m1'], chests: ['c_cr_1'], barriers: ['b_cell', 'b_cracked'], statues: [], puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [], screamer1: false, screamerFinal: false },
+        deadEnemies: ['e_cr_1'], pos: { x: 13.5, z: 55.5 }, yaw: -1.57,
+      };
+      const m = migrateRun(legacy);
+      check('0.5.0 миграция 0.3.3/0.4.1: зона/позиция/оружие/ID находок сохранены, добавлены version/deaths/discovered',
+        m && m.version === SAVE_VERSION && m.zone === 2 && m.pos.x === 13.5 && m.pos.z === 55.5 && m.weapon === 'hammer' &&
+        m.flags.chests.includes('c_cr_1') && m.flags.pickups.includes('p_m1') && m.flags.memory.includes('mem_decree') && m.deadEnemies.includes('e_cr_1') &&
+        m.deaths === 0 && Array.isArray(m.flags.discovered) && m._migratedFrom === 1, JSON.stringify(m && { z: m.zone, v: m.version, deaths: m.deaths }));
+      saveRun(legacy);
+      const loaded = loadRun();
+      check('0.5.0 миграция: loadRun возвращает нормализованный забег версии 2', loaded && loaded.version === SAVE_VERSION && loaded.flags.notes.length === 3 && loaded.owned.includes('sword'));
+    }
+  } finally {
+    restore();
   }
 }
 

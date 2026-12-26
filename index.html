@@ -15,6 +15,17 @@
   <div id="game-container"></div>
   <div id="vignette"></div>
   <div id="damage-flash"></div>
+  <div id="save-warning" class="hidden" role="status" aria-live="polite"></div>
+  <div id="cinematic" class="hidden" role="dialog" aria-modal="true">
+    <div id="cinematic-inner">
+      <div id="cinematic-art"></div>
+      <div id="cinematic-kicker"></div>
+      <div id="cinematic-title"></div>
+      <div id="cinematic-text"></div>
+      <div id="cinematic-progress"></div>
+      <button id="btn-cinematic-skip" class="btn-chip" type="button">ПРОПУСТИТЬ [ESC]</button>
+    </div>
+  </div>
   <div id="crosshair"></div>
   <div id="hearing-indicator" title="Чуткий слух">
     <svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 2l5 17-5-4-5 4z" fill="none" stroke="#ff6a3a" stroke-width="1.6"/></svg>
@@ -243,6 +254,20 @@
     </div>
   </div>
 
+  <!-- ===================== ПОДТВЕРЖДЕНИЕ НОВОЙ ИГРЫ ===================== -->
+  <div id="modal-confirm-new" class="overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel panel narrow">
+      <div class="kicker">СУЩЕСТВУЮЩИЙ ЗАБЕГ</div>
+      <h2>НАЧАТЬ ЗАНОВО?</h2>
+      <p class="muted">Текущее сохранение будет перезаписано новым забегом. Архив записок и достижений сохранится.</p>
+      <div id="confirm-new-info" class="stats-lines"></div>
+      <div class="stack row">
+        <button id="btn-confirm-new-yes" class="btn-primary" type="button">НАЧАТЬ ЗАНОВО</button>
+        <button id="btn-confirm-new-no" class="btn-secondary" type="button">ОТМЕНА</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================== МОБИЛЬНАЯ ЗАГЛУШКА ===================== -->
   <div id="mobile-stub" class="overlay hidden">
     <div class="modal-panel panel narrow">
@@ -254,6 +279,6 @@
 
   <div id="fatal-error" class="hidden"></div>
 
-  <script type="module" src="./src/main.js?v=041"></script>
+  <script type="module" src="./src/main.js?v=042"></script>
 </body>
 </html>

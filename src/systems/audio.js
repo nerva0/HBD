@@ -39,6 +39,10 @@ export class AudioSys {
     this.sfxBus = ctx.createGain();
     this.sfxBus.gain.value = this.settings.sfx;
     this.sfxBus.connect(this.master);
+    // Канал эффектов (сердцебиение и т.п.): идёт через SFX, не зависит от выключателя музыки.
+    this.fxBus = ctx.createGain();
+    this.fxBus.gain.value = 1;
+    this.fxBus.connect(this.sfxBus);
 
     // Шумовой буфер
     const len = Math.floor(ctx.sampleRate * 1.5);
@@ -137,15 +141,16 @@ export class AudioSys {
   }
 
   setHeartbeat(active, level = 0) {
-    this._heartbeat = active;
-    this._heartbeatGain = level;
+    if (!active && this._heartbeat) this._heartTimer = 0;
+    this._heartbeat = !!active;
+    this._heartbeatGain = Math.max(0, Math.min(1, level));
   }
 
   update(dt) {
-    if (!this.ready || !this.settings.musicEnabled) return;
-    const ctx = this.ctx;
+    if (!this.ready) return;
+    const musicOn = !!this.settings.musicEnabled;
     // Спокойные ноты
-    if (this.mode === 'calm') {
+    if (musicOn && this.mode === 'calm') {
       this._calmNotesTimer -= dt;
       if (this._calmNotesTimer <= 0) {
         this._calmNotesTimer = 2.6 + Math.random() * 2.4;
@@ -155,7 +160,7 @@ export class AudioSys {
       }
     }
     // Босс-бит
-    if (this.mode === 'boss') {
+    if (musicOn && this.mode === 'boss') {
       this._bossBeatTimer -= dt;
       if (this._bossBeatTimer <= 0) {
         this._bossBeatTimer = 0.215;
@@ -172,8 +177,8 @@ export class AudioSys {
       if (this._heartTimer <= 0) {
         this._heartTimer = 0.82 - 0.25 * this._heartbeatGain;
         const g = 0.16 + 0.16 * this._heartbeatGain;
-        this._tone({ freq: 58, freqEnd: 38, type: 'sine', dur: 0.12, gain: g });
-        this._tone({ freq: 50, freqEnd: 34, type: 'sine', dur: 0.11, gain: g * 0.7, delay: 0.16 });
+        this._tone({ freq: 58, freqEnd: 38, type: 'sine', dur: 0.12, gain: g, bus: this.fxBus });
+        this._tone({ freq: 50, freqEnd: 34, type: 'sine', dur: 0.11, gain: g * 0.7, delay: 0.16, bus: this.fxBus });
       }
     }
   }
