@@ -1,43 +1,42 @@
-# Регламент проекта «HBD» для ИИ-агентов и человека
+# Регламент проекта «HBD» (ветка v2)
 
 ## Ветки и сайты
 
-- `main` (ветка по умолчанию) — одобренная версия. Автоматически публикуется как основной сайт: https://nerva0.github.io/HBD/.
-- `preview` — тестовая ветка для новых изменений до одобрения. Автоматически публикуется как тестовый сайт: https://nerva0.github.io/HBD/preview/.
-- `gh-pages` — служебная ветка для GitHub Pages (источник: `gh-pages`, корень `/`). Её обновляет только GitHub Actions; руками не править. Корень = основной сайт (из `main`), папка `preview/` = тестовый сайт (из `preview`).
-- Публикацией занимается GitHub Actions `.github/workflows/pages.yml` при пуше в `main` или `preview`. Ручная загрузка сайтов не нужна.
-- Проект в разработке: версии `0.x` — тестовые (pre-release). `1.0.0` — когда Кирилл решит, что игра стала основной/стабильной.
-- Сайт-копия на Cloudflare Pages (https://hbd-game.pages.dev/, проект `hbd-game`) — замороженная копия, не обновлять.
+- `main` — стабильная v1 (0.2.1), ветка по умолчанию. Публикуется в корень: https://nerva0.github.io/HBD/. **Не трогать до одобрения v2 командой.**
+- `preview` — тестовая ветка v1: https://nerva0.github.io/HBD/preview/.
+- `v2` — тестовая переработка. Публикуется в https://nerva0.github.io/HBD/v2/. После одобрения команды и Кирилла вливается в `main`: корень становится v2, `v1/` — архив (`/HBD/v1/`), `preview/` — будущие тесты, судьба `/v2/` решается отдельно.
+- `gh-pages` — служебная ветка GitHub Pages (источник: ветка `gh-pages`, корень). Обновляется только GitHub Actions; руками не править.
 
-## Структура
+## Деплой (.github/workflows/pages.yml)
 
-- `index.html` — игра. Однофайловость НЕ требуется: можно разбивать на `index.html` + отдельные CSS/JS, добавлять локальные ассеты.
-- `VERSION` — текущая версия, `CHANGELOG.md` — история изменений.
-- `.github/workflows/pages.yml` — деплой двух сайтов через `gh-pages`.
+Единый workflow на main/preview/v2:
+- `main` → корень: удаляет только корневые файлы, сохраняет каталоги `preview/`, `v2/`, `v1/`; копирует файлы сайта из корня репо (index.html, .nojekyll, VERSION, а также styles.css, src/, vendor/, если есть) и каталог `v1/`, если есть.
+- `preview` → `/preview/`: заменяет только свой каталог.
+- `v2` → `/v2/`: заменяет только свой каталог.
+- При добавлении новых каталогов сайта (assets и т.п.) добавить их в `copy_site` в pages.yml.
 
-## Цикл изменения
+## Версии
 
-1. `git switch preview && git pull origin preview`.
-2. Внести изменения и закоммитить.
-3. `git push origin preview` → Actions обновляет тестовый сайт (проверить https://nerva0.github.io/HBD/preview/).
-4. Обновить `VERSION` (`0.x.y`) и `CHANGELOG.md`.
-5. После одобрения Кирилла:
-   - `git switch main && git merge --ff-only preview && git push origin main` → Actions обновляет основной сайт;
-   - поставить аннотированный тег `v0.x.y` на коммит `main` и запушить: `git push origin v0.x.y`;
-   - создать GitHub Release (pre-release) на этот тег: заголовок и описание на русском из `CHANGELOG.md`, вложить архив с `index.html`;
-   - синхронизировать preview: `git switch preview && git merge main && git push origin preview` (если `main` ушёл вперёд).
-6. Сообщить Кириллу, что версия готова к тестированию / выпущена.
+- `0.3.0-alpha.1` … `0.3.0-beta.N` → `0.3.0` (все 0.x — **pre-release**); `1.0.0` — только когда Кирилл решит, что игра стабильна. `v2` — имя ветки/переработки.
+- Релизные архивы — zip всего сайта (index.html, styles.css, src/, vendor/, VERSION), а не только index.html.
+- `VERSION` — текущая версия; `CHANGELOG.md` — история.
 
-## Версионирование (semver)
+## Правила разработки v2
 
-- `PATCH` (`0.1.x`) — исправления багов, мелкие правки текста/баланса.
-- `MINOR` (`0.x.0`) — новые возможности и контент (враги, оружие, механики, концовка, инфраструктура).
-- `1.0.0` — первая стабильная («основная») версия.
+- Структура: `index.html`, `styles.css`, `src/core|data|world|entities|systems|ui`, `vendor/three`, `tests.html`, `docs/`.
+- Игра — чистый JS (ES-модули), Three.js 0.188 локально (`vendor/three/`), без сборщика, относительные пути (`./src`, `./vendor`) — сайт работает и в корне, и в `/v2/`.
+- Баланс и данные — в `src/data/`; никаких магических чисел в логике; состояния игры — машина состояний в `src/systems/game.js`.
+- RNG-потоки: карта/лут/спавны — от сида (`?seed=`), отдельно от AI/FX/аудио.
+- localStorage: `hbd:<v2|preview|main>:*` (deployment определяется по pathname) — площадки на одном домене не пересекаются.
+- После изменений: `tests.html` (автотесты логики) + ручная проверка в браузере; обновлять `docs/feedback.md` и `CHANGELOG.md`.
+- Ничего не мержить в `main` без явного одобрения Кирилла.
 
-## Технические заметки
+## Ревьюер и команда
 
-- Репозиторий: https://github.com/nerva0/HBD (публичный, ветка по умолчанию — `main`).
-- GitHub-доступ: git через osxkeychain (аккаунт `nerva0`, токен со scopes `repo` и `workflow`); локальный `user.name`/`user.email` заданы в `.git/config`.
-- GitHub Pages: источник — ветка `gh-pages`, корень `/`; `.nojekyll` отключает Jekyll. В `gh-pages` публикуются `index.html`, `.nojekyll`, `VERSION` (в корне и в `preview/`).
-- GitHub Actions: `.github/workflows/pages.yml`, `permissions: contents: write`, concurrency `deploy-sites` (запуски не отменяют друг друга).
-- Cloudflare Pages: проект `hbd-game`, Direct Upload, hostname `hbd-game.pages.dev` — замороженная копия.
+- Независимый ревьюер — Codex (GPT-6.3 Astra) в отдельном чате Codex-проекта HBD на Mac: подключается, когда Кирилл сочтёт нужным, или когда агент попросит/посчитает нужным. Замечания оценивать критически; репозиторий ревьюер не правит.
+- Команда: Кирилл — Main Developer (финальные решения); Иван — Creative Lead, автор сюжета v2; Санечка — CEO, автор исходной игры; тестируют сборку `/HBD/v2/`.
+
+## Доступы
+
+- GitHub: git через osxkeychain, аккаунт `nerva0`, токен со scopes `repo` и `workflow`; remote `https://nerva0@github.com/nerva0/HBD.git`.
+- Cloudflare Pages (`hbd-game.pages.dev`) — замороженная копия v1, не обновлять.
