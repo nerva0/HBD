@@ -115,6 +115,39 @@ export class Nav {
     return path;
   }
 
+  // Маска клеток пола, достижимых от точки (с учётом активных барьеров). Нужна для спавна/поиска ИИ.
+  reachableMask(ax, az) {
+    const w = this.w, h = this.h, mask = new Uint8Array(w * h);
+    let [sx, sy] = this.cellAt(ax, az);
+    if (this.isBlockedCell(sx, sy)) {
+      // ближайшая свободная клетка пола в небольшом радиусе
+      let found = null;
+      for (let r = 1; r <= 8 && !found; r++) {
+        for (let dy = -r; dy <= r && !found; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+            const nx = sx + dx, ny = sy + dy;
+            if (!this.isBlockedCell(nx, ny)) { found = [nx, ny]; break; }
+          }
+        }
+      }
+      if (!found) return mask;
+      [sx, sy] = found;
+    }
+    const start = sy * w + sx;
+    mask[start] = 1;
+    const stack = [start];
+    while (stack.length) {
+      const cur = stack.pop();
+      const cx = cur % w, cy = (cur / w) | 0;
+      if (cx + 1 < w) { const n = cur + 1; if (!mask[n] && !this.isBlockedCell(cx + 1, cy)) { mask[n] = 1; stack.push(n); } }
+      if (cx - 1 >= 0) { const n = cur - 1; if (!mask[n] && !this.isBlockedCell(cx - 1, cy)) { mask[n] = 1; stack.push(n); } }
+      if (cy + 1 < h) { const n = cur + w; if (!mask[n] && !this.isBlockedCell(cx, cy + 1)) { mask[n] = 1; stack.push(n); } }
+      if (cy - 1 >= 0) { const n = cur - w; if (!mask[n] && !this.isBlockedCell(cx, cy - 1)) { mask[n] = 1; stack.push(n); } }
+    }
+    return mask;
+  }
+
   // Достижимость всех целевых мировых точек из стартовой (для тестов).
   reachableFrom(ax, az, targets) {
     const w = this.w, h = this.h;

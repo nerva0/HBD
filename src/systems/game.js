@@ -642,6 +642,9 @@ export class Game {
           achText += ` · Достижение «${a.title}»` + (a.souls ? ` (+${a.souls} душ)` : '');
           toastMs = 3800;
         }
+        // награда за достижение — часть текущего забега: фиксируем чекпоинт, чтобы смерть не забрала души
+        // (само достижение хранится в постоянном архиве и повторно не награждается)
+        if (achText) this.saveCheckpoint();
         this.ui.toast(msg + achText, toastMs);
         this.hudTimer = 0;
         break;

@@ -9,7 +9,7 @@ export const ZONE_LIGHTS = {
   throne: { lanternI: 48, lanternD: 32, torchI: 42, torchD: 30 },
 };
 
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.3.2';
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
@@ -18,13 +18,18 @@ export const CHESTS_TOTAL = 20;   // сундуков на весь мир
 
 // Восприятие и поиск химеры (слух/зрение/поиск после потери следа).
 export const BOSS_SENSES = {
-  touchRadius: 4.5,      // замечает вплотную, даже со спины
+  touchRadius: 4.5,      // замечает вплотную в открытую (нужна линия видимости)
   sightRange: 20,        // видит впереди по линии видимости, м
   facingDot: 0.2,        // порог обзора (примерно ±78°)
   hearingBonus: 1.5,     // запас к радиусу шума, м
   throwBonus: 2.5,       // дополнительный запас для упавшего камня, м
-  searchRadiusCells: 8,  // радиус обыска после потери следа, клетки
-  searchInterval: 4.5,   // сколько идти к одной точке обыска, с
+  searchRadiusCells: 5,  // радиус обыска вокруг последнего следа, клетки
+  searchInterval: 8,     // сколько идти к одной точке обыска, с
+  searchDuration: 18,    // сколько всего длится обыск, прежде чем потерять интерес, с
+  searchMaxDist: 12,     // точка обыска не дальше этого от текущего места зверя, м
+  patrolInterval: 7,     // смена точки медленного патруля, с
+  scentMinCells: 2,      // приблизительный след: ближе не ближе этого от игрока, клетки
+  scentMaxCells: 6,      // приблизительный след: дальше не дальше этого от игрока, клетки
 };
 
 export const ACHIEVEMENTS = {
