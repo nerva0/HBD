@@ -1,6 +1,6 @@
 // Генерация карты зоны: комнаты вручную + процедурные коридоры/лут/декор по сиду.
-import { CELL } from '../data/config.js';
-import { roomCell } from '../data/zones.js';
+import { CELL } from '../data/config.js?v=040';
+import { roomCell } from '../data/zones.js?v=040';
 
 export const SOLID = 0;
 export const FLOOR = 1;

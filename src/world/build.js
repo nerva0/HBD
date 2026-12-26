@@ -1,10 +1,35 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=040';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
   createPickupModel, createCacheModel, createThroneModel, createSealModel,
-} from './models.js';
+} from './models.js?v=040';
+import { assets } from './assets.js?v=040';
+import { Rng, hashSeed } from '../core/rng.js?v=040';
+
+function makeGlowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.25, 'rgba(255,255,255,0.65)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0.18)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+function makeDustTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,0.9)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+}
 
 function makeStoneTexture(pal) {
   const c = document.createElement('canvas');
@@ -110,6 +135,14 @@ export class WorldView {
     this.exitGroups = [];
     this._time = 0;
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+    // Атмосфера 0.4.0: полусферный свет, спрайты свечения (факелы/свечи/огни), пыль.
+    this.hemi = new THREE.HemisphereLight(0x7a6a58, 0x1a1410, 0.4);
+    scene.add(this.hemi);
+    this.glowTex = makeGlowTexture();
+    this.dustTex = makeDustTexture();
+    this.dust = null; this.dustBase = null;
+    this.flickerSprites = [];
+    this.beamMats = null;
   }
 
   setSceneMood(palKey) {
@@ -117,8 +150,13 @@ export class WorldView {
     this.palette = pal;
     this.scene.background = new THREE.Color(pal.fog);
     this.scene.fog = new THREE.FogExp2(pal.fog, pal.fogDensity);
-    this.ambient.color.setHex(pal.ambient);
-    this.ambient.intensity = pal.ambIntensity;
+    // Базовый заполняющий свет для PBR (albedo текстур тёмное, физические единицы Three 0.188).
+    const pbr = pal.pbr || {};
+    this.ambient.color.setHex(pbr.ambientLight ?? 0xd8c2a2);
+    this.ambient.intensity = pbr.ambientInt ?? 2.05;
+    this.hemi.color.setHex(pbr.hemiSky ?? 0xa89680);
+    this.hemi.groundColor.setHex(pbr.hemiGround ?? 0x2a1e16);
+    this.hemi.intensity = (pbr.hemiInt ?? 0.45) * 3.9;
   }
 
   buildZone(zone, palKey) {
@@ -129,14 +167,34 @@ export class WorldView {
     this.lights = ZONE_LIGHTS[this.palette.key] || ZONE_LIGHTS.crypts;
     const root = this.root;
 
-    const wallTex = makeStoneTexture(pal.wall);
-    wallTex.repeat.set(2, 1.5);
-    const floorTex = makeFloorTexture(pal.floor);
-    floorTex.repeat.set(1.5, 1.5);
-    const wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
-    const floorMat = new THREE.MeshLambertMaterial({ map: floorTex });
-    const ceilMat = new THREE.MeshLambertMaterial({ color: pal.ceiling });
-    this._texDispose = [wallTex, floorTex];
+    const pbrCfg = pal.pbr || {};
+    const usePbr = assets.hasTextures('wall', 'color', 'normal', 'rough') && assets.hasTextures('floor', 'color', 'normal', 'rough');
+    let wallMat, floorMat, ceilMat;
+    if (usePbr) {
+      const wset = (pbrCfg.wallSet === 'ruins' && assets.hasTextures('ruins', 'color', 'normal', 'rough')) ? assets.textures.ruins : assets.textures.wall;
+      const fset = assets.textures.floor;
+      wallMat = new THREE.MeshStandardMaterial({
+        map: wset.color, normalMap: wset.normal || null, roughnessMap: wset.rough || null,
+        color: pbrCfg.wallTint ?? 0x9a938a, roughness: pbrCfg.wallRough ?? 0.92, metalness: 0.0,
+        normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
+      });
+      floorMat = new THREE.MeshStandardMaterial({
+        map: fset.color, normalMap: fset.normal || null, roughnessMap: fset.rough || null,
+        color: pbrCfg.floorTint ?? 0x8e867a, roughness: pbrCfg.floorRough ?? 0.9, metalness: pbrCfg.floorMetal ?? 0.0,
+        normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
+      });
+      ceilMat = new THREE.MeshStandardMaterial({ map: wset.color, color: pbrCfg.ceilTint ?? 0x4a3c32, roughness: 1.0 });
+      this._texDispose = [];
+    } else {
+      const wallTex = makeStoneTexture(pal.wall);
+      wallTex.repeat.set(2, 1.5);
+      const floorTex = makeFloorTexture(pal.floor);
+      floorTex.repeat.set(1.5, 1.5);
+      wallMat = new THREE.MeshLambertMaterial({ map: wallTex });
+      floorMat = new THREE.MeshLambertMaterial({ map: floorTex });
+      ceilMat = new THREE.MeshLambertMaterial({ color: pal.ceiling });
+      this._texDispose = [wallTex, floorTex];
+    }
 
     // ---- инстансинг: пол, потолок, стены ----
     const floorCells = [], ceilCells = [], wallCells = [];
@@ -187,7 +245,7 @@ export class WorldView {
     // ---- факелы ----
     const torches = zone.content.torches;
     this.torchPositions = torches.map((t) => ({ x: t.x, z: t.z, y: t.y2 }));
-    const flameGeo = new THREE.ConeGeometry(0.11, 0.32, 5);
+    const flameGeo = new THREE.ConeGeometry(0.125, 0.40, 5);
     const flameMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const handleGeo = new THREE.BoxGeometry(0.07, 0.55, 0.07);
     const handleMat = new THREE.MeshLambertMaterial({ color: 0x2e1d10 });
@@ -234,10 +292,17 @@ export class WorldView {
       });
       caps.instanceMatrix.needsUpdate = true; caps.frustumCulled = false;
       root.add(caps);
-      const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 33), new THREE.MeshLambertMaterial({ color: 0x5e1c17 }));
+      const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 32.4), new THREE.MeshStandardMaterial({ color: 0x3c1010, roughness: 0.96 }));
       carpet.rotation.x = -Math.PI / 2;
       carpet.position.set(12.5 * CELL, 0.02, 33.0);
       root.add(carpet);
+      const trimMat = new THREE.MeshBasicMaterial({ color: 0x8f6f36 });
+      for (const sx of [-1, 1]) {
+        const trim = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 32.4), trimMat);
+        trim.rotation.x = -Math.PI / 2;
+        trim.position.set(12.5 * CELL + sx * 1.24, 0.03, 33.0);
+        root.add(trim);
+      }
     }
 
     // ---- сундуки ----
@@ -325,8 +390,330 @@ export class WorldView {
         this.seal = { group: g, x: pr.x, z: pr.z, ud: g.userData };
       }
     }
+    this._buildDecor(zone, palKey, pal);
+    this._buildAtmosphere(zone, palKey, pal);
     this._poolTimer = 0;
     this.updateTorchPool(zone.content.spawn.x, zone.content.spawn.z, true);
+  }
+
+  // Вспомогательный инстансинг для декора.
+  _inst(geo, material, list) {
+    if (!list || !list.length) return null;
+    const im = new THREE.InstancedMesh(geo, material, list.length);
+    const d = new THREE.Object3D();
+    list.forEach((t, i) => {
+      d.position.set(t.x, t.y || 0, t.z);
+      d.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
+      d.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
+      d.updateMatrix();
+      im.setMatrixAt(i, d.matrix);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    im.frustumCulled = false;
+    this.root.add(im);
+    return im;
+  }
+
+  _decorSpot(zone) {
+    const occupied = new Set();
+    const mark = (o) => { if (o && o.cx != null && o.cy != null) occupied.add(`${o.cx},${o.cy}`); };
+    const c = zone.content;
+    [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache,
+      ...c.props, ...c.barriers, ...c.enemies].forEach(mark);
+    const inRoom = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    const floorAt = (x, y) => x >= 0 && y >= 0 && x < zone.w && y < zone.h && zone.grid[y * zone.w + x] === 1;
+    const spots = [];
+    const seen = new Set();
+    for (const r of zone.rooms) {
+      for (let cy = r.y; cy < r.y + r.h; cy++) {
+        for (let cx = r.x; cx < r.x + r.w; cx++) {
+          const edgeN = cy === r.y, edgeS = cy === r.y + r.h - 1, edgeW = cx === r.x, edgeE = cx === r.x + r.w - 1;
+          if (!edgeN && !edgeS && !edgeW && !edgeE) continue;
+          const key = `${cx},${cy}`;
+          if (seen.has(key) || occupied.has(key)) continue;
+          seen.add(key);
+          let door = false;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            if (!inRoom(r, cx + dx, cy + dy) && floorAt(cx + dx, cy + dy)) { door = true; break; }
+          }
+          if (door) continue;
+          const side = edgeN ? 'N' : edgeS ? 'S' : edgeW ? 'W' : 'E';
+          const off = 0.42;
+          const px = side === 'W' ? cx * CELL + off + 0.25 : side === 'E' ? (cx + 1) * CELL - off - 0.25 : cx * CELL + CELL / 2;
+          const pz = side === 'N' ? cy * CELL + off + 0.25 : side === 'S' ? (cy + 1) * CELL - off - 0.25 : cy * CELL + CELL / 2;
+          const wx = side === 'W' ? cx * CELL + 0.18 : side === 'E' ? (cx + 1) * CELL - 0.18 : cx * CELL + CELL / 2;
+          const wz = side === 'N' ? cy * CELL + 0.18 : side === 'S' ? (cy + 1) * CELL - 0.18 : cy * CELL + CELL / 2;
+          spots.push({ side, px, pz, wx, wz, cx, cy });
+        }
+      }
+    }
+    const seedStr = `decor|${zone.id}|${zone.w}x${zone.h}|${c.spawn.cx},${c.spawn.cy}|${c.chests.map((ch) => ch.loot.souls).join(',')}|${c.torches.length}`;
+    return { spots, rng: new Rng(hashSeed(seedStr)) };
+  }
+
+  _buildDecor(zone, palKey, pal) {
+    const { spots, rng } = this._decorSpot(zone);
+    const tx = assets.textures || {};
+    const hasTex = (n) => !!(assets.hasTextures && assets.hasTextures(n, 'color'));
+    const S = (opts) => new THREE.MeshStandardMaterial(opts);
+    const matWood = S({ map: hasTex('wood') ? tx.wood.color : null, normalMap: hasTex('wood') && tx.wood.normal ? tx.wood.normal : null, roughnessMap: hasTex('wood') && tx.wood.rough ? tx.wood.rough : null, color: 0x9a7854, roughness: 0.85 });
+    const matWoodDark = S({ map: matWood.map, color: 0x4a3422, roughness: 0.9 });
+    const matIron = S({ map: hasTex('metal') ? tx.metal.color : null, normalMap: hasTex('metal') && tx.metal.normal ? tx.metal.normal : null, roughnessMap: hasTex('metal') && tx.metal.rough ? tx.metal.rough : null, color: 0x8a8a8e, metalness: 0.78, roughness: 0.52 });
+    const matStone = S({ map: hasTex('ruins') ? tx.ruins.color : null, normalMap: hasTex('ruins') && tx.ruins.normal ? tx.ruins.normal : null, color: pal.pbr?.wallTint ?? 0x9a938a, roughness: 0.95 });
+    const matStoneDark = S({ map: matStone.map, color: 0x6b645b, roughness: 0.96 });
+    const matBone = S({ color: 0xbbac88, roughness: 0.62 });
+    const matStraw = S({ color: 0x8a7436, roughness: 0.96 });
+    const matMoss = S({ color: 0x4c5c36, roughness: 0.96 });
+    const matCloth = S({ color: 0x6f1a1c, roughness: 0.92, side: THREE.DoubleSide });
+    const matGold = S({ map: hasTex('metal') ? tx.metal.color : null, color: 0xc79a4a, metalness: 0.82, roughness: 0.38 });
+    const matCandle = S({ color: 0xcdbb92, roughness: 0.7 });
+    const matWax = S({ color: 0x8a7c62, roughness: 0.8 });
+    const matIce = S({ color: 0x9fd2ee, roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.86, emissive: 0x0a2230, emissiveIntensity: 0.8 });
+    const matIceDeep = S({ color: 0x6fb0d8, roughness: 0.25, transparent: true, opacity: 0.74, emissive: 0x081a28, emissiveIntensity: 0.6 });
+    const matIceBeam = S({ color: 0x1f374b, roughness: 0.8 });
+    const matFire = new THREE.MeshBasicMaterial({ color: 0xffa040 });
+    const matFireHot = new THREE.MeshBasicMaterial({ color: 0xffe4a8 });
+    const matFrostGlow = new THREE.MeshBasicMaterial({ color: 0xb8f0ff });
+    const cube = new THREE.BoxGeometry(1, 1, 1);
+    const ico = new THREE.IcosahedronGeometry(1, 1);
+    const cyl6 = new THREE.CylinderGeometry(1, 1, 1, 6);
+    const cyl8 = new THREE.CylinderGeometry(1, 1, 1, 8);
+    const cone6 = new THREE.ConeGeometry(1, 1, 6);
+    const root = this.root;
+
+    const addGlow = (x, y, z, size, color, opacity = 0.45) => {
+      const m = new THREE.SpriteMaterial({ map: this.glowTex, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
+      const s = new THREE.Sprite(m);
+      s.position.set(x, y, z);
+      s.scale.set(size, size, 1);
+      root.add(s);
+      this.flickerSprites.push({ s, base: opacity, phase: rng.float() * 6.28, speed: 6 + rng.float() * 5 });
+      return s;
+    };
+
+    // ---- балки/рёбра потолка во всех зонах ----
+    const beams = [];
+    for (const r of zone.rooms) {
+      if (r.w < 6 && r.h < 6) continue;
+      const step = palKey === 'throne' ? 3 : 2;
+      for (let cy = r.y + 2; cy < r.y + r.h - 1; cy += step) {
+        beams.push({ x: r.x * CELL + r.w * CELL / 2, y: WALL_H - 0.17, z: cy * CELL + CELL / 2, sx: r.w * CELL, sy: 0.22, sz: palKey === 'throne' ? 0.36 : 0.30 });
+      }
+    }
+    const beamMat = palKey === 'catacombs' ? matIceBeam : palKey === 'throne' ? matStoneDark : matWoodDark;
+    this._inst(cube, beamMat, beams);
+    // светящиеся факелы: мягкие ореолы
+    for (const t of zone.content.torches) addGlow(t.x, t.y2 + 0.16, t.z, 1.55, pal.torch, 0.42);
+
+    const rollSpots = (density) => spots.filter(() => rng.float() < density);
+    const along = (s) => (s.side === 'N' || s.side === 'S' ? [1, 0] : [0, 1]);
+
+    if (palKey === 'dungeon') {
+      const bT = [], bH = [], cT = [], sT = [], chT = [];
+      const barrelGeo = new THREE.CylinderGeometry(0.28, 0.34, 0.82, 10, 1);
+      const hoopGeo = new THREE.TorusGeometry(0.33, 0.034, 5, 10); hoopGeo.rotateX(Math.PI / 2);
+      const chainGeo = new THREE.CylinderGeometry(0.022, 0.032, 1, 5);
+      for (const s of rollSpots(0.56)) {
+        const a = along(s); const j = (rng.float() - 0.5) * 1.1;
+        const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
+        const roll = rng.float();
+        if (roll < 0.36) {
+          const ry = rng.float() * 6.28, sy = 0.92 + rng.float() * 0.16;
+          bT.push({ x: px, y: 0.41 * sy, z: pz, ry, sy });
+          bH.push({ x: px, y: 0.2 * sy, z: pz, ry }); bH.push({ x: px, y: 0.62 * sy, z: pz, ry });
+        } else if (roll < 0.64) {
+          const sz = 0.52 + rng.float() * 0.24, ry = (rng.float() - 0.5) * 0.7;
+          cT.push({ x: px, y: sz / 2, z: pz, ry, sx: sz, sy: sz, sz });
+          if (rng.float() < 0.32) cT.push({ x: px + 0.04, y: sz + sz * 0.3, z: pz + 0.03, ry: ry + 0.45, sx: sz * 0.7, sy: sz * 0.6, sz: sz * 0.7 });
+        } else if (roll < 0.8) {
+          sT.push({ x: px + (rng.float() - 0.5) * 0.5, y: 0.05, z: pz + (rng.float() - 0.5) * 0.5, ry: rng.float() * 6.28, sx: 0.45 + rng.float() * 0.35, sy: 0.09 + rng.float() * 0.06, sz: 0.4 + rng.float() * 0.3 });
+        } else {
+          const L = 1.0 + rng.float() * 1.5;
+          chT.push({ x: s.wx, y: WALL_H - L / 2, z: s.wz, sy: L });
+        }
+        if (rng.float() < 0.26) {
+          const L = 0.8 + rng.float() * 1.6;
+          chT.push({ x: s.wx, y: WALL_H - L / 2, z: s.wz, sy: L });
+        }
+      }
+      this._inst(barrelGeo, matWood, bT);
+      this._inst(hoopGeo, matIron, bH);
+      this._inst(cube, matWoodDark, cT);
+      this._inst(ico, matStraw, sT);
+      this._inst(chainGeo, matIron, chT);
+    } else if (palKey === 'crypts') {
+      const body = [], lid = [], eff = [], urns = [], skulls = [], candles = [], flames = [], rings = [];
+      const urnGeo = new THREE.IcosahedronGeometry(1, 1);
+      const candleGeo = new THREE.CylinderGeometry(0.045, 0.055, 1, 6);
+      for (const s of rollSpots(0.5)) {
+        const a = along(s); const j = (rng.float() - 0.5) * 0.8;
+        const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
+        const ry = a[0] ? 0 : Math.PI / 2;
+        const roll = rng.float();
+        if (roll < 0.46) {
+          body.push({ x: px, y: 0.38, z: pz, ry, sx: 2.0, sy: 0.76, sz: 0.8 });
+          lid.push({ x: px, y: 0.83, z: pz, ry, sx: 2.12, sy: 0.14, sz: 0.92 });
+          eff.push({ x: px, y: 0.96, z: pz, ry, sx: 1.2, sy: 0.12, sz: 0.22 });
+          eff.push({ x: px + a[0] * 0.42, y: 1.03, z: pz + a[1] * 0.42, ry, sx: 0.26, sy: 0.14, sz: 0.26 });
+          // маленькая свеча у изголовья
+          const cx = px + a[0] * 1.02 + (a[1] ? 0.3 : 0), cz = pz + a[1] * 1.02 + (a[0] ? 0.3 : 0);
+          candles.push({ x: cx, y: 0.05, z: cz, sx: 1, sy: 0.1, sz: 1 });
+          flames.push({ x: cx, y: 0.125, z: cz, sx: 0.03, sy: 0.07, sz: 0.03 });
+        } else if (roll < 0.68) {
+          urns.push({ x: px, y: 0.42, z: pz, ry: rng.float() * 6, sx: 0.25, sy: 0.42, sz: 0.25 });
+          urns.push({ x: px + (a[0] ? 0.5 : 0.28), y: 0.3, z: pz + (a[1] ? 0.5 : 0.28), sx: 0.19, sy: 0.3, sz: 0.19 });
+        } else if (roll < 0.86) {
+          skulls.push({ x: px, y: 0.15, z: pz, ry: rng.float() * 6, sx: 0.15, sy: 0.14, sz: 0.16 });
+          skulls.push({ x: px + 0.28, y: 0.12, z: pz + 0.12, ry: rng.float() * 6, sx: 0.13, sy: 0.12, sz: 0.14 });
+        } else {
+          for (let k = 0; k < 3; k++) {
+            const cx = px + (rng.float() - 0.5) * 0.5, cz = pz + (rng.float() - 0.5) * 0.4, h = 0.12 + rng.float() * 0.24;
+            candles.push({ x: cx, y: h / 2, z: cz, sx: 0.9 + rng.float() * 0.4, sy: h, sz: 0.9 + rng.float() * 0.4 });
+            flames.push({ x: cx, y: h + 0.045, z: cz, sx: 0.032, sy: 0.08, sz: 0.032 });
+          }
+          addGlow(px, 0.42, pz, 0.9, 0xffb85a, 0.35);
+        }
+      }
+      this._inst(cube, matStone, body);
+      this._inst(cube, matStoneDark, lid);
+      this._inst(cube, matStone, eff);
+      this._inst(urnGeo, matStoneDark, urns);
+      this._inst(urnGeo, matBone, skulls);
+      this._inst(candleGeo, matCandle, candles);
+      this._inst(ico, matFireHot, flames);
+    } else if (palKey === 'catacombs') {
+      const spikes = [], spikesDeep = [], icos = [], floorIce = [], crys = [], chains = [];
+      const spikeGeo = new THREE.ConeGeometry(1, 1, 6);
+      const octa = new THREE.OctahedronGeometry(1, 0);
+      for (const s of rollSpots(0.55)) {
+        const a = along(s); const j = (rng.float() - 0.5) * 1.0;
+        const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
+        const roll = rng.float();
+        if (roll < 0.4) {
+          const h = 0.7 + rng.float() * 1.5, r = 0.16 + rng.float() * 0.16;
+          spikes.push({ x: px, y: h / 2, z: pz, rx: (rng.float() - 0.5) * 0.15, ry: rng.float() * 6, sx: r, sy: h, sz: r });
+          spikesDeep.push({ x: px + (a[0] ? 0.28 : 0.18), y: h * 0.28, z: pz + (a[1] ? 0.28 : 0.18), ry: rng.float() * 6, sx: r * 0.6, sy: h * 0.56, sz: r * 0.6 });
+          if (s.cy === 0 || rng.float() < 0.6) {
+            const hl = 0.35 + rng.float() * 0.8;
+            spikes.push({ x: s.wx, y: WALL_H - hl / 2, z: s.wz, rx: Math.PI, sx: 0.10 + rng.float() * 0.07, sy: hl, sz: 0.10 + rng.float() * 0.07 });
+          }
+        } else if (roll < 0.62) {
+          const sc = 0.28 + rng.float() * 0.3;
+          floorIce.push({ x: px, y: 0.12, z: pz, ry: rng.float() * 6, rx: (rng.float() - 0.5) * 0.4, sx: sc * 1.5, sy: sc * 0.5, sz: sc });
+        } else if (roll < 0.84) {
+          const h = 0.5 + rng.float() * 0.7, r = 0.12 + rng.float() * 0.1;
+          crys.push({ x: px, y: h / 2, z: pz, rx: (rng.float() - 0.5) * 0.5, rz: (rng.float() - 0.5) * 0.5, ry: rng.float() * 6, sx: r, sy: h, sz: r });
+          addGlow(px, h * 0.6, pz, 0.85, 0x8fdcff, 0.32);
+        } else {
+          icos.push({ x: px, y: 0.26, z: pz, ry: rng.float() * 6, sx: 0.35, sy: 0.32, sz: 0.35 });
+        }
+      }
+      this._inst(spikeGeo, matIce, spikes);
+      this._inst(spikeGeo, matIceDeep, spikesDeep);
+      this._inst(octa, matIce, crys);
+      this._inst(octa, matIceDeep, floorIce);
+      this._inst(ico, matStoneDark, icos);
+    } else if (palKey === 'ruins') {
+      const rT = [], cT = [], rootT = [], mT = [], beamBroken = [];
+      const rootGeo = new THREE.CylinderGeometry(0.045, 0.085, 1, 5);
+      for (const s of rollSpots(0.6)) {
+        const a = along(s); const j = (rng.float() - 0.5) * 1.0;
+        const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
+        const roll = rng.float();
+        if (roll < 0.34) {
+          const sc = 0.18 + rng.float() * 0.3;
+          rT.push({ x: px, y: sc * 0.6, z: pz, ry: rng.float() * 6, rx: (rng.float() - 0.5) * 0.6, sx: sc * 1.3, sy: sc, sz: sc });
+          if (rng.float() < 0.5) rT.push({ x: px + 0.3, y: sc * 0.3, z: pz + 0.2, ry: rng.float() * 6, sx: sc * 0.7, sy: sc * 0.55, sz: sc * 0.7 });
+        } else if (roll < 0.54) {
+          const h = 0.9 + rng.float() * 1.6;
+          cT.push({ x: px, y: h / 2, z: pz, ry: rng.float() * 6, sx: 0.34, sy: h, sz: 0.34 });
+          cT.push({ x: px, y: h + 0.11, z: pz, ry: rng.float() * 6, sx: 0.84, sy: 0.22, sz: 0.84 });
+        } else if (roll < 0.74) {
+          for (let k = 0; k < 2; k++) {
+            const L = 0.8 + rng.float() * 1.2;
+            rootT.push({ x: s.wx + a[0] * 0.2, y: L / 2, z: s.wz, rx: a[0] ? 0.5 + rng.float() * 0.4 : 0.1, rz: a[1] ? (rng.float() - 0.5) * 1.2 : (a[0] ? 0.7 : 0.6), sx: 0.8 + rng.float(), sy: L, sz: 0.8 + rng.float() });
+          }
+        } else {
+          mT.push({ x: px, y: 0.035, z: pz, ry: rng.float() * 6, sx: 0.5 + rng.float() * 0.5, sy: 0.04, sz: 0.4 + rng.float() * 0.4 });
+          mT.push({ x: s.wx + (a[0] ? 0.1 : (rng.float() - 0.5) * 1.2), y: 0.5 + rng.float() * 0.8, z: s.wz + (a[1] ? 0.1 : (rng.float() - 0.5) * 1.2), sx: 0.3 + rng.float() * 0.3, sy: 0.12, sz: 0.3 + rng.float() * 0.25, ry: rng.float() * 6 });
+        }
+        if (rng.float() < 0.18) {
+          const L = 1.2 + rng.float() * 1.4;
+          beamBroken.push({ x: s.wx, y: WALL_H - L / 2 - 0.05, z: s.wz, rz: (rng.float() - 0.5) * 0.5, sy: L, sx: 0.13, sz: 0.13 });
+        }
+      }
+      this._inst(ico, matStoneDark, rT);
+      this._inst(cyl8, matStone, cT);
+      this._inst(rootGeo, matWoodDark, rootT);
+      this._inst(ico, matMoss, mT);
+      this._inst(cube, matWoodDark, beamBroken);
+    } else if (palKey === 'throne') {
+      const ban = [], banTrim = [], banEmblem = [], braz = [], fire = [], skulls = [], candles = [], flames = [], stands = [];
+      const bowlGeo = new THREE.CylinderGeometry(0.42, 0.26, 0.26, 8, 1, true);
+      for (const s of rollSpots(0.62)) {
+        const a = along(s); const j = (rng.float() - 0.5) * 1.0;
+        const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
+        const roll = rng.float();
+        if (roll < 0.3) {
+          const ry = s.side === 'N' ? 0 : s.side === 'S' ? Math.PI : s.side === 'W' ? Math.PI / 2 : -Math.PI / 2;
+          const bx = s.wx + (s.side === 'W' ? 0.07 : s.side === 'E' ? -0.07 : 0);
+          const bz = s.wz + (s.side === 'N' ? 0.07 : s.side === 'S' ? -0.07 : 0);
+          ban.push({ x: bx, y: 2.25, z: bz, ry, sx: 0.72, sy: 2.25, sz: 0.03 });
+          banTrim.push({ x: bx, y: 1.14, z: bz, ry, sx: 0.78, sy: 0.08, sz: 0.05 });
+          banEmblem.push({ x: bx + (s.side === 'N' ? 0 : s.side === 'S' ? 0 : s.side === 'W' ? 0.02 : -0.02), y: 2.35, z: bz + (s.side === 'N' ? 0.02 : s.side === 'S' ? -0.02 : 0), ry, rz: Math.PI / 4, sx: 0.26, sy: 0.26, sz: 0.03 });
+        } else if (roll < 0.56) {
+          const sc = 1.0 + rng.float() * 0.15;
+          stands.push({ x: px, y: 0.42 * sc, z: pz, sx: 0.07, sy: 0.84 * sc, sz: 0.07 });
+          braz.push({ x: px, y: 0.92 * sc, z: pz, sx: sc, sy: sc, sz: sc });
+          fire.push({ x: px, y: 1.08 * sc, z: pz, sx: 0.22, sy: 0.3, sz: 0.22 });
+          addGlow(px, 1.12 * sc, pz, 1.9, 0xff8a3a, 0.48);
+        } else if (roll < 0.8) {
+          skulls.push({ x: px, y: 0.15, z: pz, ry: rng.float() * 6, sx: 0.15, sy: 0.14, sz: 0.16 });
+          skulls.push({ x: px + 0.26, y: 0.12, z: pz + 0.1, ry: rng.float() * 6, sx: 0.13, sy: 0.12, sz: 0.14 });
+        } else {
+          for (let k = 0; k < 3; k++) {
+            const cx = px + (rng.float() - 0.5) * 0.5, cz = pz + (rng.float() - 0.5) * 0.4, h = 0.14 + rng.float() * 0.26;
+            candles.push({ x: cx, y: h / 2, z: cz, sx: 1, sy: h, sz: 1 });
+            flames.push({ x: cx, y: h + 0.045, z: cz, sx: 0.032, sy: 0.08, sz: 0.032 });
+          }
+          addGlow(px, 0.45, pz, 0.95, 0xffb85a, 0.4);
+        }
+      }
+      this._inst(cube, matCloth, ban);
+      this._inst(cube, matGold, banTrim);
+      this._inst(cube, matGold, banEmblem);
+      this._inst(cyl6, matIron, stands);
+      this._inst(bowlGeo, matIron, braz);
+      this._inst(ico, matFire, fire);
+      this._inst(ico, matBone, skulls);
+      this._inst(cyl6, matCandle, candles);
+      this._inst(ico, matFireHot, flames);
+    }
+  }
+
+  _buildAtmosphere(zone, palKey, pal) {
+    const pbr = pal.pbr || {};
+    // Пыль/пепел/ледяная крошка вокруг игрока
+    const count = 520;
+    const base = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      base[i * 3] = (Math.random() * 2 - 1) * 12.5;
+      base[i * 3 + 1] = 0.25 + Math.random() * 5.4;
+      base[i * 3 + 2] = (Math.random() * 2 - 1) * 12.5;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    const mat = new THREE.PointsMaterial({
+      map: this.dustTex, color: pbr.dust ?? 0xd9c8a8, size: 0.075, transparent: true, opacity: pbr.dustOpacity ?? 0.45,
+      depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    this.root.add(points);
+    this.dust = { points, geo, mat };
+    this.dustBase = base;
+    this.dustPhase = new Float32Array(count);
+    for (let i = 0; i < count; i++) this.dustPhase[i] = Math.random() * 6.28;
   }
 
   setStatueActive(id, active) {
@@ -428,6 +815,28 @@ export class WorldView {
 
   update(dt, time, playerPos) {
     this._time = time;
+    // мерцание ореолов свечей/факелов/бра
+    for (const f of this.flickerSprites) {
+      const fl = 0.78 + 0.16 * Math.sin(time * f.speed + f.phase) + 0.08 * Math.sin(time * 19.3 + f.phase * 2.1);
+      f.s.material.opacity = f.base * fl;
+    }
+    // пыль/пепел/ледяная крошка вокруг игрока
+    if (this.dust && playerPos && this.dustBase) {
+      const pos = this.dust.geo.attributes.position.array;
+      const base = this.dustBase, ph = this.dustPhase;
+      const R = 12.5, span = R * 2;
+      for (let i = 0; i < ph.length; i++) {
+        const i3 = i * 3;
+        let x = base[i3] + Math.sin(time * 0.35 + ph[i]) * 0.55 + Math.sin(time * 0.12 + i * 0.7) * 0.8;
+        x = ((x + R) % span + span) % span - R;
+        let z = base[i3 + 2] + Math.cos(time * 0.31 + ph[i]) * 0.55;
+        z = ((z + R) % span + span) % span - R;
+        let y = base[i3 + 1] + Math.sin(time * 0.22 + ph[i] * 1.7) * 0.45;
+        if (y < 0.06) y += 5.4; else if (y > 5.8) y -= 5.4;
+        pos[i3] = playerPos.x + x; pos[i3 + 1] = y; pos[i3 + 2] = playerPos.z + z;
+      }
+      this.dust.geo.attributes.position.needsUpdate = true;
+    }
     // пул света
     this._poolTimer -= dt;
     if (this._poolTimer <= 0 && playerPos) {
@@ -491,15 +900,27 @@ export class WorldView {
   }
 
   disposeZone() {
+    if (this.dust) {
+      const parent = this.dust.points.parent;
+      if (parent) parent.remove(this.dust.points);
+      this.dust.geo.dispose(); this.dust.mat.dispose();
+      this.dust = null; this.dustBase = null;
+    }
+    this.flickerSprites = [];
     // очистка геометрий/материалов/текстур
     const root = this.root;
     root.traverse((o) => {
+      if (o.isSprite) {
+        if (o.material) o.material.dispose();
+        return;
+      }
       if (o.isMesh || o.isInstancedMesh) {
         if (o.geometry) o.geometry.dispose();
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
           if (!m) continue;
-          if (m.map && !(this._texDispose || []).includes(m.map)) m.map.dispose();
+          // общие PBR-текстуры ассетов не трогаем; освобождаем только собственные canvas-текстуры зоны
+          if (m.map && (this._texDispose || []).includes(m.map)) m.map.dispose();
           m.dispose();
         }
       }

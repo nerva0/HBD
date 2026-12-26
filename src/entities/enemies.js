@@ -1,6 +1,14 @@
 // Обычные враги: Тени, Гончие, Стражи. Процедурные модели + конечные автоматы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js';
+import { ENEMIES } from '../data/config.js?v=040';
+import { assets } from '../world/assets.js?v=040';
+
+// GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
+const ENEMY_GLB = {
+  shadow: { scale: 0.95, once: ['Reach'] },
+  hound: { scale: 0.82, once: ['Crouch', 'Lunge', 'Recover'] },
+  guard: { scale: 0.9, once: ['Slash', 'Block'] },
+};
 
 function lam(c, e) { return new THREE.MeshLambertMaterial(e ? { color: c, emissive: e } : { color: c }); }
 function bas(c) { return new THREE.MeshBasicMaterial({ color: c }); }
@@ -117,13 +125,73 @@ export class Enemy {
     this.lungeTimer = 0;
     this.recoverTimer = 0;
     this.animT = Math.random() * 6;
-    this.model = buildEnemyModel(type);
+    this.usingGltf = false;
+    this.mixer = null; this.clips = {}; this.curClip = null;
+    this.model = null;
+    const cfgGlb = ENEMY_GLB[type];
+    if (cfgGlb && assets.hasModel(type)) {
+      const g = assets.cloneModel(type);
+      if (g) {
+        this.usingGltf = true;
+        const wrap = new THREE.Group();
+        wrap.userData.sharedAssets = true;
+        g.scene.scale.setScalar(cfgGlb.scale);
+        g.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+        wrap.add(g.scene);
+        this.model = wrap;
+        this.mixer = new THREE.AnimationMixer(g.scene);
+        for (const clip of g.animations) {
+          const a = this.mixer.clipAction(clip);
+          const once = cfgGlb.once.includes(clip.name);
+          a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
+          if (once) a.clampWhenFinished = true;
+          this.clips[clip.name] = a;
+        }
+        this._setClip('Idle');
+      }
+    }
+    if (!this.model) this.model = buildEnemyModel(type);
     this.model.position.set(this.x, 0, this.z);
     this.heardCooldown = 0;
   }
 
+  // Переключение клипа GLB с коротким кроссфейдом (повторный вызов с тем же именем — no-op).
+  _setClip(name, ts = 1) {
+    if (!this.mixer) return;
+    const act = this.clips[name];
+    if (!act) return;
+    if (this.curClip === name) { if (act.timeScale !== ts) act.timeScale = ts; return; }
+    const prev = this.curClip ? this.clips[this.curClip] : null;
+    if (prev) prev.fadeOut(0.12);
+    act.reset(); act.timeScale = ts; act.setEffectiveWeight(1); act.fadeIn(0.1); act.play();
+    this.curClip = name;
+  }
+
+  _syncClip() {
+    if (!this.mixer) return;
+    if (this.type === 'shadow') {
+      if (!this.aggro) this._setClip('Idle');
+      else if (this.state === 'windup') this._setClip('Reach', 1.8);
+      else this._setClip('Move', 1.0);
+    } else if (this.type === 'hound') {
+      if (!this.aggro) this._setClip('Idle');
+      else if (this.state === 'windup') this._setClip('Crouch', 1.1);
+      else if (this.state === 'lunge') this._setClip('Lunge', 1.3);
+      else if (this.state === 'recover') this._setClip('Recover', 1.2);
+      else this._setClip('Run', 1.05);
+    } else if (this.type === 'guard') {
+      if (!this.aggro) this._setClip('Idle', 1.0);
+      else if (this.state === 'windup') this._setClip('Slash', 1.45);
+      else this._setClip('Walk', 1.1);
+    }
+  }
+
   dispose() {
     this.model.parent && this.model.parent.remove(this.model);
+    if (this.usingGltf) {
+      if (this.mixer) this.mixer.stopAllAction();
+      return; // общие буферы GLB не освобождаем
+    }
     this.model.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
@@ -188,6 +256,7 @@ export class Enemy {
 
   update(dt, ctx) {
     if (!this.alive) return;
+    if (this.mixer) { this._syncClip(); this.mixer.update(dt); }
     const cfg = this.cfg;
     const player = ctx.player;
     this.animT += dt;

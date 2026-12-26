@@ -1,6 +1,6 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=040';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=040';
 
 const $ = (id) => document.getElementById(id);
 
@@ -31,8 +31,8 @@ export class UI {
   _bind() {
     const g = () => this.game;
     const click = (id, fn) => { const e = $(id); if (e) e.addEventListener('click', (ev) => { ev.preventDefault(); fn(g(), ev); }); };
-    click('btn-start', (game) => game.startOrContinue());
-    click('btn-new', (game) => game.startNewGame());
+    click('btn-start', async (game) => { if (game) await game.startOrContinueFromMenu(); });
+    click('btn-new', async (game) => { if (game) await game.startNewFromMenu(); });
     click('btn-settings-start', () => this.openSettings('start'));
     click('btn-resume', (game) => game.resume());
     click('btn-settings-pause', () => this.openSettings('pause'));
@@ -41,7 +41,7 @@ export class UI {
     click('btn-reset-progress', (game) => this._resetProgress(game));
     click('btn-respawn', (game) => game.respawn());
     click('btn-menu-death', (game) => game.toMenu());
-    click('btn-again', (game) => game.startNewGame());
+    click('btn-again', async (game) => { if (game) await game.startNewFromMenu(); });
     click('btn-menu-victory', (game) => game.toMenu());
     click('btn-journal', (game) => game.openJournal());
     click('btn-journal-close', (game) => game.closeJournal());
@@ -166,6 +166,11 @@ export class UI {
   showVictory(endingId, statsRows) {
     this.hideAllOverlays();
     const ending = ENDINGS[endingId] || ENDINGS.destroy;
+    const scr = $('screen-victory');
+    if (scr) {
+      scr.classList.remove('ending-destroy', 'ending-free');
+      scr.classList.add(endingId === 'free' ? 'ending-free' : 'ending-destroy');
+    }
     $('victory-title').textContent = ending.title;
     const lines = $('victory-lines');
     lines.innerHTML = '';
