@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HBD v3 — тесты логики</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.min.js" } }
+  </script>
+  <style>
+    body { background: #0b0908; color: #d9c8a6; font-family: Georgia, serif; margin: 0; padding: 26px 30px 60px; line-height: 1.5; }
+    h1 { color: #e3b464; letter-spacing: .12em; font-size: 24px; margin: 0 0 4px; }
+    .sub { color: #8d7a5e; font-size: 13px; margin-bottom: 18px; }
+    h2 { color: #e0b264; font-size: 15px; letter-spacing: .08em; margin: 22px 0 8px; border-bottom: 1px solid rgba(170,130,70,.25); padding-bottom: 4px; }
+    .summary { padding: 12px 16px; border-radius: 4px; font-weight: bold; font-size: 16px; margin-bottom: 14px; display: inline-block; }
+    .summary.ok { background: rgba(30,80,40,.5); border: 1px solid #3f8a4f; color: #9be6a8; }
+    .summary.fail { background: rgba(90,20,14,.6); border: 1px solid #b8432a; color: #ffb3a3; }
+    .t { font-size: 13px; padding: 2px 0; }
+    .t.ok { color: #b9d6ae; }
+    .t.fail { color: #ff8a73; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>HBD v3 · автотесты логики</h1>
+  <div class="sub">карты, связность, навигация, данные, сохранения</div>
+  <div id="results">Запуск…</div>
+  <script type="module" src="./tests/run.js?v=045"></script>
+</body>
+</html>
