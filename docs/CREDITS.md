@@ -20,7 +20,7 @@
 
 ## Иллюстрации
 
-`assets/img/menu_bg.jpg`, `ending_destroy.jpg`, `ending_free.jpg` — собственные рендеры сцены HBD (модель химеры) в Blender Cycles (`tools/blender/render_keyart.py`), постобработка `tools/build_art.py`; сторонних изображений нет.
+`assets/img/waldheim.jpg` — собственный игровой рендер тронного зала Вальдхейма без монстров (0.6.1, используется в меню и прологе); `ending_destroy.jpg`, `ending_free.jpg` — собственные рендеры сцены HBD в Blender Cycles (`tools/blender/render_keyart.py`), постобработка `tools/build_art.py`; сторонних изображений нет.
 
 ## Three.js addons
 

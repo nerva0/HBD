@@ -1,13 +1,13 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=044';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=045';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
   createPickupModel, createCacheModel, createThroneModel, createSealModel, createLoreModel,
-} from './models.js?v=044';
-import { assets } from './assets.js?v=044';
-import { Rng, hashSeed } from '../core/rng.js?v=044';
-import { PropBatcher, ROOM_PROPS, PROP_DEFS } from './props.js?v=044';
+} from './models.js?v=045';
+import { assets } from './assets.js?v=045';
+import { Rng, hashSeed } from '../core/rng.js?v=045';
+import { PropBatcher, ROOM_PROPS, PROP_DEFS } from './props.js?v=045';
 
 // Общие материалы сцены: переживают смену зоны, чтобы не перекомпилировать WebGL-программы каждый переход.
 const _stdCache = new Map();
@@ -528,6 +528,14 @@ export class WorldView {
       ...c.props, ...c.barriers, ...c.enemies, ...(c.lore || [])].forEach(mark);
     const inRoom = (r, x, y) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     const floorAt = (x, y) => x >= 0 && y >= 0 && x < zone.w && y < zone.h && zone.grid[y * zone.w + x] === 1;
+    // клетки, занятые планировочной мебелью: старый мелкий декор их не дублирует
+    const propCells = new Set();
+    for (const p of zone.props || []) {
+      const pcx = Math.floor(p.x / CELL), pcy = Math.floor(p.z / CELL);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        propCells.add(`${pcx + dx},${pcy + dy}`);
+      }
+    }
     const spots = [];
     const seen = new Set();
     for (const r of zone.rooms) {
@@ -537,6 +545,8 @@ export class WorldView {
           if (!edgeN && !edgeS && !edgeW && !edgeE) continue;
           const key = `${cx},${cy}`;
           if (seen.has(key) || occupied.has(key)) continue;
+          if (zone.solidCells && zone.solidCells.has(key)) continue;
+          if (propCells.has(key)) continue;
           seen.add(key);
           let door = false;
           for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -585,95 +595,18 @@ export class WorldView {
       wax: S('wax', { color: 0xd8ccb0, roughness: 0.8 }),
       water: S('water', { color: 0x1f5566, roughness: 0.15, metalness: 0.2, emissive: 0x0a2a33, emissiveIntensity: 0.8 }),
       rope: S('rope', { color: 0x8a744c, roughness: 0.95 }),
+      ice: S('ice', { color: 0x9fd2ee, roughness: 0.2, metalness: 0.05, transparent: true, opacity: 0.82, emissive: 0x0a2230, emissiveIntensity: 0.8 }),
     };
   }
 
-  // Мебель и предметы обстановки: пристеночные места по типу комнаты + отдельные интерьерные группы.
+  // Мебель и предметы обстановки 0.6.1: рендер планировки zone.props (единый источник с коллизиями).
   _buildProps(zone, palKey, pal, spots, rng) {
     const mats = this._propMats();
     const batcher = new PropBatcher(mats, this.root, (x, z) => heightAtWorld(zone, x, z), this.glows);
-    const kindOfRoom = (ri) => (ri >= 0 && zone.rooms[ri] ? (zone.rooms[ri].kind || '') : '');
-    // занятые клетки (объекты игры + лор)
-    const occ = new Set();
-    const c = zone.content;
-    for (const o of [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache, ...c.props, ...c.barriers, ...c.enemies, ...(c.lore || [])]) {
-      if (o && o.cx != null) occ.add(`${o.cx},${o.cy}`);
-    }
-    const cellOf = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
-    const freeCell = (x, z) => { const k = cellOf(x, z); if (occ.has(k)) return false; occ.add(k); return true; };
-    const inRoom = (r, x, z) => { const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL); return cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h; };
-
-    // 1. Пристеночная мебель по пятнам декора
-    const byRoom = new Map();
-    for (const sp of spots) {
-      const ri = zone.roomAt[sp.cy * zone.w + sp.cx];
-      if (ri < 0) continue;
-      if (!byRoom.has(ri)) byRoom.set(ri, []);
-      byRoom.get(ri).push(sp);
-    }
-    const sideRy = { W: Math.PI / 2, E: -Math.PI / 2, N: 0, S: Math.PI };
-    for (const [ri, list] of byRoom) {
-      const r = zone.rooms[ri];
-      const kinds = ROOM_PROPS[r.kind] || [];
-      if (!kinds.length) continue;
-      const cap = Math.min(kinds.length, r.w * r.h <= 24 ? 2 : 4);
-      // перемешиваем пятна детерминированно
-      const order = list.slice();
-      for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng.float() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-      let placed = 0;
-      for (const sp of order) {
-        if (placed >= cap) break;
-        if (sp.propUsed) continue;
-        const kind = kinds[placed % kinds.length];
-        if (!PROP_DEFS[kind]) continue;
-        // крупные предметы не ставим в узких комнатах у каждого пятна
-        if (batcher.add(kind, sp.px, sp.pz, sideRy[sp.side] || 0, rng)) { sp.propUsed = true; placed++; }
-      }
-    }
-
-    // 2. Интерьерные группы (визуальные, без коллизий; не занимают клетки объектов)
-    const put = (kind, x, z, ry, r) => {
-      if (r && !inRoom(r, x, z)) return false;
-      if (!freeCell(x, z)) return false;
-      return batcher.add(kind, x, z, ry, rng);
-    };
-    for (const r of zone.rooms) {
-      if (r.isSecret) continue;
-      const cx = (r.x + r.w / 2) * CELL, cz = (r.y + r.h / 2) * CELL;
-      const gy = heightAtWorld(zone, cx, cz);
-      void gy;
-      if (r.kind === 'mess' && r.w >= 9 && r.h >= 8) {
-        for (const dz of [-2.9, 2.9]) {
-          if (!put('longTable', cx, cz + dz, 0, r)) continue;
-          put('bench', cx, cz + dz - 1.05, 0, r); put('bench', cx, cz + dz + 1.05, 0, r);
-        }
-      } else if (r.kind === 'chapel' && r.w >= 10) {
-        for (const dz of [-2.2, 1.8]) for (const dx of [-4.4, 0, 4.4]) put('pew', cx + dx, cz + dz, Math.PI, r);
-      } else if (r.kind === 'dining' && r.w >= 8) {
-        if (put('longTable', cx, cz, 0, r)) {
-          put('chair', cx - 0.95, cz - 0.95, Math.PI, r); put('chair', cx + 0.95, cz - 0.95, Math.PI, r);
-          put('chair', cx - 0.95, cz + 0.95, 0, r); put('chair', cx + 0.95, cz + 0.95, 0, r);
-        }
-      } else if (r.kind === 'study' && r.w >= 9) {
-        put('mapTable', cx, cz + 0.6, 0, r);
-      } else if (r.kind === 'lab') {
-        put('alchemyBench', cx - 2.8, cz + 0.4, 0, r); put('alchemyBench', cx + 2.8, cz - 0.4, Math.PI, r);
-      } else if (r.kind === 'pump') {
-        put('pump', cx, cz, 0, r);
-      } else if (r.kind === 'mine' && r.w >= 12) {
-        // рельсы вдоль зала и вагонетка
-        for (const dz of [-7.5, -3.4, 0.7]) put('rails', cx, cz + dz, 0, r);
-        put('cart', cx, cz + 3.2, 0, r);
-        for (const dx of [-4.6, 4.6]) put('timber', cx + dx, cz - 1.5 + dx * 0.5, 0, r);
-      } else if (r.kind === 'cartshed' && r.w >= 6) {
-        put('rails', cx, cz - 2.4, 0, r); put('rails', cx, cz + 2.4, 0, r); put('cart', cx, cz, 0, r);
-      } else if (r.kind === 'flooded' && r.w >= 11) {
-        put('lanternPost', cx - 4.8, cz, 0, r); put('lanternPost', cx + 4.8, cz, 0, r);
-      } else if (r.kind === 'foreman' && r.w >= 8) {
-        // стол уже может стоять у стены; ставим ковёр/сундук не нужно
-      } else if (r.kind === 'captain') {
-        put('chair', cx - 1.5, cz, Math.PI / 2, r);
-      }
+    const vrng = new Rng(hashSeed(`props|${zone.id}|${(zone.props || []).length}`));
+    for (const p of zone.props || []) {
+      if (p.kind === 'iceSpire' && palKey !== 'catacombs') continue;
+      batcher.add(p.kind, p.x, p.z, p.ry || 0, vrng);
     }
     batcher.finish();
   }
@@ -687,9 +620,10 @@ export class WorldView {
       root.add(m); return m;
     };
     const woodSet = assets.hasTextures('planks', 'color', 'normal', 'rough') ? assets.textures.planks : null;
+    // Дощатый пол — матовый: без карты шероховатости, иначе блики фонаря превращают пол в «мокрый».
     const matPlanks = sharedStd('overlay:planks', woodSet ? {
-      map: woodSet.color, normalMap: woodSet.normal, roughnessMap: woodSet.rough, color: 0xc2a988, roughness: 0.86, normalScale: new THREE.Vector2(0.8, 0.8),
-    } : { color: 0x7a5a3a, roughness: 0.86 });
+      map: woodSet.color, normalMap: woodSet.normal, color: 0xb59b7c, roughness: 0.97, metalness: 0.0, normalScale: new THREE.Vector2(0.55, 0.55),
+    } : { color: 0x7a5a3a, roughness: 0.97 });
     const matCarpet = sharedStd('overlay:carpet', { color: 0x5c1515, roughness: 0.96 });
     const matGoldTrim = sharedBasic('overlay:goldtrim', { color: 0xa9813c });
     const iceSet = assets.hasTextures('ice', 'color', 'normal', 'rough') ? assets.textures.ice : null;
@@ -902,73 +836,18 @@ export class WorldView {
       this.staticLights.push(l); this.scene.add(l);
     }
 
-    // 4. Лаборатория в катакомбах: чаны с зельем, столы, трубы
-    if (zone.roomById.lab) {
-      const r = zone.roomById.lab;
-      // центр комнаты оставляем под алхимические столы (интерьерная группа), чаны — ближе к стенам
-      const centerSkip = new Set();
-      const rcx = r.x + r.w / 2, rcy = r.y + r.h / 2;
-      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
-        if (Math.abs(x + 0.5 - rcx) < 3.2 && Math.abs(y + 0.5 - rcy) < 2.6) centerSkip.add(`${x},${y}`);
-      }
-      const spots = freeCellsInRoom(r, 3, 1, centerSkip);
-      for (const sp of spots) {
-        const g = new THREE.Group();
-        const gy = heightAtWorld(zone, sp.wx, sp.wz);
-        g.position.set(sp.wx, gy, sp.wz);
-        const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.62, 1.9, 10, 1, true), glassMat);
-        glass.position.y = 1.15;
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.26, 10), ironMat);
-        base.position.y = 0.13;
-        const topR = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.16, 10), ironMat);
-        topR.position.y = 2.18;
-        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 1.55, 8), sharedBasic('arch:vial', { color: 0x8fe6ff }));
-        core.position.y = 1.15;
-        g.add(base, glass, core, topR);
-        this.root.add(g);
-        this.glows.push({ x: sp.wx, y: gy + 1.35, z: sp.wz, size: 1.5, color: 0x6fdcff, opacity: 0.4, phase: sp.x * 0.7, speed: 3.4 });
-        // медная труба к потолку
-        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, Math.max(1.2, (r.ceil || 4) - 2.3), 6), ironMat);
-        pipe.position.set(sp.wx + 0.42, gy + 2.45 + Math.max(1.2, (r.ceil || 4) - 2.3) / 2, sp.wz);
-        this.root.add(pipe);
-      }
-      const free = freeCellsInRoom(r, 1, 2);
-      if (free.length) {
-        const sp = free[0];
-        wood.push({ x: sp.wx, y: heightAtWorld(zone, sp.wx, sp.wz) + 0.85, z: sp.wz, sx: 2.2, sy: 0.14, sz: 0.9 });
-        for (const sx of [-0.9, 0.9]) for (const sz of [-0.32, 0.32]) {
-          wood.push({ x: sp.wx + sx, y: heightAtWorld(zone, sp.wx, sp.wz) + 0.42, z: sp.wz + sz, sx: 0.12, sy: 0.84, sz: 0.12 });
-        }
-      }
-    }
+    // 4. Лаборатория в катакомбах: чаны, столы и трубы теперь планируются в zone.props (prop vat/alchemyBench).
 
-    // 5. Темница: стол/post охраны, оружейная стойка, решётки камер
+    // 5. Темница: декоративные решётки камер на глухой западной стене (мебель — из zone.props).
     if (palKey === 'dungeon') {
-      if (zone.roomById.guard) {
-        const r = zone.roomById.guard;
-        const free = freeCellsInRoom(r, 2, 2, new Set(['16,11']));
-        if (free[0]) {
-          const sp = free[0], gy = heightAtWorld(zone, sp.wx, sp.wz);
-          wood.push({ x: sp.wx, y: gy + 0.82, z: sp.wz, sx: 2.4, sy: 0.16, sz: 0.95 });
-          for (const sx of [-0.95, 0.95]) for (const sz of [-0.34, 0.34]) wood.push({ x: sp.wx + sx, y: gy + 0.4, z: sp.wz + sz, sx: 0.14, sy: 0.8, sz: 0.14 });
-          wood.push({ x: sp.wx - 1.6, y: gy + 0.25, z: sp.wz, sx: 2.0, sy: 0.12, sz: 0.35 });
-        }
-        if (free[1]) {
-          const sp = free[1], gy = heightAtWorld(zone, sp.wx, sp.wz);
-          for (let i = -2; i <= 2; i++) iron.push({ x: sp.wx + i * 0.28, y: gy + 0.95, z: sp.wz, sx: 0.045, sy: 1.9, sz: 0.045 });
-          iron.push({ x: sp.wx, y: gy + 1.85, z: sp.wz, sx: 1.35, sy: 0.07, sz: 0.07 });
-          iron.push({ x: sp.wx - 0.35, y: gy + 1.35, z: sp.wz + 0.02, sx: 0.07, sy: 1.0, sz: 0.04, rz: 0.25 });
-          iron.push({ x: sp.wx + 0.2, y: gy + 1.35, z: sp.wz + 0.02, sx: 0.07, sy: 1.0, sz: 0.04, rz: -0.2 });
-        }
-      }
-      // железные прутья у камер (визуальные, не меняют коллизии)
-      for (const rid of ['cell', 'lockup', 'cells']) {
+      for (const rid of ['cell', 'cells']) {
         const r = zone.roomById[rid]; if (!r) continue;
         const gy = roomY(r);
-        for (let y = r.y + 1; y < r.y + r.h - 1; y += 2) {
-          for (let i = 0; i < 5; i++) {
-            iron.push({ x: (r.x + r.w - 0.12) * CELL, y: gy + 1.5, z: (y + 0.35 + i * 0.16) * CELL, sx: 0.05, sy: 2.8, sz: 0.05 });
+        for (let y = r.y + 1; y < r.y + r.h - 1; y++) {
+          for (let i = 0; i < 7; i++) {
+            iron.push({ x: (r.x + 0.1) * CELL, y: gy + 1.5, z: (y + 0.12 + i * 0.13) * CELL, sx: 0.045, sy: 2.8, sz: 0.045 });
           }
+          iron.push({ x: (r.x + 0.1) * CELL, y: gy + 1.42, z: (y + 0.5) * CELL, sx: 0.06, sy: 0.07, sz: 0.95 });
         }
       }
     }
@@ -1182,7 +1061,7 @@ export class WorldView {
       const barrelGeo = new THREE.CylinderGeometry(0.28, 0.34, 0.82, 10, 1);
       const hoopGeo = new THREE.TorusGeometry(0.33, 0.034, 5, 10); hoopGeo.rotateX(Math.PI / 2);
       const chainGeo = new THREE.CylinderGeometry(0.022, 0.032, 1, 5);
-      for (const s of rollSpots(0.56)) {
+      for (const s of rollSpots(0.30)) {
         const a = along(s); const j = (rng.float() - 0.5) * 1.1;
         const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
         const roll = rng.float();
@@ -1214,7 +1093,7 @@ export class WorldView {
       const body = [], lid = [], eff = [], urns = [], skulls = [], candles = [], flames = [], rings = [];
       const urnGeo = new THREE.IcosahedronGeometry(1, 1);
       const candleGeo = new THREE.CylinderGeometry(0.045, 0.055, 1, 6);
-      for (const s of rollSpots(0.5)) {
+      for (const s of rollSpots(0.28)) {
         const a = along(s); const j = (rng.float() - 0.5) * 0.8;
         const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
         const ry = a[0] ? 0 : Math.PI / 2;
@@ -1254,7 +1133,7 @@ export class WorldView {
       const spikes = [], spikesDeep = [], icos = [], floorIce = [], crys = [], chains = [];
       const spikeGeo = new THREE.ConeGeometry(1, 1, 6);
       const octa = new THREE.OctahedronGeometry(1, 0);
-      for (const s of rollSpots(0.55)) {
+      for (const s of rollSpots(0.30)) {
         const a = along(s); const j = (rng.float() - 0.5) * 1.0;
         const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
         const roll = rng.float();
@@ -1285,7 +1164,7 @@ export class WorldView {
     } else if (palKey === 'ruins') {
       const rT = [], cT = [], rootT = [], mT = [], beamBroken = [];
       const rootGeo = new THREE.CylinderGeometry(0.045, 0.085, 1, 5);
-      for (const s of rollSpots(0.6)) {
+      for (const s of rollSpots(0.32)) {
         const a = along(s); const j = (rng.float() - 0.5) * 1.0;
         const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
         const roll = rng.float();
@@ -1319,7 +1198,7 @@ export class WorldView {
     } else if (palKey === 'throne') {
       const ban = [], banTrim = [], banEmblem = [], braz = [], fire = [], skulls = [], candles = [], flames = [], stands = [];
       const bowlGeo = new THREE.CylinderGeometry(0.42, 0.26, 0.26, 8, 1, true);
-      for (const s of rollSpots(0.62)) {
+      for (const s of rollSpots(0.32)) {
         const a = along(s); const j = (rng.float() - 0.5) * 1.0;
         const px = s.px + a[0] * j, pz = s.pz + a[1] * j;
         const roll = rng.float();

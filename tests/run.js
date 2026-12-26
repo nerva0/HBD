@@ -1,27 +1,29 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=044';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=044';
-import { ZONES, ZONE_BY_ID, ZONE_CHAIN, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=044';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=044';
+import * as THREE from '../vendor/three/three.module.min.js?v=045';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=045';
+import { ZONES, ZONE_BY_ID, ZONE_CHAIN, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=045';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=045';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS, KEY_ITEMS, RELICS, ENDINGS,
-} from '../src/data/config.js?v=044';
-import { generateZone } from '../src/world/map.js?v=044';
-import { Nav } from '../src/world/nav.js?v=044';
-import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=044';
-import { Input } from '../src/core/input.js?v=044';
-import { UI } from '../src/ui/ui.js?v=044';
+} from '../src/data/config.js?v=045';
+import { generateZone } from '../src/world/map.js?v=045';
+import { Nav } from '../src/world/nav.js?v=045';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=045';
+import { Input } from '../src/core/input.js?v=045';
+import { UI } from '../src/ui/ui.js?v=045';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=044';
-import { Boss } from '../src/entities/boss.js?v=044';
-import { Enemy } from '../src/entities/enemies.js?v=044';
-import { assets } from '../src/world/assets.js?v=044';
-import { Game } from '../src/systems/game.js?v=044';
-import { SCENES, EPILOGUES } from '../src/data/scenes.js?v=044';
-import { LORE, LORE_IDS } from '../src/data/lore.js?v=044';
+} from '../src/systems/rules.js?v=045';
+import { Boss } from '../src/entities/boss.js?v=045';
+import { Enemy } from '../src/entities/enemies.js?v=045';
+import { assets } from '../src/world/assets.js?v=045';
+import { Game } from '../src/systems/game.js?v=045';
+import { SCENES, EPILOGUES } from '../src/data/scenes.js?v=045';
+import { LORE, LORE_IDS } from '../src/data/lore.js?v=045';
+import { PROP_META, SOLID_CELL_PAD } from '../src/world/layout.js?v=045';
+import { createViewModel, VM_LIGHT_LIMITS } from '../src/world/viewmodel.js?v=045';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -580,7 +582,9 @@ section('Химера: алтари, реальное перемещение, с
     const nav = new Nav(zone);
     nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
     const a = zone.content.altars[0];
-    const A = nav.cellCenter(a.cx - 4, a.cy); // 12 м слева от алтаря
+    const A0 = nav.cellCenter(a.cx - 4, a.cy); // 12 м слева от алтаря
+    const Af = nav.nearestFree(A0.x, A0.z, 3, 0.6) || A0; // свободная точка рядом (мебель/лёд не должны занимать старт)
+    const A = { x: Af.x, z: Af.z };
     const B = nav.cellCenter(a.cx + 4, a.cy); // 12 м справа
     check('Маршрут: тестовая геометрия у алтаря корректна', !nav.isWallAt(A.x, A.z, 0.5) && !nav.isWallAt(B.x, B.z, 0.5) && distAltars(zone, A.x, A.z) > BOSS_ALTAR_AVOID_RADIUS && distAltars(zone, B.x, B.z) > BOSS_ALTAR_AVOID_RADIUS);
     const avoid = altarAvoidCells(zone);
@@ -610,7 +614,9 @@ section('Химера: алтари, реальное перемещение, с
     const nav = new Nav(zone);
     nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
     const a = zone.content.altars[0];
-    const S = nav.cellCenter(a.cx - 4, a.cy); // 12 м от алтаря
+    const S0 = nav.cellCenter(a.cx - 4, a.cy); // 12 м от алтаря
+    const Sf = nav.nearestFree(S0.x, S0.z, 3, 0.6) || S0;
+    const S = { x: Sf.x, z: Sf.z };
     const ex = zone.content.exit;
     const { ctx } = makeAltarCtx(zone, ex.x, ex.z);
     const boss = new Boss(2); ctx._boss = boss;
@@ -886,7 +892,7 @@ try {
   check(`Ассеты: загрузка без ошибок (${_ms} мс)`, assets.errors.length === 0, assets.errors.join(', '));
   check('Текстуры PBR: wall/floor/ruins/wood/metal (color+normal+rough)', ['wall', 'floor', 'ruins', 'wood', 'metal'].every((n) => assets.hasTextures(n, 'color', 'normal', 'rough')));
   check('Текстура paper и иллюстрации меню/концовок на месте', await (async () => {
-    const urls = ['textures/paper.jpg', 'img/menu_bg.jpg', 'img/ending_destroy.jpg', 'img/ending_free.jpg'].map((p) => new URL(`../assets/${p}`, import.meta.url).href);
+    const urls = ['textures/paper.jpg', 'img/waldheim.jpg', 'img/ending_destroy.jpg', 'img/ending_free.jpg'].map((p) => new URL(`../assets/${p}`, import.meta.url).href);
     const res = await Promise.all(urls.map((u) => fetch(u, { method: 'HEAD' }).then((r) => r.ok).catch(() => false)));
     return res.every(Boolean);
   })());
@@ -999,12 +1005,32 @@ section('0.4.1: ввод, интерполяция, утечки, синхрон
       const { g, input } = make041Game();
       g.startNewGame('t041-interp');
       const p = g.player;
-      const room = g.zone.rooms.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
-      const alongX = room.w >= room.h;
-      const cx = room.x + Math.floor(room.w / 2), cy = room.y + Math.floor(room.h / 2);
-      const startX = cx * CELL + CELL / 2 - (alongX ? CELL * 0.5 : 0);
-      const startZ = cy * CELL + CELL / 2 - (!alongX ? CELL * 0.5 : 0);
-      const yaw = alongX ? -Math.PI / 2 : Math.PI;
+      const nav = g.nav;
+      // Ищем свободную прямую полосу в самой большой комнате (мебель 0.6.1 не должна стоять на пути).
+      const rooms = g.zone.rooms.slice().sort((a, b) => b.w * b.h - a.w * a.h);
+      let pick = null;
+      for (const room of rooms) {
+        for (const ax of [true, false]) for (const dir of [1, -1]) {
+          if (pick) break;
+          const cx = room.x + Math.floor(room.w / 2), cy = room.y + Math.floor(room.h / 2);
+          const sx = cx * CELL + CELL / 2 - (ax ? dir * CELL : 0), sz = cy * CELL + CELL / 2 - (!ax ? dir * CELL : 0);
+          const scx = Math.floor(sx / CELL), scy = Math.floor(sz / CELL);
+          if (scx < room.x || scx >= room.x + room.w || scy < room.y || scy >= room.y + room.h || nav.isBlockedCell(scx, scy) || nav.isWallAt(sx, sz, PLAYER_RADIUS)) continue;
+          let ok = true;
+          for (let d = 0.25; d <= 5.0 && ok; d += 0.25) {
+            const x = ax ? sx + dir * d : sx, z = ax ? sz : sz + dir * d;
+            const ccx = Math.floor(x / CELL), ccy = Math.floor(z / CELL);
+            if (ccx < room.x || ccx >= room.x + room.w || ccy < room.y || ccy >= room.y + room.h) { ok = false; break; }
+            if (nav.isWallAt(x, z, PLAYER_RADIUS)) ok = false;
+          }
+          if (ok) { pick = { sx, sz, ax, dir }; break; }
+        }
+        if (pick) break;
+      }
+      if (!pick) pick = { sx: rooms[0].x * CELL + 1.5, sz: rooms[0].y * CELL + 1.5, ax: true, dir: 1 };
+      const alongX = pick.ax;
+      const startX = pick.sx, startZ = pick.sz;
+      const yaw = alongX ? (pick.dir > 0 ? -Math.PI / 2 : Math.PI / 2) : (pick.dir > 0 ? Math.PI : 0);
       const coord = () => (alongX ? g.camera.position.x : g.camera.position.z);
       const place = () => { p.x = startX; p.z = startZ; p.yaw = yaw; p.pitch = 0; p.dodgeTimer = 0; g.run.exhausted = false; g.run.stamina = g.run.staminaMax; input.keys = new Set(['KeyW']); g.acc = 0; g.resetInterpolation(); g.updateCamera(0); };
 
@@ -1055,7 +1081,7 @@ section('0.4.1: ввод, интерполяция, утечки, синхрон
       const pausedSnap = p.prevX === p.x && p.prevZ === p.z;
       g.update(1 / 120);
       check('0.4.1 интерполяция: пауза сбрасывает prev=curr и камера стоит',
-        pausedSnap && Math.abs(g.camera.position.x - p.x) < 1e-9 && Math.abs(p.x - pxBeforePause) < 1e-9, `paused=${pausedSnap}`);
+        pausedSnap && Math.abs(g.camera.position.x - p.x) < 1e-9 && Math.abs(p.x - pxBeforePause) < 1e-9, `paused=${pausedSnap} cam=${g.camera.position.x} p=${p.x} before=${pxBeforePause} state=${g.state}`);
       g.resume();
       check('0.4.1 интерполяция: resume сбрасывает накопленный alpha', g.acc === 0 && p.prevX === p.x && p.prevZ === p.z);
       input.keys = new Set();
@@ -1537,7 +1563,7 @@ section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, д�
         playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
 
       // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
-      const { AudioSys } = await import('../src/systems/audio.js?v=044');
+      const { AudioSys } = await import('../src/systems/audio.js?v=045');
       const a = new AudioSys();
       a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
       a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;
@@ -2274,6 +2300,129 @@ section('0.6.0: 7 зон, ключи/реликвии, лор, записки-п
       check('0.6.0 графика: лор-объекты ставятся во всех 7 зонах', Object.values(stats).every((s) => s.lore === s.loreExpected && s.loreExpected >= 2), JSON.stringify(stats));
       check('0.6.0 графика: в затопленном забое есть вода, в гарнизоне/склепах/руинах — мебель (инстансы)', stats[6].water === 1 && stats[5].inst > 20 && stats[1].inst > 25 && stats[3].inst > 25, JSON.stringify(stats));
       check('0.6.0 текстуры: новые PBR-наборы plaster/planks/slate/ice загружены', assets.hasTextures('plaster', 'color', 'normal', 'rough') && assets.hasTextures('planks', 'color', 'normal', 'rough') && assets.hasTextures('slate', 'color', 'normal', 'rough') && assets.hasTextures('ice', 'color', 'rough'));
+    }
+    // ---- 12. 0.6.1: масштаб/наполнение комнат, твёрдые коллизии, свет viewmodel, цели, арт ----
+    {
+      section('0.6.1: масштаб, коллизии, цели, арт');
+      // масштаб комнат: компактные размеры, без гигантских пустых залов
+      const bigRooms = [];
+      for (const def of ZONES) for (const r of def.rooms) {
+        if (r.w > 15 || r.h > 12 || r.w * r.h > 180) bigRooms.push(`${def.key}:${r.id} ${r.w}x${r.h}`);
+      }
+      check('0.6.1 масштаб: все комнаты компактные (≤15×12 клеток, ≤180 клеток²)', bigRooms.length === 0, bigRooms.join(', '));
+      const mess0 = ZONE_BY_ID[5].rooms.find((r) => r.id === 'mess');
+      check('0.6.1 масштаб: трапезная гарнизона 10×7 (30×21 м), а не 39×30 м', mess0.w === 10 && mess0.h === 7, `${mess0.w}×${mess0.h}`);
+      // наполнение: в каждой зоне нет пустых жилых комнат (кроме лестниц) на нескольких сидах
+      const emptyBad = [];
+      let minProps = 1e9, minMess = 1e9, minMine = 1e9, minFlood = 1e9;
+      for (const seed of ['meta', 'seed-A', 'seed-B', 'test-7']) for (const def of ZONES) {
+        const z = generateZone(def, makeZoneStreams(seed, def.id));
+        const by = {};
+        for (const p of z.props) by[p.room] = (by[p.room] || 0) + 1;
+        minProps = Math.min(minProps, z.props.length);
+        for (const r of z.rooms) if (!r.isSecret && r.kind !== 'stairs' && !by[r.id]) emptyBad.push(`${seed}/${def.key}:${r.id}`);
+        if (def.id === 5) { minMess = Math.min(minMess, by.mess || 0); }
+        if (def.id === 6) { minMine = Math.min(minMine, by.minehall || 0); minFlood = Math.min(minFlood, by.flooded || 0); }
+      }
+      check('0.6.1 наполнение: все жилые комнаты обставлены (4 сида × 7 зон)', emptyBad.length === 0, emptyBad.slice(0, 5).join(', '));
+      check('0.6.1 наполнение: трапезная, главная выработка и затопленный забой не пустые', minMess >= 12 && minMine >= 8 && minFlood >= 6 && minProps >= 25, `mess=${minMess} mine=${minMine} flooded=${minFlood} minProps=${minProps}`);
+      // двери комнат и шаг внутрь не заняты мебелью/контентом
+      const doorBad = [];
+      for (const seed of ['meta', 'seed-A', 'seed-B']) for (const def of ZONES) {
+        const z = generateZone(def, makeZoneStreams(seed, def.id));
+        for (const r of z.rooms) for (let cy = r.y; cy < r.y + r.h; cy++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = cx + dx, ny = cy + dy;
+            if (nx >= r.x && nx < r.x + r.w && ny >= r.y && ny < r.y + r.h) continue;
+            if (nx < 0 || ny < 0 || nx >= z.w || ny >= z.h) continue;
+            if (z.grid[ny * z.w + nx] !== 1 || z.roomAt[ny * z.w + nx] >= 0) continue;
+            const ix = cx - dx, iy = cy - dy;
+            if (z.solidCells.has(`${cx},${cy}`) || z.solidCells.has(`${ix},${iy}`)) doorBad.push(`${seed}/${def.key}:${r.id}@${cx},${cy}`);
+          }
+        }
+      }
+      check('0.6.1 проходы: дверные клетки и шаг внутрь свободны от твёрдых объектов', doorBad.length === 0, doorBad.slice(0, 6).join(', '));
+
+      // коллизии: состав твёрдых тел и точные проверки
+      const z0 = generateZone(ZONE_BY_ID[0], makeZoneStreams('meta', 0));
+      const nav0 = new Nav(z0);
+      const nav5z = generateZone(ZONE_BY_ID[5], makeZoneStreams('meta', 5));
+      const nav5 = new Nav(nav5z);
+      let solidProps = 0, softProps = 0, allInRooms = true;
+      for (const p of z0.props) { if (PROP_META[p.kind] && PROP_META[p.kind].solid !== false) solidProps++; else softProps++; }
+      for (const p of nav5z.props) {
+        const cx = Math.floor(p.x / CELL), cy = Math.floor(p.z / CELL);
+        if (nav5z.roomAt[cy * nav5z.w + cx] < 0) allInRooms = false;
+      }
+      check('0.6.1 коллизии: крупная мебель твёрдая, мелкий декор — нет', solidProps >= 25 && softProps >= 3, `solid=${solidProps} soft=${softProps}`);
+      check('0.6.1 коллизии: вся мебель внутри комнат', allInRooms);
+      // центр любого твёрдого prop в зоне 0/5 — стена по isWallAt
+      let solidProbeOk = true, softProbeOk = true;
+      for (const p of nav5z.props) {
+        const meta = PROP_META[p.kind];
+        if (!meta) continue;
+        if (meta.solid === false) { if (meta.sight) softProbeOk = false; }
+        else if (!nav5.isWallAt(p.x, p.z, 0.01)) solidProbeOk = false;
+      }
+      check('0.6.1 коллизии: isWallAt видит крупную мебель и не считает мелкий декор стеной', solidProbeOk && softProbeOk);
+      // высота: стол не закрывает LOS и снаряд на 1.25 м; колонна/шкаф — закрывают
+      const z3 = generateZone(ZONE_BY_ID[3], makeZoneStreams('meta', 3));
+      const nav3 = new Nav(z3);
+      const col = z3.solids.find((s) => s.source === 'architecture' && s.blocksSight);
+      const lowTable = z3.props.find((p) => ['longTable', 'table', 'sarcophagus'].includes(p.kind));
+      let lowLosOk = true, colLosOk = true, lowProjOk = true, colProjOk = true;
+      if (col) {
+        colLosOk = nav3.lineOfSight(col.x - 1.6, col.z, col.x + 1.6, col.z) === false;
+        colProjOk = nav3.hitsAtHeight(col.x, col.z, 0.14, 1.25) === true;
+      }
+      if (lowTable) {
+        const m = PROP_META[lowTable.kind];
+        const base = nav3.heightAt(lowTable.x, lowTable.z);
+        // вдоль длинной стороны стола на высоте 1.25 м ничего не мешает (если рядом нет других solid — проверяем hitsAtHeight в центре)
+        lowLosOk = nav3.lineOfSight(lowTable.x - 0.5, lowTable.z, lowTable.x + 0.5, lowTable.z) === true;
+        lowProjOk = nav3.hitsAtHeight(lowTable.x, lowTable.z, 0.05, base + 1.25) === false && nav3.hitsAtHeight(lowTable.x, lowTable.z, 0.05, base + 0.6) === true;
+        void m;
+      }
+      check('0.6.1 высота: колонны/шкафы блокируют LOS и снаряды, низкие столы — нет', colLosOk && colProjOk && lowLosOk && lowProjOk, `colLOS=${colLosOk} colProj=${colProjOk} lowLOS=${lowLosOk} lowProj=${lowProjOk}`);
+      // рёбра BFS у колонн: клеточный путь обходит колонну, а не идёт сквозь
+      let edgeCount = 0;
+      for (let i = 0; i < nav3._edgeBuf.length; i++) if (nav3._edgeBuf[i]) edgeCount++;
+      check('0.6.1 навигация: рёбра BFS учитывают колонны/мебель (закрытые рёбра есть)', edgeCount > 20, `edges=${edgeCount}`);
+      // безопасная загрузка: позиция внутри твёрдого объекта/стены → ближайшая свободная точка
+      const bigProp = nav5z.props.find((p) => PROP_META[p.kind] && PROP_META[p.kind].solid !== false && PROP_META[p.kind].hw >= 0.5);
+      let safeOk = false, safeInfo = '';
+      if (bigProp) {
+        const safe = nav5.nearestFree(bigProp.x, bigProp.z, 24, PLAYER_RADIUS);
+        safeOk = !!safe && !nav5.isWallAt(safe.x, safe.z, PLAYER_RADIUS) && nav5.isFloorCell(Math.floor(safe.x / CELL), Math.floor(safe.z / CELL));
+        safeInfo = safe ? `${safe.x.toFixed(1)},${safe.z.toFixed(1)}` : 'null';
+      }
+      const safeWall = nav5.nearestFree(1.5, 1.5, 24, PLAYER_RADIUS);
+      check('0.6.1 загрузка: nearestFree выводит из мебели и из стены в проходимую точку', safeOk && !!safeWall && !nav5.isWallAt(safeWall.x, safeWall.z, PLAYER_RADIUS), `prop=${safeInfo} wall=${safeWall ? safeWall.x.toFixed(1) + ',' + safeWall.z.toFixed(1) : 'null'}`);
+
+      // viewmodel: ограничение света и материалы рук/оружия
+      const vm = createViewModel('file', null);
+      let vmMeshes = 0, vmLimited = 0, vmBasic = 0;
+      vm.traverse((o) => { if (o.isMesh) { vmMeshes++; const mats = Array.isArray(o.material) ? o.material : [o.material]; for (const m of mats) { if (m && m.userData && m.userData._vmLimited) vmLimited++; if (m && m.isMeshBasicMaterial) vmBasic++; } } });
+      check('0.6.1 свет viewmodel: предел прямого света и приглушённые материалы у всех мешей рук/оружия', VM_LIGHT_LIMITS.directDiffuse <= 0.1 && vmMeshes >= 10 && vmLimited === vmMeshes && vmBasic === 0, `meshes=${vmMeshes} limited=${vmLimited} basic=${vmBasic}`);
+      vm.userData.dispose();
+
+      // арт без химеры
+      check('0.6.1 арт: меню и пролог используют waldheim.jpg (не menu_bg.jpg)', SCENES.prologue.art === 'assets/img/waldheim.jpg' && !SCENES.prologue.art.includes('menu_bg'));
+
+      // цели: основная не подменяется возвратом за реликвией, необязательная показывается отдельно
+      for (const k of keysN) localStorage.removeItem(k);
+      const { g } = mkGame();
+      g.startNewGame('obj-061');
+      g.run.owned.push('file'); g.equipWeapon('file', true);
+      g.run.flags.keys.push('key_warden');
+      const obj0 = g.currentObjective(), opt0 = g.optionalObjective();
+      check('0.6.1 цели: ключ тюремщика даёт отдельную необязательную цель, основная остаётся «Выбраться из темницы»', obj0 === 'Выбраться из темницы' && opt0.includes('запертую камеру'), `${obj0} | ${opt0}`);
+      g.run.flags.barriers.push('b_vault');
+      check('0.6.1 цели: после открытия камеры необязательная цель исчезает', g.optionalObjective() === '', g.optionalObjective());
+      g.goToZone(6, { from: 'forward' });
+      g.run.flags.keys.push('key_miner');
+      const obj6 = g.currentObjective(), opt6 = g.optionalObjective();
+      check('0.6.1 цели: в штольнях с ключом штейгера основная цель ведёт в руины, возврат — отдельно', obj6 === 'Подняться к заброшенным руинам' && opt6.includes('гарнизон') && !obj6.includes('гарнизон'), `${obj6} | ${opt6}`);
     }
   } finally {
     restoreN();

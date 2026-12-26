@@ -1,9 +1,9 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=044';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES, KEY_ITEMS, RELICS } from '../data/config.js?v=044';
-import { ZONES, ZONE_BY_ID } from '../data/zones.js?v=044';
-import { LORE, LORE_IDS } from '../data/lore.js?v=044';
-import { EPILOGUES } from '../data/scenes.js?v=044';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=045';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES, KEY_ITEMS, RELICS } from '../data/config.js?v=045';
+import { ZONES, ZONE_BY_ID } from '../data/zones.js?v=045';
+import { LORE, LORE_IDS } from '../data/lore.js?v=045';
+import { EPILOGUES } from '../data/scenes.js?v=045';
 
 const $ = (id) => document.getElementById(id);
 
@@ -328,6 +328,9 @@ export class UI {
     const objEl = $('objective'), objTxt = $('objective-text');
     if (objTxt) objTxt.textContent = h.objective || '';
     if (objEl) objEl.classList.toggle('hidden', !h.objective);
+    const optEl = $('objective-optional'), optTxt = $('objective-optional-text');
+    if (optTxt) optTxt.textContent = h.objectiveOptional || '';
+    if (optEl) optEl.classList.toggle('hidden', !h.objectiveOptional);
     setText('fps-counter', `${h.fps} FPS`);
     setText('zone-name', h.zoneName || '');
     const zn = $('zone-name'); if (zn) zn.className = h.zoneClass || '';

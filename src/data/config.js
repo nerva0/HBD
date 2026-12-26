@@ -11,7 +11,7 @@ export const ZONE_LIGHTS = {
   mines: { lanternI: 13, lanternD: 17, torchI: 30, torchD: 21 },
 };
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.6.1';
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры

@@ -5,29 +5,29 @@ import {
   ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES, KEY_ITEMS, RELICS,
-} from '../data/config.js?v=044';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=044';
-import { sealGateState, unlockAchievements } from './rules.js?v=044';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=044';
-import { makeZoneStreams, Rng } from '../core/rng.js?v=044';
+} from '../data/config.js?v=045';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=045';
+import { sealGateState, unlockAchievements } from './rules.js?v=045';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=045';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=045';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
   defaultArchive, clone, deploymentName, freshRun as makeFreshRun, SAVE_VERSION,
-} from '../core/save.js?v=044';
-import { Progress } from './progress.js?v=044';
-import { generateZone } from '../world/map.js?v=044';
-import { Nav } from '../world/nav.js?v=044';
-import { WorldView } from '../world/build.js?v=044';
-import { createWeaponModel } from '../world/models.js?v=044';
-import { createViewModel } from '../world/viewmodel.js?v=044';
-import { makeBlobShadow } from '../world/shadows.js?v=044';
-import { assets } from '../world/assets.js?v=044';
-import { Enemy } from '../entities/enemies.js?v=044';
-import { Boss } from '../entities/boss.js?v=044';
-import { FX } from './fx.js?v=044';
-import { RandomEvents } from './events.js?v=044';
-import { SCENES } from '../data/scenes.js?v=044';
-import { LORE, LORE_IDS } from '../data/lore.js?v=044';
+} from '../core/save.js?v=045';
+import { Progress } from './progress.js?v=045';
+import { generateZone } from '../world/map.js?v=045';
+import { Nav } from '../world/nav.js?v=045';
+import { WorldView } from '../world/build.js?v=045';
+import { createWeaponModel } from '../world/models.js?v=045';
+import { createViewModel } from '../world/viewmodel.js?v=045';
+import { makeBlobShadow } from '../world/shadows.js?v=045';
+import { assets } from '../world/assets.js?v=045';
+import { Enemy } from '../entities/enemies.js?v=045';
+import { Boss } from '../entities/boss.js?v=045';
+import { FX } from './fx.js?v=045';
+import { RandomEvents } from './events.js?v=045';
+import { SCENES } from '../data/scenes.js?v=045';
+import { LORE, LORE_IDS } from '../data/lore.js?v=045';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -307,6 +307,8 @@ export class Game {
     this.input.reset();
     this.audio.setHeartbeat(false, 0);
     this.resetInterpolation();
+    // Камера фиксируется ровно на текущей позиции игрока, без остаточной интерполяции.
+    this.updateCamera(0, this.applyRenderPose(0));
     this.ui.setHudVisible(false);
     if (!fromLock) this.input.exitLock();
     this.ui.showPause();
@@ -389,7 +391,7 @@ export class Game {
     if (opts.atPos) {
       const bad = !Number.isFinite(pos.x) || !Number.isFinite(pos.z) || this.nav.isWallAt(pos.x, pos.z, PLAYER_RADIUS);
       if (bad) {
-        const safe = this.nav.nearestFree(pos.x, pos.z);
+        const safe = this.nav.nearestFree(pos.x, pos.z, 24, PLAYER_RADIUS);
         pos = safe ? { x: safe.x, z: safe.z } : { x: spawn.x, z: spawn.z };
         yaw = this.defaultArrivalYaw(zoneId, pos.x, pos.z);
         if (this.ui && this.ui.toast) this.ui.toast('Точка сохранения перенесена на свободный пол.', 2200);
@@ -1086,31 +1088,16 @@ export class Game {
     else if (ref === 'relic_alchemist') { run.hp = run.maxHp; run.stamina = run.staminaMax; run.exhausted = false; run.wardCharges = this.wardCap(); }
     else if (ref === 'relic_miner') { run.medkits = Math.min(this.medkitCap(), run.medkits + 1); }
   }
-  // Текущая цель для HUD: подсказывает направление, не раскрывая сюжетных поворотов.
+  // Основная цель для HUD: всегда ведёт вперёд по сюжету и не подменяется возвратами за реликвиями.
   currentObjective() {
     const run = this.run;
     if (!run || !this.zoneDef) return '';
-    const z = this.zoneId, f = run.flags;
-    if (z === 0) {
-      if (f.keys.includes('key_warden') && !f.barriers.includes('b_vault')) return 'Открыть запертую камеру в темнице';
-      return run.weapon ? 'Выбраться из темницы' : 'Найти оружие в камере';
-    }
-    if (z === 5) {
-      if (f.keys.includes('key_miner') && !f.barriers.includes('b_strongbox')) return 'Открыть казённик в оружейной';
-      return 'Пройти через гарнизон к склепам';
-    }
-    if (z === 1) {
-      if (f.keys.includes('key_alchemist') && !f.barriers.includes('b_archive')) return 'Открыть архивную нишу в костнице';
-      return 'Спуститься в ледяные катакомбы';
-    }
-    if (z === 2) {
-      if (f.keys.includes('key_alchemist') && !f.barriers.includes('b_archive')) return 'Вернуться в склепы: ключ алхимика открывает архивную нишу';
-      return 'Найти спуск в затопленные штольни';
-    }
-    if (z === 6) {
-      if (f.keys.includes('key_miner') && !f.barriers.includes('b_strongbox')) return 'Вернуться в гарнизон: ключ штейгера открывает казённик';
-      return 'Подняться к заброшенным руинам';
-    }
+    const z = this.zoneId;
+    if (z === 0) return run.weapon ? 'Выбраться из темницы' : 'Найти оружие в камере';
+    if (z === 5) return 'Пройти через гарнизон к склепам';
+    if (z === 1) return 'Спуститься в ледяные катакомбы';
+    if (z === 2) return 'Найти спуск в затопленные штольни';
+    if (z === 6) return 'Подняться к заброшенным руинам';
     if (z === 3) {
       const gate = sealGateState(run);
       if (gate === 'open') return 'Войти в тронный зал';
@@ -1123,6 +1110,21 @@ export class Game {
       if (boss && boss.isSealExposed && boss.isSealExposed()) return this.knowsRelease() ? 'Разорвать печать или добить зверя' : 'Прикоснуться к печати';
       return 'Остановить Пятого зверя';
     }
+    return '';
+  }
+
+  // Необязательная цель: возвраты за реликвиями, когда найден соответствующий ключ.
+  optionalObjective() {
+    const run = this.run;
+    if (!run || !this.zoneDef) return '';
+    const z = this.zoneId, f = run.flags;
+    const has = (k) => f.keys.includes(k);
+    const open = (b) => f.barriers.includes(b);
+    if (z === 0) return has('key_warden') && !open('b_vault') ? 'Открыть запертую камеру в темнице' : '';
+    if (z === 5) return has('key_miner') && !open('b_strongbox') ? 'Открыть казённик в оружейной' : '';
+    if (z === 1) return has('key_alchemist') && !open('b_archive') ? 'Открыть архивную нишу в костнице' : '';
+    if (z === 2) return has('key_alchemist') && !open('b_archive') ? 'Вернуться в склепы: ключ алхимика открывает архивную нишу' : '';
+    if (z === 6) return has('key_miner') && !open('b_strongbox') ? 'Вернуться в гарнизон: ключ штейгера открывает казённик' : '';
     return '';
   }
   closeNarration() {
@@ -1357,7 +1359,7 @@ export class Game {
       const gy = this.nav && typeof this.nav.heightAt === 'function' ? this.nav.heightAt(p.x, p.z) : 0;
       p.mesh.position.set(p.x, gy + 1.25, p.z);
       let remove = false;
-      if (p.life <= 0 || this.nav.isWallAt(p.x, p.z, 0.14)) {
+      if (p.life <= 0 || this.nav.hitsAtHeight(p.x, p.z, 0.14, gy + 1.25)) {
         this.fx.burst(new THREE.Vector3(p.x, gy + 1.2, p.z), 0x9fe6a8, 6, 2.6, 0.35);
         remove = true;
       } else if (Math.hypot(p.x - pl.x, p.z - pl.z) < 0.68) {
@@ -2030,7 +2032,7 @@ export class Game {
       mainNotes: this.mainCount(), totalMain: MAIN_NOTE_IDS.length,
       weaponName: weapon ? weapon.name : 'БЕЗ ОРУЖИЯ', weaponSub, weaponExtra,
       medkits: run.medkits, wardCharges: run.wardCharges || 0, wardMax: this.wardCap(), fps: this.fps || 0,
-      zoneName: this.zoneDef.zoneTitle, zoneClass: this.zoneClass, objective: this.currentObjective(),
+      zoneName: this.zoneDef.zoneTitle, zoneClass: this.zoneClass, objective: this.currentObjective(), objectiveOptional: this.optionalObjective(),
       bossVisible, bossFrac, bossName, bossSub, hearingActive, hearingAngle,
     });
   }

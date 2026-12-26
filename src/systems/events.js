@@ -1,8 +1,8 @@
 // Случайные события зон 0.5.0: детерминированы сидом забега, не ломают сюжетные предметы и финалы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { hashSeed, Rng } from '../core/rng.js?v=044';
-import { ALTAR_SAFE_RADIUS, CELL } from '../data/config.js?v=044';
-import { Enemy } from '../entities/enemies.js?v=044';
+import { hashSeed, Rng } from '../core/rng.js?v=045';
+import { ALTAR_SAFE_RADIUS, CELL } from '../data/config.js?v=045';
+import { Enemy } from '../entities/enemies.js?v=045';
 
 export class RandomEvents {
   constructor(game) {

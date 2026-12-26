@@ -6,7 +6,7 @@
   <title>HBD</title>
   <meta name="description" content="HBD — атмосферный хоррор от первого лица в подземелье Вальдхейма." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=9" />
+  <link rel="stylesheet" href="./styles.css?v=10" />
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.min.js" } }
   </script>
@@ -37,6 +37,7 @@
       <div class="hud-head"><span class="brand">HBD</span><span id="fps-counter">60 FPS</span></div>
       <div id="zone-name">ТЕМНИЦА</div>
       <div id="objective"><span id="objective-text"></span></div>
+      <div id="objective-optional" class="hidden"><span id="objective-optional-text"></span></div>
       <div class="bar-block">
         <div class="bar-label"><span>ЗДОРОВЬЕ <span id="regen-indicator">+ РЕГЕН</span></span><span id="hp-text">100 / 100</span></div>
         <div class="bar-track"><div id="hp-fill" class="bar-fill"></div></div>
@@ -288,6 +289,6 @@
 
   <div id="fatal-error" class="hidden"></div>
 
-  <script type="module" src="./src/main.js?v=044"></script>
+  <script type="module" src="./src/main.js?v=045"></script>
 </body>
 </html>

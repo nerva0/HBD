@@ -1,8 +1,8 @@
 // Враги HBD: Тени, Гончие, Стражи, Алхимики (дальний бой), Ледяные духи (телепорт/рывок).
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=044';
-import { assets } from '../world/assets.js?v=044';
-import { attachBlobShadow } from '../world/shadows.js?v=044';
+import { ENEMIES } from '../data/config.js?v=045';
+import { assets } from '../world/assets.js?v=045';
+import { attachBlobShadow } from '../world/shadows.js?v=045';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
@@ -436,16 +436,20 @@ export class Enemy {
       this.patrolTimer = 3.0 + this._rnd(ctx) * 3.5;
       const cells = ctx.zone.floorCells;
       const altars = (ctx.zone.content && ctx.zone.content.altars) || [];
-      for (let i = 0; i < 14; i++) {
-        const c = cells[Math.floor(this._rnd(ctx) * cells.length)];
+      // Собираем все ближние свободные клетки в кольце патруля и выбираем случайную (стабильно на компактных картах).
+      const cands = [];
+      for (const c of cells) {
         if (ctx.nav.isBlockedCell(c.x, c.y)) continue;
         const wx = c.x * 3 + 1.5, wz = c.y * 3 + 1.5;
         const dh = Math.hypot(wx - this.home.x, wz - this.home.z);
         if (dh < 2.2 || dh > 9.5) continue;
         if (altars.some((a) => Math.hypot(a.x - wx, a.z - wz) < 4.2)) continue;
-        this.patrolTarget = { x: wx, z: wz };
+        cands.push({ x: wx, z: wz });
+      }
+      if (cands.length) {
+        const t = cands[Math.floor(this._rnd(ctx) * cands.length)];
+        this.patrolTarget = t;
         this.path = []; this.pathTimer = 0;
-        break;
       }
     }
     if (this.patrolTarget) this.followPath(this.patrolTarget, this.cfg.speed * 0.42, dt, ctx, 0.4);

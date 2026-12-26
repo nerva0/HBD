@@ -1,6 +1,6 @@
 // Вид от первого лица 0.5.0: оружие + освещаемые анимированные руки/хват для всех пяти оружий.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { createWeaponModel } from './models.js?v=044';
+import { createWeaponModel } from './models.js?v=045';
 
 export const GLB_VM = {
   file:   { pos: [0.33, -0.27, -0.58], rot: [0.24, -0.30, 0.30], scale: 0.74 },
@@ -19,10 +19,31 @@ const HANDS = {
   gun:    { r: [0.03, -0.08, 0.06, 0.10, -0.15, -0.15], l: [-0.17, -0.16, -0.10, -0.28, 0.38, 0.22] },
 };
 
+// Ограничение вклада света для материалов рук/оружия: фонарь у камеры светит в упор (0.3–0.9 м)
+// и выжигает ближние поверхности. Клампим линейные компоненты освещения в шейдере — материал
+// остаётся освещаемым (реагирует на зону/фонарь), но не уходит в белый.
+export const VM_LIGHT_LIMITS = { directDiffuse: 0.07, indirectDiffuse: 0.05, directSpecular: 0.018, indirectSpecular: 0.012 };
+export function limitViewModelLight(mat) {
+  if (!mat || mat.userData._vmLimited) return mat;
+  mat.userData._vmLimited = true;
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      reflectedLight.directDiffuse = min(reflectedLight.directDiffuse, vec3(${VM_LIGHT_LIMITS.directDiffuse}));
+      reflectedLight.indirectDiffuse = min(reflectedLight.indirectDiffuse, vec3(${VM_LIGHT_LIMITS.indirectDiffuse}));
+      reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(${VM_LIGHT_LIMITS.directSpecular}));
+      reflectedLight.indirectSpecular = min(reflectedLight.indirectSpecular, vec3(${VM_LIGHT_LIMITS.indirectSpecular}));`
+    );
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
 const _handMats = new Map();
 function hmat(key, opts) {
   let m = _handMats.get(key);
-  if (!m) { m = new THREE.MeshStandardMaterial(opts); m.userData.shared = true; _handMats.set(key, m); }
+  if (!m) { m = limitViewModelLight(new THREE.MeshStandardMaterial(opts)); m.userData.shared = true; _handMats.set(key, m); }
   return m;
 }
 function addBox(parent, w, h, d, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
@@ -33,9 +54,9 @@ function addBox(parent, w, h, d, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
 // Кисть в перчатке: ладонь, 4 согнутых пальца, большой палец, наруч и предплечье.
 function buildHand(side) {
   const g = new THREE.Group();
-  const skin = hmat('glove', { color: 0x5a4030, roughness: 0.78, metalness: 0.02 });
-  const skinDark = hmat('gloveDark', { color: 0x38271d, roughness: 0.82, metalness: 0.02 });
-  const cuff = hmat('cuff', { color: 0x6d6558, roughness: 0.48, metalness: 0.45 });
+  const skin = hmat('glove', { color: 0x40301f, roughness: 0.86, metalness: 0.0 });
+  const skinDark = hmat('gloveDark', { color: 0x2a1f17, roughness: 0.88, metalness: 0.0 });
+  const cuff = hmat('cuff', { color: 0x4c463c, roughness: 0.62, metalness: 0.22 });
   const s = side === 'r' ? 1 : -1;
   // ладонь
   addBox(g, 0.095, 0.105, 0.10, 0, 0, 0, skin);
@@ -79,7 +100,13 @@ export function createViewModel(id, glbWeapon = null) {
     weapon.scale.setScalar(pose.scale);
     weapon.position.set(0, 0, 0);
     weapon.rotation.set(0, 0, 0);
-    weapon.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
+    weapon.traverse((o) => {
+      if (!o.isMesh) return;
+      o.frustumCulled = false; o.castShadow = false;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const lim = mats.map((m) => limitViewModelLight(m));
+      o.material = Array.isArray(o.material) ? lim : lim[0];
+    });
     group.add(weapon);
   }
   // Руки в пространстве камеры пересчитываются в локальные координаты контейнера.
