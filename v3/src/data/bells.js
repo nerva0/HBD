@@ -44,7 +44,7 @@ function chapter(id, palette, rooms, links, cells, foes, secret) {
     props: cells.map((cell, index) => ({ type: 'resonator', index, cell, name: spec.names[index] })),
     chests: ['west','east'].map(room => ({ id: key + room, room, fx: .73, fy: .28 })),
     enemies: foes.map(([type, room, fx, fy, name], i) => ({ id: name || key + '_e' + i, type, room, fx, fy })),
-    altars: [], statues: [], barriers: [], secretRooms: [secret], secretLoot: { amount: 20 },
+    altars: id===5 || id===7 ? [{ id:key+'_rest',room:id===5?'drain':'dial', name:'Алтарь нижнего города',fx:.5,fy:.48 }] : [], statues: [], barriers: [], secretRooms: [secret], secretLoot: { amount: 20 },
     landmark: [center, Math.floor(entry.y + entry.h / 2)],
   };
 }
@@ -53,14 +53,16 @@ export const BELL_ZONES = [
     room('hall','Неф',14,11,11,15,0,12,'hall'), room('exit','Хоры',16,2,7,5,1.3,5),
     room('west','Западный придел',2,14,7,9,.8,6), room('east','Восточный придел',30,14,7,9,-.9,6),
     room('bridge','Галерея',29,2,7,6,1,4),
-  ], [['hall','west'],['hall','east'],['hall','exit'],['east','bridge'],['bridge','exit']], [[5,18],[33,18]],
-  [['shadow','west',.22,.42],['shadow','east',.66,.6],['hound','bridge',.3,.3]],
+    room('drain','Насосная',2,27,8,7,-1.2,5),
+    room('basin','Отстойник',29,27,8,7,-1.6,4),
+  ], [['hall','west'],['hall','east'],['hall','exit'],['east','bridge'],['bridge','exit'],['west','drain'],['drain','basin','v'],['basin','east']], [[5,18],[33,18]],
+  [['shadow','west',.22,.42],['shadow','east',.66,.6],['hound','bridge',.3,.3],['shadow','basin',.7,.3]],
   { id:'bell_drain',name:'Слив',x:3,y:3,w:5,h:5,parent:'west',elev:-1,ceil:3 }),
   chapter(6, 'forge', [
     room('hall','Разливочная',15,15,9,13,0,10,'hall'), room('exit','Плавильня',15,2,9,8,1,7),
     room('west','Медный цех',2,7,8,9,.5,6), room('east','Оловянный цех',29,7,8,9,-.6,6),
     room('silver','Тигель',29,22,8,8,1,5), room('store','Склад',2,22,8,7,-.8,4),
-  ], [['hall','store','h'],['store','west'],['west','exit','v'],['exit','east','h'],['east','silver'],['silver','hall','v'],['hall','exit']],
+  ], [['hall','store','h'],['store','west'],['west','exit','v'],['exit','east','h'],['east','silver'],['silver','hall','v'],['hall','exit'],['west','hall','v'],['east','hall','v']],
   [[6,11],[33,11],[33,26]],
   [['guard','west',.45,.8],['shadow','store',.2,.35],['alchemist','east',.3,.5],['hound','silver',.4,.4],['shadow','exit',.4,.6]],
   { id:'bell_mould',name:'Форма',x:16,y:31,w:6,h:4,parent:'hall',elev:-.4,ceil:3 }),
@@ -68,7 +70,8 @@ export const BELL_ZONES = [
     room('hall','Планетарий',12,10,15,17,0,14,'hall'), room('exit','Часовой пост',16,1,7,6,1.5,5),
     room('west','Картографическая',2,6,6,11,1,6), room('east','Маятник',31,17,6,12,-1,7),
     room('loft','Голубятня',2,23,6,8,1.4,5),
-  ], [['hall','exit'],['hall','east'],['hall','west'],['west','loft'],['loft','hall','h']],
+    room('dial','Солнечные часы',13,30,13,5,-.8,5),
+  ], [['hall','exit'],['hall','east'],['hall','west'],['west','loft'],['loft','hall','h'],['loft','dial','v'],['dial','east','h']],
   [], [['guard','hall',.5,.4,WARDEN.id],['wraith','west',.4,.5],['alchemist','east',.5,.5],['hound','loft',.3,.5]],
   { id:'bell_star',name:'Звёздный колодец',x:31,y:4,w:6,h:6,parent:'east',elev:-.7,ceil:4 }),
 ];

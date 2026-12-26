@@ -1,8 +1,8 @@
 // Враги HBD: Тени, Гончие, Стражи, Алхимики (дальний бой), Ледяные духи (телепорт/рывок).
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=043';
-import { assets } from '../world/assets.js?v=043';
-import { attachBlobShadow } from '../world/shadows.js?v=043';
+import { ENEMIES } from '../data/config.js?v=062';
+import { assets } from '../world/assets.js?v=062';
+import { attachBlobShadow } from '../world/shadows.js?v=062';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
@@ -132,7 +132,8 @@ export class Enemy {
     this.usingGltf = false;
     this.mixer = null; this.clips = {}; this.curClip = null;
     this.model = null;
-    const cfgGlb = ENEMY_GLB[type];
+    const cfgGlb = spawn.id === 'bell_warden' && assets.hasModel('warden')
+      ? { ...ENEMY_GLB.guard, model:'warden' } : ENEMY_GLB[type];
     this._ownMats = null;
     if (cfgGlb && assets.hasModel(cfgGlb.model || type)) {
       const g = assets.cloneModel(cfgGlb.model || type);

@@ -1,10 +1,11 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=043';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=043';
-import { ZONES } from '../data/zones.js?v=043';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=062';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=062';
+import { ZONES } from '../data/zones.js?v=062';
 
-import { ROUTE } from '../data/bells.js';
-import { drawAtlas } from './atlas.js';
+import { ROUTE } from '../data/bells.js?v=062';
+import { updateRoute } from '../world/route.js?v=062';
+import { drawAtlas } from './atlas.js?v=062';
 const $ = (id) => document.getElementById(id);
 
 function el(tag, cls, text) {
@@ -566,7 +567,7 @@ export class UI {
     const ctx = cv.getContext('2d');
     const w = cv.width, h = cv.height;
     const sx = w / zone.w, sy = h / zone.h;
-    ctx.fillStyle = '#080706';
+    ctx.fillStyle = '#061116';
     ctx.fillRect(0, 0, w, h);
     for (let y = 0; y < zone.h; y++) {
       for (let x = 0; x < zone.w; x++) {
@@ -578,7 +579,7 @@ export class UI {
           const known = sr && run && run.flags && run.flags.discovered && run.flags.discovered.includes(sr.id);
           if (!known) continue;
           ctx.fillStyle = '#3a3026';
-        } else ctx.fillStyle = '#2a221a';
+        } else ctx.fillStyle = '#29454d';
         ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
       }
     }
@@ -614,6 +615,18 @@ export class UI {
       for (const a of zone.content.altars) {
         ctx.fillStyle = '#7fe6ff';
         ctx.fillRect((a.cx + 0.5) * sx - 1.5, (a.cy + 0.5) * sy - 1.5, 3, 3);
+      }
+    }
+    if(this.game?.marker){
+      updateRoute(this.game);
+      const m=this.game.marker;
+      if(m?.path){
+        ctx.beginPath();ctx.moveTo(player.x/3*sx,player.z/3*sy);
+        for(let i=m.next;i<m.path.length;i++){
+          const n=m.path[i];ctx.lineTo(n.x/3*sx,n.z/3*sy);
+        }
+        ctx.lineWidth=1.6;ctx.strokeStyle='#ffdc82';ctx.stroke();
+        ctx.beginPath();ctx.arc(m.x/3*sx,m.z/3*sy,3,0,Math.PI*2);ctx.fillStyle='#ffdc82';ctx.fill();
       }
     }
     if (bossVisible && bossPos) {

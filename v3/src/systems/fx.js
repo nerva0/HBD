@@ -1,3 +1,4 @@
+import { SPARK_LIMIT } from '../data/motion.js?v=062';
 // Визуальные эффекты: частицы, ударные волны, подсказки атак, брошенный камень.
 import * as THREE from '../../vendor/three/three.module.min.js';
 
@@ -8,20 +9,54 @@ export class FX {
     scene.add(this.root);
     this.items = []; // {mesh, life, maxLife, vel, type, ...}
     this.rocks = [];
+    this.sparkPose = new THREE.Object3D();
+    this.pool = Array.from({length:SPARK_LIMIT},()=>({
+      pos:new THREE.Vector3(), vel:new THREE.Vector3(), color:new THREE.Color()
+    }));
+    this.active = 0;
+    this.sparks = new THREE.InstancedMesh(new THREE.BoxGeometry(.045,.085,.045),
+      new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}), SPARK_LIMIT);
+    this.sparks.count = 0;
+    this.sparks.frustumCulled = false;
+    this.sparks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.root.add(this.sparks);
   }
 
   burst(pos, color = 0xffaa33, count = 10, speed = 4.5, life = 0.55) {
-    const geo = new THREE.BoxGeometry(0.07, 0.07, 0.07);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(geo, mat.clone());
-      m.position.copy(pos);
-      const a = Math.random() * Math.PI * 2;
-      const up = Math.random() * 1.3 + 0.3;
-      const sp = speed * (0.35 + Math.random() * 0.75);
-      const vel = new THREE.Vector3(Math.cos(a) * sp * 0.7, up * sp, Math.sin(a) * sp * 0.7);
-      this.root.add(m);
-      this.items.push({ type: 'particle', mesh: m, vel, life, maxLife: life, gravity: 9 });
+    for (let i=0; i<count && this.active<SPARK_LIMIT; i++) {
+      const spark=this.pool[this.active++];
+      const a=Math.random()*Math.PI*2, sp=speed*(.35+Math.random()*.75);
+      spark.pos.copy(pos);
+      spark.color.set(color);
+      spark.vel.set(Math.cos(a)*sp*.7,(.3+Math.random()*1.3)*sp,Math.sin(a)*sp*.7);
+      spark.life=spark.maxLife=life;
+    }
+  }
+
+  updateSparks(dt) {
+    if(!this.active)return;
+    const pose=this.sparkPose;
+    for(let i=0;i<this.active;){
+      const spark=this.pool[i];
+      spark.life-=dt;
+      if(spark.life<=0){
+        this.pool[i]=this.pool[--this.active];
+        this.pool[this.active]=spark;
+        continue;
+      }
+      spark.vel.y-=9*dt;
+      spark.pos.addScaledVector(spark.vel,dt);
+      pose.position.copy(spark.pos);
+      pose.rotation.set(spark.life*6,i+5*spark.life,i);
+      pose.scale.setScalar(Math.min(1,2*spark.life/spark.maxLife));
+      pose.updateMatrix();
+      this.sparks.setMatrixAt(i,pose.matrix);
+      this.sparks.setColorAt(i++,spark.color);
+    }
+    this.sparks.count=this.active;
+    if(this.active){
+      this.sparks.instanceMatrix.needsUpdate=true;
+      this.sparks.instanceColor.needsUpdate=true;
     }
   }
 
@@ -72,6 +107,7 @@ export class FX {
   }
 
   update(dt) {
+    this.updateSparks(dt);
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       it.life -= dt;
@@ -80,12 +116,7 @@ export class FX {
         this.items.splice(i, 1);
         continue;
       }
-      if (it.type === 'particle') {
-        it.vel.y -= it.gravity * dt;
-        it.mesh.position.addScaledVector(it.vel, dt);
-        it.mesh.rotation.x += dt * 6; it.mesh.rotation.y += dt * 5;
-        it.mesh.material.opacity = Math.min(1, it.life / (it.maxLife * 0.6));
-      } else if (it.type === 'wave') {
+      if (it.type === 'wave') {
         const k = 1 - it.life / it.maxLife;
         const r = 0.6 + (it.maxR - 0.6) * k;
         it.mesh.scale.setScalar(r);
@@ -115,7 +146,6 @@ export class FX {
   _disposeItem(it) {
     this.root.remove(it.mesh);
     this._disposeMesh(it.mesh);
-    if (it.type === 'particle' && it.mesh.material) it.mesh.material.dispose();
   }
 
   _disposeMesh(m) {
@@ -124,6 +154,7 @@ export class FX {
   }
 
   clear() {
+    this.active=this.sparks.count=0;
     for (const it of this.items) this._disposeItem(it);
     this.items = [];
     for (const r of this.rocks) { this._disposeMesh(r.mesh); this.root.remove(r.mesh); }

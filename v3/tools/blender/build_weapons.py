@@ -27,6 +27,32 @@ def torus_ring_x(b, name, loc, major, minor, material, rot=(90, 0, 0), maj=8, mn
     # мировой helper: торус без привязки к кости (bone=None)
     return b.torus(name, loc, major, minor, material, None, rot=rot, maj_seg=maj, min_seg=mn)
 
+def finish(b):
+    # Декор на обеих сторонах — виден и в руках, и на постаменте.
+    if b.mesh_name == 'File':
+        for i in range(3):
+            b.torus('Ferrule',(0,0,-.073-i*.015),.045,.007,brass,None,maj_seg=14,min_seg=5)
+        for i in range(22):
+            b.cube('FileCut',(0,-.017,.014+i*.026),(.079,.007,.006),iron,None,rot=(0,-16,0))
+    if b.mesh_name in ('Hammer','Sword'):
+        z=.53 if b.mesh_name=='Hammer' else .05
+        for sign in (-1,1):
+            y=sign*(.108 if z>.1 else .043)
+            b.torus("Seal",(0,y,z),.045,.007,gold,None,rot=(90,0,0),maj_seg=16,min_seg=5)
+            b.ico("Ember",(0,y*1.09,z),(.024,.012,.033),rune,None,2)
+            if z<.1:
+                b.cube("Channel",(0,sign*.015,.49),(.024,.006,.76),iron,None)
+                for i in range(7):
+                    b.cube("Inlay",(0,sign*.019,.16+i*.081),(.012,.006,.034),gold,None,rot=(0,22 if i%2 else -22,0))
+    if b.mesh_name=='Katana':
+        for sign in (-1,1):
+            for i in range(6):
+                b.cube("Silk",(0,.032*sign,-.155+.048*i),(.023,.009,.023),brass,None,rot=(0,45,0))
+    if b.mesh_name=='Gun':
+        for y in (.16,.2,.72,.84):
+            b.torus("EngravedBand",(0,y,.055),.058,.005,gold,None,rot=(90,0,0),maj_seg=16,min_seg=4)
+    return b.finalize()
+
 # ---------------- НАПИЛЬНИК ----------------
 def build_file():
     b = Builder("File")
@@ -44,7 +70,7 @@ def build_file():
         b.cube(f"fToothA{i}", (0, -0.022, z), (0.080, 0.020, 0.020), steelEdge, None, rot=(0, 0, 22), bevel=0.006)
         b.cube(f"fToothB{i}", (0, 0.022, z + 0.028), (0.080, 0.020, 0.020), steelEdge, None, rot=(0, 0, -22), bevel=0.006)
     b.seg("fTip", (0, 0, 0.595), (0, 0, 0.72), 0.044, 0.006, steelEdge, None, 4)
-    return b.finalize()
+    return finish(b)
 
 # ---------------- МОЛОТ ----------------
 def build_hammer():
@@ -67,7 +93,7 @@ def build_hammer():
             b.ico(f"hStud{sy}_{sz}", (0.0, sy * 0.098, 0.53 + sz * 0.085), (0.035, 0.026, 0.035), steelEdge, None, 1)
     b.ico("hRune", (0.0, -0.103, 0.53), (0.038, 0.022, 0.065), rune, None, 1)
     b.seg("hTopSpike", (0, 0, 0.65), (0, 0, 0.78), 0.045, 0.008, steel, None, 5)
-    return b.finalize()
+    return finish(b)
 
 # ---------------- МЕЧ ----------------
 def build_sword():
@@ -90,7 +116,7 @@ def build_sword():
     for i in range(3):
         b.ico(f"sRune{i}", (0.0, 0.019, 0.30 + i * 0.16), (0.011, 0.006, 0.035), rune, None, 1)
     b.cube("sBladeChip", (0.044, 0, 0.70), (0.02, 0.022, 0.035), iron, None, rot=(0, 0, 18))
-    return b.finalize()
+    return finish(b)
 
 # ---------------- КАТАНА ----------------
 def build_katana():
@@ -118,7 +144,7 @@ def build_katana():
     ang += 4 * (math.pi / 180.0)
     tx, tz = x + math.sin(ang) * 0.10, z + math.cos(ang) * 0.10
     b.seg("kTip", (x, 0, z), (tx, 0, tz), 0.026, 0.004, steelEdge, None, 4)
-    return b.finalize()
+    return finish(b)
 
 # ---------------- ОГНЕСТРЕЛ ----------------
 def build_gun():
@@ -149,7 +175,7 @@ def build_gun():
     # готические зубцы на цевье
     for i in range(3):
         b.spike(f"gTooth{i}", (0.06, 0.18 + i * 0.12, 0.06), (0.10, 0.20 + i * 0.12, 0.15), 0.022, steel, None, 4) if False else None
-    return b.finalize()
+    return finish(b)
 
 objs = [build_file(), build_hammer(), build_sword(), build_katana(), build_gun()]
 for o in objs:

@@ -1,6 +1,6 @@
 // Вид от первого лица 0.5.0: оружие + освещаемые анимированные руки/хват для всех пяти оружий.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { createWeaponModel } from './models.js?v=043';
+import { createWeaponModel, bakeStatic } from './models.js?v=062';
 
 export const GLB_VM = {
   file:   { pos: [0.33, -0.27, -0.58], rot: [0.24, -0.30, 0.30], scale: 0.74 },
@@ -10,13 +10,13 @@ export const GLB_VM = {
   gun:    { pos: [0.27, -0.23, -0.50], rot: [0.04, -0.10, 0.00], scale: 0.60 },
 };
 
-// Положение кистей относительно базовой позы оружия в координатах камеры + поворот кисти.
+// Точки хвата в локальных координатах оружия, в метрах после масштабирования.
 const HANDS = {
-  file:   { r: [0.03, -0.05, 0.03, 0.30, -0.25, -0.25], l: [-0.24, -0.37, -0.05, -0.35, 0.35, 0.45] },
-  hammer: { r: [0.04, -0.10, 0.07, 0.18, -0.20, -0.30], l: [-0.19, -0.24, -0.02, -0.24, 0.32, 0.26] },
-  sword:  { r: [0.03, -0.08, 0.05, 0.22, -0.18, -0.28], l: [-0.17, -0.22, -0.05, -0.22, 0.32, 0.30] },
-  katana: { r: [0.03, -0.07, 0.05, 0.28, -0.18, -0.32], l: [-0.19, -0.20, -0.07, -0.24, 0.36, 0.30] },
-  gun:    { r: [0.03, -0.08, 0.06, 0.10, -0.15, -0.15], l: [-0.17, -0.16, -0.10, -0.28, 0.38, 0.22] },
+  file:   { r:[.025,-.11,.043], l:[-.35,-.52,.04] },
+  hammer: { r:[.033,.026,.043], l:[-.035,-.112,.045] },
+  sword:  { r:[.03,-.034,.044], l:[-.036,-.119,.043] },
+  katana: { r:[.031,.03,.044], l:[-.033,-.074,.042] },
+  gun:    { r:[.033,-.066,.072], l:[-.034,-.042,-.205] },
 };
 
 const _handMats = new Map();
@@ -26,7 +26,10 @@ function hmat(key, opts) {
   return m;
 }
 function addBox(parent, w, h, d, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const finger = w < .04;
+  const geo = finger ? new THREE.CapsuleGeometry(.5,.8,3,7) : new THREE.SphereGeometry(.5,12,8);
+  geo.scale(w, finger ? h/1.8 : h*1.06, d);
+  const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z); m.rotation.set(rx, ry, rz); parent.add(m); return m;
 }
 
@@ -36,33 +39,51 @@ function buildHand(side) {
   const skin = hmat('glove', { color: 0x5a4030, roughness: 0.78, metalness: 0.02 });
   const skinDark = hmat('gloveDark', { color: 0x38271d, roughness: 0.82, metalness: 0.02 });
   const cuff = hmat('cuff', { color: 0x6d6558, roughness: 0.48, metalness: 0.45 });
+  const piping = hmat('piping', {color:0xad8048, roughness:.52, metalness:.54});
   const s = side === 'r' ? 1 : -1;
   // ладонь
   addBox(g, 0.095, 0.105, 0.10, 0, 0, 0, skin);
-  // четыре пальца, обхватывающие рукоять (согнуты вперёд-вниз)
-  for (let i = 0; i < 4; i++) {
-    const fx = (i - 1.5) * 0.022 * s;
-    addBox(g, 0.019, 0.075, 0.032, fx, -0.025, -0.075, skin, -0.75, 0, 0.08 * s);
-    addBox(g, 0.018, 0.062, 0.03, fx, 0.01, -0.098, skinDark, -1.35, 0, 0.04 * s);
+  // Фаланги огибают рукоять с внешней стороны ладони.
+  for(let i=0;i<4;i++){
+    const y=.035-i*.023;
+    addBox(g,.023,.066,.026,.007*s,y,-.041,skin,Math.PI/2,.27*s,0);
+    addBox(g,.022,.064,.026,-.026*s,y,-.073,skinDark,0,0,Math.PI/2);
+    addBox(g,.021,.043,.023,-.053*s,y,-.054,skinDark,Math.PI/2,.22*s,0);
   }
-  // большой палец
-  addBox(g, 0.028, 0.07, 0.032, -0.062 * s, 0.012, -0.045, skin, -0.55, 0.35 * s, 0.35 * s);
-  addBox(g, 0.026, 0.055, 0.028, -0.074 * s, 0.04, -0.075, skinDark, -1.0, 0.25 * s, 0.2 * s);
+  addBox(g,.033,.081,.034,-.043*s,.034,-.032,skin,-1.2,.53*s,.38*s);
   // манжета и предплечье (уходят к камере вниз-назад)
   addBox(g, 0.11, 0.09, 0.075, 0, 0.0, 0.085, cuff, 0.1, 0, 0);
-  addBox(g, 0.105, 0.10, 0.36, 0, -0.075, 0.255, skinDark, 0.42, -0.12 * s, 0.10 * s);
+
   addBox(g, 0.12, 0.115, 0.11, 0, -0.025, 0.17, cuff, 0.32, 0, 0.06 * s);
+  for(let i=0;i<3;i++) {
+    addBox(g,.133,.125,.061,0,-.013-i*.017,.128+i*.044,i===1? piping:cuff,.36,0,0);
+  }
+  bakeStatic(g);
+  // Локоть остаётся за нижним краем экрана при любом угле замаха.
+  const arm=new THREE.Mesh(new THREE.CylinderGeometry(.076,.056,1,12),skinDark);
+  g.add(arm);
+  const wrist=new THREE.Vector3(0,-.013,.115);
+  const elbow=new THREE.Vector3(), axis=new THREE.Vector3(0,1,0);
+  const inv=new THREE.Matrix4();
+  g.userData.reach=()=>{
+    g.updateMatrix();
+    inv.multiplyMatrices(g.parent.matrix,g.matrix).invert();
+    elbow.set(s*.39,-.72,.035).applyMatrix4(inv);
+    arm.position.lerpVectors(wrist,elbow,.5);
+    elbow.sub(wrist);
+    arm.scale.y=elbow.length();
+    arm.quaternion.setFromUnitVectors(axis,elbow.normalize());
+  };
   return g;
 }
 
-function placeInContainer(group, pose, baseQ, invQ, camPos, camRot, side) {
-  const rel = new THREE.Vector3(camPos[0] - pose.pos[0], camPos[1] - pose.pos[1], camPos[2] - pose.pos[2]).applyQuaternion(invQ);
-  const qCam = new THREE.Quaternion().setFromEuler(new THREE.Euler(camRot[0], camRot[1], camRot[2]));
-  const qLocal = invQ.clone().multiply(qCam);
-  group.position.copy(rel);
-  group.quaternion.copy(qLocal);
-  group.userData.baseQ = qLocal.clone();
-  group.userData.side = side;
+// Сжимаем глубину только у рук и оружия. Сохраняем взаимное перекрытие
+// частей модели даже вплотную к стене, без второго прохода рендера.
+function nearDepth(shader) {
+  shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`
+    #include <project_vertex>
+    gl_Position.z = mix(-gl_Position.w, gl_Position.z, .35);
+  `);
 }
 
 export function createViewModel(id, glbWeapon = null) {
@@ -82,22 +103,32 @@ export function createViewModel(id, glbWeapon = null) {
     weapon.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; } });
     group.add(weapon);
   }
-  // Руки в пространстве камеры пересчитываются в локальные координаты контейнера.
-  const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(pose.rot[0], pose.rot[1], pose.rot[2]));
-  const invQ = baseQ.clone().invert();
   const hc = HANDS[id] || HANDS.file;
   const rHand = buildHand('r'), lHand = buildHand('l');
-  placeInContainer(rHand, pose, baseQ, invQ, [pose.pos[0] + hc.r[0], pose.pos[1] + hc.r[1], pose.pos[2] + hc.r[2]], hc.r.slice(3), 'r');
-  placeInContainer(lHand, pose, baseQ, invQ, [pose.pos[0] + hc.l[0], pose.pos[1] + hc.l[1], pose.pos[2] + hc.l[2]], hc.l.slice(3), 'l');
+  rHand.position.fromArray(hc.r);
+  lHand.position.fromArray(hc.l);
+  rHand.rotation.set(.26,-.32,-.13);
+  lHand.rotation.set(.37,.68,.26);
+  if(id==='gun')lHand.rotation.z=1.22;
   group.add(rHand, lHand);
+  group.traverse(o=>{
+    if(!o.isMesh)return;
+    for(const m of Array.isArray(o.material)?o.material:[o.material]){
+      m.onBeforeCompile=nearDepth;
+    }
+  });
   group.userData.hands = { r: rHand, l: lHand, rBase: rHand.quaternion.clone(), lBase: lHand.quaternion.clone() };
+  const q = new THREE.Quaternion(), e = new THREE.Euler();
   group.userData.animate = (t, bob, swinging) => {
     const h = group.userData.hands; if (!h) return;
     const flex = swinging ? 0.05 : 0;
-    const q = new THREE.Quaternion(), e = new THREE.Euler(Math.sin(t * 1.7 + 0.4) * 0.018 + flex, Math.sin(t * 1.3) * 0.012, Math.cos(t * 1.9) * 0.014 - flex * 0.5);
+    e.set(Math.sin(t * 1.7 + 0.4) * 0.018 + flex, Math.sin(t * 1.3) * 0.012, Math.cos(t * 1.9) * 0.014 - flex * 0.5);
     q.setFromEuler(e); h.r.quaternion.copy(h.rBase).multiply(q);
     e.set(Math.sin(t * 1.5 + 1.1) * 0.014 - flex, Math.sin(t * 1.2 + 0.5) * 0.015, Math.cos(t * 1.7 + 0.3) * 0.014 + flex);
     q.setFromEuler(e); h.l.quaternion.copy(h.lBase).multiply(q);
+    group.updateMatrix();
+    h.r.userData.reach();
+    h.l.userData.reach();
   };
   group.userData.dispose = () => {
     // Геометрия рук уникальна; материалы рук общие; геометрия GLB-оружия общая с AssetLib.
@@ -110,4 +141,39 @@ export function createViewModel(id, glbWeapon = null) {
     }
   };
   return group;
+}
+
+import { MOTION } from '../data/motion.js?v=062';
+import { PLAYER } from '../data/config.js?v=062';
+const rest=[0,0,0,0,0,0];
+const smooth=t=>t*t*(3-2*t);
+const mix=(a,b,t)=>a+(b-a)*t;
+
+export function animateWeapon(vm,p,time,dt,bob,filing,echo) {
+  const ud=vm.userData, clip=MOTION[ud.weaponId], pose=ud.pose;
+  const swinging=p.swingTimer>0;
+  let a=rest,b=rest,k=0;
+  if(swinging) {
+    const t=Math.max(0,1-p.swingTimer/p.swingDur);
+    const start=clip.contact*.56,end=clip.contact+.19;
+    if(t<start) { b=clip.draw;k=t/start; }
+    else if(t<clip.contact){a=clip.draw;b=clip.strike;k=(t-start)/(clip.contact-start);}
+    else if(t<end){a=clip.strike;b=clip.follow;k=(t-clip.contact)/(end-clip.contact);}
+    else {a=clip.follow;k=(t-end)/(1-end);}
+    k=smooth(k);
+  }
+  ud.lift=Math.max(0,(ud.lift??1)-dt*3.8);
+  const raise=smooth(ud.lift), dodge=Math.sin(Math.PI*Math.max(0,p.dodgeTimer)/PLAYER.dodgeTime);
+  const sway=p.sway||0, stride=p.stride||0;
+  const saw=filing && ud.weaponId==='file' ? 1:0;
+  const arm=echo>0?Math.sin(echo/.6*Math.PI):0;
+  vm.position.set(
+    pose.pos[0]+mix(a[0],b[0],k)+Math.cos(bob*.5)*stride*.034+sway-.16*saw,
+    pose.pos[1]+mix(a[1],b[1],k)+Math.sin(bob)*stride*.024+Math.sin(time*1.94)*.006-raise*.42-dodge*.13+arm*.14+.1*saw,
+    pose.pos[2]+mix(a[2],b[2],k)+raise*.15+dodge*.085+.096*saw*Math.sin(time*29));
+  vm.rotation.set(
+    pose.rot[0]+mix(a[3],b[3],k)-raise*.84-.87*saw+.03*Math.sin(time*1.63),
+    pose.rot[1]+mix(a[4],b[4],k)+sway*1.85+arm*.47,
+    pose.rot[2]+mix(a[5],b[5],k)-.51*dodge+.44*raise+.64*saw+.51*arm+.045*stride*Math.cos(bob*.5));
+  ud.animate(time,bob,swinging);
 }

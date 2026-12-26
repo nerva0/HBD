@@ -9,7 +9,7 @@ export const ZONE_LIGHTS = {
   throne: { lanternI: 15, lanternD: 19, torchI: 38, torchD: 34 },
 };
 
-export const APP_VERSION = '0.6.0-alpha.1';
+export const APP_VERSION = '0.6.0-alpha.2';
 export const ENEMY_CULL_RADIUS = 2.8; // запас на рывок, оружие и тень
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м

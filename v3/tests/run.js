@@ -1,26 +1,29 @@
-// Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=043';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=043';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=043';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=043';
+// Автотесты логики и интеграции HBD v3. Запуск: /tests.html (или tests/ci.mjs в CI).
+import * as THREE from '../vendor/three/three.module.min.js';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=062';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=062';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=062';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=043';
-import { generateZone } from '../src/world/map.js?v=043';
-import { Nav } from '../src/world/nav.js?v=043';
-import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=043';
-import { Input } from '../src/core/input.js?v=043';
-import { UI } from '../src/ui/ui.js?v=043';
+} from '../src/data/config.js?v=062';
+import { generateZone } from '../src/world/map.js?v=062';
+import { Solids } from '../src/world/solids.js?v=062';
+import { routeTo } from '../src/world/route.js?v=062';
+import { SPARK_LIMIT } from '../src/data/motion.js?v=062';
+import { Nav } from '../src/world/nav.js?v=062';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=062';
+import { Input } from '../src/core/input.js?v=062';
+import { UI } from '../src/ui/ui.js?v=062';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=043';
-import { Boss } from '../src/entities/boss.js?v=043';
-import { Enemy } from '../src/entities/enemies.js?v=043';
-import { assets } from '../src/world/assets.js?v=043';
-import { Game } from '../src/systems/game.js?v=043';
-import { SCENES } from '../src/data/scenes.js?v=043';
+} from '../src/systems/rules.js?v=062';
+import { Boss } from '../src/entities/boss.js?v=062';
+import { Enemy } from '../src/entities/enemies.js?v=062';
+import { assets } from '../src/world/assets.js?v=062';
+import { Game } from '../src/systems/game.js?v=062';
+import { SCENES } from '../src/data/scenes.js?v=062';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -688,6 +691,42 @@ try {
     nav.setBlocked(['2,0']);
     check('Съёмная преграда не скрывает модель', !nav.occluded(1.5,1.5,13.5,1.5,1));
   }
+  section('Коллизии, карта и анимация');
+  {
+    const zone={w:5,h:5,grid:new Uint8Array(25).fill(1),secretMask:new Uint8Array(25)};
+    const nav=new Nav(zone);
+    nav.solids=new Solids(zone);
+    nav.solids.add(7.5,7.5,1.4,3,true);
+    nav.solids.add(7.5,4.5,1,1);
+    const player={x:3,z:7.5}, body={...player};
+    nav.slide(body,9,1,PLAYER_RADIUS);
+    check('Скольжение без прохода сквозь колонну',body.x<6.8 && body.z>8.4);
+    check('Колонна закрывает обзор',!nav.lineOfSight(3,7.5,12,7.5));
+    check('Через низкую тумбу видно, пройти нельзя',nav.isWallAt(7.5,4.5) && nav.lineOfSight(3,4.5,12,4.5));
+    const game={zone,nav,player,run:{flags:{discovered:[]}}};
+    const path=routeTo(game,{x:12,z:7.5});
+    check('Маршрут огибает колонну',path?.length>16 && path.every(p=>!nav.isWallAt(p.x,p.z,PLAYER_RADIUS)));
+    nav.setBlocked(['2,0','2,1','2,2','2,3','2,4']);
+    check('Маршрут не пересекает преграду',!routeTo(game,{x:12,z:7.5}));
+  }
+  {
+    const g=makeTestGame();
+    g.startNewGame('motion');
+    g.run.weapon='file';
+    let hits=0;
+    g.resolveMelee=()=>hits++;
+    g.playerAttack();
+    check('Замах начинается без урона',!hits && g.player.pendingStrike?.id==='file');
+    for(let i=0;i<9;i++)g.stepSim(1/60);
+    check('Контакт наносит удар',hits===1 && !g.player.pendingStrike);
+    for(let i=0;i<25;i++)g.stepSim(1/60);
+    check('Удар не повторяется при возврате руки',hits===1);
+    g.fx.burst(new THREE.Vector3(),0xffcc88,SPARK_LIMIT*2);
+    g.fx.update(.01);
+    check('Количество искр ограничено',g.fx.sparks.count===SPARK_LIMIT);
+    g.fx.update(1);
+    check('Искры возвращаются в пул',g.fx.sparks.count===0);
+  }
   section('Последний звон · маршрут, взаимодействия, бой, сохранения');
   {
     const g = makeTestGame();
@@ -944,6 +983,7 @@ try {
     shadow: ['Idle', 'Move', 'Reach'],
     hound: ['Idle', 'Move', 'Run', 'Crouch', 'Lunge', 'Recover'],
     guard: ['Idle', 'Walk', 'Slash', 'Block'],
+    warden: ['Idle', 'Walk', 'Slash', 'Block'],
   };
   for (const [name, clips] of Object.entries(_reqClips)) {
     const g = assets.gltfs[name];
@@ -1586,7 +1626,7 @@ section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, д�
         playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
 
       // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
-      const { AudioSys } = await import('../src/systems/audio.js?v=043');
+      const { AudioSys } = await import('../src/systems/audio.js?v=062');
       const a = new AudioSys();
       a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
       a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;
