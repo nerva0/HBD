@@ -152,8 +152,9 @@ export class Enemy {
       }
     }
     if (!this.model) this.model = buildEnemyModel(type);
-    this.model.position.set(this.x, 0, this.z);
-    this.prevX = this.x; this.prevZ = this.z; this.prevFacing = this.facing;
+    this.groundY = Number.isFinite(spawn.y) ? spawn.y : 0;
+    this.model.position.set(this.x, this.groundY, this.z);
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.groundY; this.prevFacing = this.facing;
     this.heardCooldown = 0;
   }
 
@@ -294,8 +295,15 @@ export class Enemy {
     return this.moveToward(tx, tz, speed, dt, ctx, stopDist);
   }
 
+  _syncGround(ctx) {
+    if (ctx && ctx.nav && typeof ctx.nav.heightAt === 'function') {
+      this.groundY = ctx.nav.heightAt(this.x, this.z);
+    }
+  }
+
   update(dt, ctx) {
     if (!this.alive) return;
+    this._syncGround(ctx);
     if (this.blockTimer > 0) this.blockTimer -= dt;
     if (this.mixer) { this._syncClip(); this.mixer.update(dt); }
     const cfg = this.cfg;
@@ -329,7 +337,7 @@ export class Enemy {
         ctx.audio.enemyAlert(this.type, { x: this.x, z: this.z });
       } else {
         // лёгкое покачивание дома
-        this.model.position.y = Math.sin(this.animT * 1.3) * 0.015;
+        this.model.position.set(this.x, this.groundY + Math.sin(this.animT * 1.3) * 0.015, this.z);
         return;
       }
     }
@@ -339,7 +347,8 @@ export class Enemy {
       this.safeTimer += dt;
       if (this.safeTimer > 1.2) {
         this.aggro = false; this.state = 'idle'; this.path = [];
-        this.model.position.set(this.x, 0, this.z);
+        this._syncGround(ctx);
+        this.model.position.set(this.x, this.groundY, this.z);
         return;
       }
       return;
@@ -366,7 +375,8 @@ export class Enemy {
     } else {
       this._updateGuard(dt, ctx, player, dist, los, target);
     }
-    this.model.position.set(this.x, 0, this.z);
+    this._syncGround(ctx);
+    this.model.position.set(this.x, this.groundY, this.z);
     this.model.rotation.y = this.facing;
   }
 

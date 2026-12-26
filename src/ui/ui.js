@@ -470,8 +470,15 @@ export class UI {
     ctx.fillRect(0, 0, w, h);
     for (let y = 0; y < zone.h; y++) {
       for (let x = 0; x < zone.w; x++) {
-        if (zone.grid[y * zone.w + x] !== 1) continue;
-        ctx.fillStyle = '#2a221a';
+        const i = y * zone.w + x;
+        if (zone.grid[i] !== 1) continue;
+        if (zone.secretMask && zone.secretMask[i]) {
+          const si = zone.cellSecret ? zone.cellSecret[i] : -1;
+          const sr = si >= 0 && zone.secretRooms ? zone.secretRooms[si] : null;
+          const known = sr && run && run.flags && run.flags.discovered && run.flags.discovered.includes(sr.id);
+          if (!known) continue;
+          ctx.fillStyle = '#3a3026';
+        } else ctx.fillStyle = '#2a221a';
         ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
       }
     }

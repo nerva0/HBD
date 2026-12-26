@@ -28,6 +28,24 @@ function sharedBasic(key, opts) {
   return m;
 }
 
+// Высота пола в точке (дублирует Nav.heightAt для сборки декора без экземпляра Nav).
+function heightAtWorld(zone, x, z) {
+  if (!zone || !zone.floorY) {
+    return (zone && zone !== null) ? 0 : 0;
+  }
+  const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
+  if (cx < 0 || cy < 0 || cx >= zone.w || cy >= zone.h) return 0;
+  const i = cy * zone.w + cx;
+  let y = zone.floorY[i] || 0;
+  if (zone.grid[i] !== 1) return y;
+  const gx = zone.gradX ? (zone.gradX[i] || 0) : 0;
+  const gz = zone.gradZ ? (zone.gradZ[i] || 0) : 0;
+  if (gx || gz) {
+    y += gx * (x - (cx * CELL + CELL / 2)) + gz * (z - (cy * CELL + CELL / 2));
+  }
+  return y;
+}
+
 function makeGlowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const ctx = c.getContext('2d');
@@ -164,6 +182,7 @@ export class WorldView {
     this.glows = [];
     this.glowMesh = null;
     this.beamMats = null;
+    this.staticLights = [];
   }
 
   setSceneMood(palKey) {
@@ -234,34 +253,82 @@ export class WorldView {
     }
     const dummy = new THREE.Object3D();
     const planeGeo = new THREE.PlaneGeometry(CELL, CELL);
-    const boxGeo = new THREE.BoxGeometry(CELL, WALL_H, CELL);
-
-    const makeInst = (geo, mat, cells, fn) => {
-      const im = new THREE.InstancedMesh(geo, mat, cells.length);
-      cells.forEach(([x, y], i) => {
-        fn(dummy, x, y);
+    const unitCube = new THREE.BoxGeometry(1, 1, 1);
+    const makeInst = (geo, mat, list, fn, grounded = false) => {
+      if (!list.length) return null;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((item, i) => {
+        fn(dummy, item, i);
         dummy.updateMatrix();
         im.setMatrixAt(i, dummy.matrix);
       });
       im.instanceMatrix.needsUpdate = true;
       im.frustumCulled = false;
+      if (mat && mat.isMeshStandardMaterial) im.receiveShadow = true;
       root.add(im);
       return im;
     };
-    makeInst(planeGeo, floorMat, floorCells, (d, x, y) => {
-      d.position.set(x * CELL + CELL / 2, 0, y * CELL + CELL / 2);
-      d.rotation.set(-Math.PI / 2, 0, 0);
-      d.scale.set(1, 1, 1);
+    // Полы: плоские плиты + ступени-рампы в коридорах перепада высот.
+    const flatFloors = [];
+    const stepTransforms = [];
+    for (const [x, y] of floorCells) {
+      const i = y * w + x;
+      const gx = zone.gradX ? zone.gradX[i] : 0, gz = zone.gradZ ? zone.gradZ[i] : 0;
+      if (Math.abs(gx) + Math.abs(gz) < 0.01) { flatFloors.push([x, y]); continue; }
+      const cx = x * CELL + CELL / 2, cz = y * CELL + CELL / 2;
+      const N = 5, st = CELL / N;
+      const alongX = Math.abs(gx) >= Math.abs(gz);
+      const slope = alongX ? gx : gz;
+      const baseY = zone.floorY[i] - Math.abs(slope) * CELL / 2 - 0.65;
+      for (let k = 0; k < N; k++) {
+        const off = -CELL / 2 + (k + 0.5) * st;
+        const px = alongX ? cx + off : cx, pz = alongX ? cz : cz + off;
+        const top = heightAtWorld(zone, px, pz) + slope * (alongX ? 1 : 1) * (st / 2) * Math.sign(slope || 1);
+        const hgt = Math.max(0.25, top + 0.34 - baseY);
+        const m = new THREE.Matrix4().compose(
+          new THREE.Vector3(px, baseY + hgt / 2, pz),
+          new THREE.Quaternion(),
+          new THREE.Vector3(alongX ? st + 0.03 : CELL, hgt, alongX ? CELL : st + 0.03),
+        );
+        stepTransforms.push(m);
+      }
+    }
+    makeInst(unitCube, floorMat, flatFloors, (d, [x, y]) => {
+      const i = y * w + x;
+      d.rotation.set(0, 0, 0);
+      d.position.set(x * CELL + CELL / 2, (zone.floorY[i] || 0) - 0.17, y * CELL + CELL / 2);
+      d.scale.set(CELL, 0.34, CELL);
     });
-    makeInst(planeGeo, ceilMat, ceilCells, (d, x, y) => {
-      d.position.set(x * CELL + CELL / 2, WALL_H, y * CELL + CELL / 2);
+    if (stepTransforms.length) {
+      const im = new THREE.InstancedMesh(unitCube, floorMat, stepTransforms.length);
+      stepTransforms.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; im.receiveShadow = true;
+      root.add(im);
+    }
+    makeInst(planeGeo, ceilMat, ceilCells, (d, [x, y]) => {
+      const i = y * w + x;
+      d.position.set(x * CELL + CELL / 2, (zone.ceilY && zone.ceilY[i]) || WALL_H, y * CELL + CELL / 2);
       d.rotation.set(Math.PI / 2, 0, 0);
       d.scale.set(1, 1, 1);
     });
-    makeInst(boxGeo, wallMat, wallCells, (d, x, y) => {
-      d.position.set(x * CELL + CELL / 2, WALL_H / 2, y * CELL + CELL / 2);
+    const walls = [];
+    for (const [x, y] of wallCells) {
+      let top = -Infinity, bot = Infinity;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (!isFloor(nx, ny)) continue;
+        const ni = ny * w + nx;
+        top = Math.max(top, (zone.ceilY && zone.ceilY[ni]) || WALL_H);
+        bot = Math.min(bot, zone.floorY ? zone.floorY[ni] : 0);
+      }
+      if (!Number.isFinite(top)) { top = WALL_H; bot = 0; }
+      walls.push([x, y, top, bot - 0.65]);
+    }
+    makeInst(unitCube, wallMat, walls, (d, [x, y, top, base]) => {
+      const hgt = Math.max(0.6, top - base);
       d.rotation.set(0, 0, 0);
-      d.scale.set(1, 1, 1);
+      d.position.set(x * CELL + CELL / 2, base + hgt / 2, y * CELL + CELL / 2);
+      d.scale.set(CELL, hgt, CELL);
     });
 
     // ---- факелы ----
@@ -290,39 +357,22 @@ export class WorldView {
     root.add(flameInst); root.add(handleInst);
     this.flameInst = flameInst;
 
-    // ---- декор тронного зала: колонны и ковёр ----
-    if (palKey === 'throne') {
-      const colGeo = new THREE.BoxGeometry(0.85, WALL_H, 0.85);
-      const colMat = sharedLambert('throne:col', { color: 0x7a5f4e });
-      const colPos = [[5, 7], [5, 11], [5, 15], [18, 7], [18, 11], [18, 15], [9, 5], [15, 5]];
-      const cols = new THREE.InstancedMesh(colGeo, colMat, colPos.length);
-      colPos.forEach(([cx, cy], i) => {
-        dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
-        dummy.position.set(cx * CELL + CELL / 2, WALL_H / 2, cy * CELL + CELL / 2);
-        dummy.updateMatrix(); cols.setMatrixAt(i, dummy.matrix);
-      });
-      cols.instanceMatrix.needsUpdate = true; cols.frustumCulled = false;
-      root.add(cols);
-      const capMat = sharedLambert('throne:cap', { color: 0x9a7a4a });
-      const capGeo = new THREE.BoxGeometry(1.15, 0.22, 1.15);
-      const caps = new THREE.InstancedMesh(capGeo, capMat, colPos.length * 2);
-      colPos.forEach(([cx, cy], i) => {
-        for (let k = 0; k < 2; k++) {
-          dummy.position.set(cx * CELL + CELL / 2, k === 0 ? 0.14 : WALL_H - 0.12, cy * CELL + CELL / 2);
-          dummy.updateMatrix(); caps.setMatrixAt(i * 2 + k, dummy.matrix);
-        }
-      });
-      caps.instanceMatrix.needsUpdate = true; caps.frustumCulled = false;
-      root.add(caps);
-      const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 32.4), sharedStd('throne:carpet', { color: 0x3c1010, roughness: 0.96 }));
+    // ---- ковёр тронного зала (ведёт от входа к трону и печати) ----
+    if (palKey === 'throne' && zone.roomById.throne) {
+      const tr = zone.roomById.throne;
+      const tx = (tr.x + tr.w / 2) * CELL;
+      const z1 = (tr.y + 1.2) * CELL, z2 = (tr.y + tr.h - 0.8) * CELL;
+      const len = Math.max(8, z2 - z1), zc = (z1 + z2) / 2, gy = (tr.elev || 0);
+      const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.8, len), sharedStd('throne:carpet', { color: 0x3c1010, roughness: 0.96 }));
       carpet.rotation.x = -Math.PI / 2;
-      carpet.position.set(12.5 * CELL, 0.02, 33.0);
+      carpet.position.set(tx, gy + 0.02, zc);
+      carpet.receiveShadow = true;
       root.add(carpet);
       const trimMat = sharedBasic('throne:trim', { color: 0x8f6f36 });
       for (const sx of [-1, 1]) {
-        const trim = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 32.4), trimMat);
+        const trim = new THREE.Mesh(new THREE.PlaneGeometry(0.1, len), trimMat);
         trim.rotation.x = -Math.PI / 2;
-        trim.position.set(12.5 * CELL + sx * 1.24, 0.03, 33.0);
+        trim.position.set(tx + sx * 1.32, gy + 0.03, zc);
         root.add(trim);
       }
     }
@@ -330,24 +380,24 @@ export class WorldView {
     // ---- сундуки ----
     for (const ch of zone.content.chests) {
       const m = createChestModel(0x52311a, pal.torch ? 0xd4a442 : 0xd4a442);
-      m.group.position.set(ch.x, 0, ch.z);
+      m.group.position.set(ch.x, ch.y || 0, ch.z);
       m.group.rotation.y = (ch.cx * 1.7 + ch.cy) % 0.5 - 0.25;
       root.add(m.group);
-      this.chests.set(ch.id, { ...m, open: false, anim: 0, x: ch.x, z: ch.z, data: ch });
+      this.chests.set(ch.id, { ...m, open: false, anim: 0, x: ch.x, y: ch.y || 0, z: ch.z, data: ch });
     }
 
     // ---- алтари ----
     for (const a of zone.content.altars) {
       const g = createAltarModel();
-      g.position.set(a.x, 0, a.z);
+      g.position.set(a.x, a.y || 0, a.z);
       root.add(g);
-      this.altars.set(a.id, { group: g, x: a.x, z: a.z, data: a, orb: g.userData.orb, ring: g.userData.ring });
+      this.altars.set(a.id, { group: g, x: a.x, y: a.y || 0, z: a.z, data: a, orb: g.userData.orb, ring: g.userData.ring });
     }
 
     // ---- статуи ----
     for (const s of zone.content.statues) {
       const g = createStatueModel(s.spirit);
-      g.position.set(s.x, 0, s.z);
+      g.position.set(s.x, s.y || 0, s.z);
       if (s.room === 'throne') g.scale.setScalar(0.85);
       root.add(g);
       this.statues.set(s.id, { group: g, active: false, data: s });
@@ -357,10 +407,11 @@ export class WorldView {
     // ---- находки ----
     for (const p of zone.content.pickups) {
       const g = createPickupModel(p.kind, p.ref);
-      g.position.set(p.x, 0, p.z);
+      const baseY = p.y || 0;
+      g.position.set(p.x, baseY, p.z);
       g.rotation.y = (p.cx * 0.9 + p.cy * 0.4) % Math.PI;
       root.add(g);
-      const item = { group: g, kind: p.kind, ref: p.ref, x: p.x, z: p.z, data: p, baseY: 0, phase: (p.cx + p.cy) * 0.7 };
+      const item = { group: g, kind: p.kind, ref: p.ref, x: p.x, z: p.z, data: p, baseY, phase: (p.cx + p.cy) * 0.7 };
       this.pickups.set(p.id, item);
       this.animated.push(item);
     }
@@ -370,7 +421,7 @@ export class WorldView {
     const addExit = (ex, isBack) => {
       if (!ex) return;
       const g = createExitModel(isBack ? 0xffd28a : 0x9fd8ff, isBack ? 0xffe6b0 : 0xa8ddff);
-      g.position.set(ex.x, 0, ex.z);
+      g.position.set(ex.x, ex.y || 0, ex.z);
       g.rotation.y = Math.atan2(zone.content.spawn.x - ex.x, zone.content.spawn.z - ex.z);
       root.add(g);
       this.exitGroups.push(g);
@@ -381,7 +432,7 @@ export class WorldView {
     // ---- барьеры ----
     for (const b of zone.content.barriers) {
       const g = createBarrierModel(b.type);
-      g.position.set(b.x, 0, b.z);
+      g.position.set(b.x, b.y || 0, b.z);
       g.rotation.y = Math.PI / 2;
       root.add(g);
       this.barriers.set(b.id, { group: g, data: b, removed: false });
@@ -392,9 +443,9 @@ export class WorldView {
     if (zone.content.cache) {
       const c = zone.content.cache;
       const g = createCacheModel();
-      g.position.set(c.x, 0, c.z);
+      g.position.set(c.x, c.y || 0, c.z);
       root.add(g);
-      this.cache = { group: g, data: c, ud: g.userData };
+      this.cache = { group: g, data: c, ud: g.userData, baseY: c.y || 0 };
       this.setCacheState('locked');
     }
 
@@ -403,15 +454,17 @@ export class WorldView {
     for (const pr of zone.content.props) {
       if (pr.type === 'throne') {
         const g = createThroneModel();
-        g.position.set(pr.x, 0, pr.z);
+        g.position.set(pr.x, pr.y || 0, pr.z);
         root.add(g);
+        this.throne = { group: g, x: pr.x, y: pr.y || 0, z: pr.z };
       } else if (pr.type === 'seal') {
         const g = createSealModel();
-        g.position.set(pr.x, 0, pr.z);
+        g.position.set(pr.x, pr.y || 0, pr.z);
         root.add(g);
-        this.seal = { group: g, x: pr.x, z: pr.z, ud: g.userData };
+        this.seal = { group: g, x: pr.x, y: pr.y || 0, z: pr.z, ud: g.userData };
       }
     }
+    this._buildArchitecture(zone, palKey, pal);
     this._buildDecor(zone, palKey, pal);
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
@@ -419,13 +472,14 @@ export class WorldView {
     this.updateTorchPool(zone.content.spawn.x, zone.content.spawn.z, true);
   }
 
-  // Вспомогательный инстансинг для декора.
-  _inst(geo, material, list) {
+  // Вспомогательный инстансинг для декора (grounded=true — координата y отсчитывается от пола клетки).
+  _inst(geo, material, list, grounded = true) {
     if (!list || !list.length) return null;
     const im = new THREE.InstancedMesh(geo, material, list.length);
     const d = new THREE.Object3D();
     list.forEach((t, i) => {
-      d.position.set(t.x, t.y || 0, t.z);
+      const gy = grounded && this.zone ? heightAtWorld(this.zone, t.x, t.z) : 0;
+      d.position.set(t.x, (t.y || 0) + gy, t.z);
       d.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
       d.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
       d.updateMatrix();
@@ -433,6 +487,7 @@ export class WorldView {
     });
     im.instanceMatrix.needsUpdate = true;
     im.frustumCulled = false;
+    if (material && material.isMeshStandardMaterial) { im.castShadow = false; im.receiveShadow = true; }
     this.root.add(im);
     return im;
   }
@@ -474,6 +529,263 @@ export class WorldView {
     return { spots, rng: new Rng(hashSeed(seedStr)) };
   }
 
+  // Архитектура 0.5.0: нервюрные своды, колонны, арки, ниши, лаборатория, трон/роза, решётки.
+  _buildArchitecture(zone, palKey, pal) {
+    const cube = new THREE.BoxGeometry(1, 1, 1);
+    const colMat = sharedStd('arch:col:' + palKey, { color: palKey === 'catacombs' ? 0x5b7890 : palKey === 'ruins' ? 0x63705a : 0x756a5c, roughness: 0.88 });
+    const ribMat = sharedStd('arch:rib:' + palKey, { color: palKey === 'catacombs' ? 0x6f9ab5 : palKey === 'ruins' ? 0x4e5d48 : 0x4a4036, roughness: 0.82 });
+    const darkMat = sharedStd('arch:dark', { color: 0x14110f, roughness: 0.98 });
+    const ironMat = sharedStd('arch:iron', { color: 0x4a4642, metalness: 0.75, roughness: 0.5 });
+    const goldMat = sharedStd('arch:gold', { color: 0xc1933e, metalness: 0.8, roughness: 0.4 });
+    const woodMat = sharedStd('arch:wood', { color: 0x4b3320, roughness: 0.9 });
+    const glassMat = sharedStd('arch:glass', { color: 0x7acfe6, emissive: 0x1b5a70, emissiveIntensity: 1.15, transparent: true, opacity: 0.48, roughness: 0.16, metalness: 0.05 });
+    const cols = [], bases = [], caps = [], ribs = [], ridge = [], dark = [], iron = [], wood = [], gold = [], glowSpots = [];
+    const addBeamXY = (x1, y1, x2, y2, z, thick = 0.22, depth = 0.26) => {
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+      if (len < 0.05) return;
+      ribs.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, z, sx: len, sy: thick, sz: depth, rz: Math.atan2(dy, dx) });
+    };
+    const addBeamZY = (x, y1, z1, y2, z2, thick = 0.22, depth = 0.26) => {
+      const dz = z2 - z1, dy = y2 - y1, len = Math.hypot(dz, dy);
+      if (len < 0.05) return;
+      ribs.push({ x, y: (y1 + y2) / 2, z: (z1 + z2) / 2, sx: depth, sy: thick, sz: len, rx: -Math.atan2(dy, dz) });
+    };
+    const occupancy = new Set();
+    const c = zone.content;
+    for (const o of [c.spawn, c.exit, c.backExit, ...c.pickups, ...c.chests, ...c.altars, ...c.statues, c.cache, ...c.props, ...c.barriers, ...c.enemies]) {
+      if (o && o.cx != null) occupancy.add(`${o.cx},${o.cy}`);
+    }
+    const roomY = (r) => (Number.isFinite(r.elev) ? r.elev : 0);
+    const freeCellsInRoom = (r, n, margin = 1, skip = null) => {
+      const out = [];
+      const cells = [];
+      for (let y = r.y + margin; y < r.y + r.h - margin; y++) {
+        for (let x = r.x + margin; x < r.x + r.w - margin; x++) {
+          if (zone.grid[y * zone.w + x] !== 1) continue;
+          if (occupancy.has(`${x},${y}`)) continue;
+          if (skip && skip.has(`${x},${y}`)) continue;
+          cells.push([x, y]);
+        }
+      }
+      cells.sort((a, b) => (a[1] - r.y) - (b[1] - r.y) || (a[0] - r.x) - (b[0] - r.x));
+      for (const [x, y] of cells) {
+        if (out.length >= n) break;
+        // не ставим крупный объект вплотную к центру комнаты (там проход/бой)
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        if (Math.abs(x - cx) < 1.2 && Math.abs(y - cy) < 1.2) continue;
+        out.push({ x, y, wx: x * CELL + CELL / 2, wz: y * CELL + CELL / 2, wy: roomY(r) });
+        occupancy.add(`${x},${y}`);
+      }
+      return out;
+    };
+
+    // 1. Нервюрные своды и колонны в высоких залах
+    for (const r of zone.rooms) {
+      if (!r.vault || r.isSecret) continue;
+      const elev = roomY(r), ceilAbs = elev + (r.ceil || WALL_H);
+      const spring = Math.max(elev + 2.4, ceilAbs - Math.min(2.8, (r.vault || 1.2) + 0.7));
+      const alongZ = r.h >= r.w;
+      const xL = r.x * CELL + 0.72, xR = (r.x + r.w) * CELL - 0.72;
+      const zN = r.y * CELL + 0.72, zS = (r.y + r.h) * CELL - 0.72;
+      const xC = (r.x + r.w / 2) * CELL, zC = (r.y + r.h / 2) * CELL;
+      const step = (r.id === 'throne' || r.id === 'spirits') ? 2 : 2;
+      if (alongZ) {
+        for (let cy = r.y + 1.2; cy <= r.y + r.h - 0.8; cy += step) {
+          const z = cy * CELL;
+          for (const x of [xL, xR]) {
+            cols.push({ x, y: (elev + spring) / 2, z, sx: 0.58, sy: spring - elev, sz: 0.58 });
+            bases.push({ x, y: elev + 0.3, z, sx: 0.9, sy: 0.6, sz: 0.9 });
+            caps.push({ x, y: spring - 0.22, z, sx: 0.92, sy: 0.38, sz: 0.92 });
+          }
+          addBeamXY(xL + 0.2, spring, xC, ceilAbs - 0.18, z, 0.24, 0.28);
+          addBeamXY(xR - 0.2, spring, xC, ceilAbs - 0.18, z, 0.24, 0.28);
+          addBeamXY(xC - 0.05, ceilAbs - 0.18, xC + 0.05, ceilAbs - 0.18, z);
+        }
+        ridge.push({ x: xC, y: ceilAbs - 0.16, z: (r.y * CELL + (r.y + r.h) * CELL) / 2, sx: 0.26, sy: 0.24, sz: r.h * CELL - 1.2 });
+      } else {
+        for (let cx = r.x + 1.2; cx <= r.x + r.w - 0.8; cx += step) {
+          const x = cx * CELL;
+          for (const z of [zN, zS]) {
+            cols.push({ x, y: (elev + spring) / 2, z, sx: 0.58, sy: spring - elev, sz: 0.58 });
+            bases.push({ x, y: elev + 0.3, z, sx: 0.9, sy: 0.6, sz: 0.9 });
+            caps.push({ x, y: spring - 0.22, z, sx: 0.92, sy: 0.38, sz: 0.92 });
+          }
+          addBeamZY(x, spring, zN + 0.2, ceilAbs - 0.18, zC, 0.24, 0.28);
+          addBeamZY(x, spring, zS - 0.2, ceilAbs - 0.18, zC, 0.24, 0.28);
+        }
+        ridge.push({ x: (r.x * CELL + (r.x + r.w) * CELL) / 2, y: ceilAbs - 0.16, z: zC, sx: r.w * CELL - 1.2, sy: 0.24, sz: 0.26 });
+      }
+    }
+
+    // 2. Тронный зал: стрельчатая арка за троном, роза-окно, контровой свет
+    if (palKey === 'throne' && zone.roomById.throne) {
+      const r = zone.roomById.throne;
+      const elev = roomY(r);
+      const tr = c.props.find((p) => p.type === 'throne');
+      const tx = tr ? tr.x : (r.x + r.w / 2) * CELL;
+      const zWall = r.y * CELL + 0.25;
+      const top = elev + 8.6;
+      for (const sx of [-1, 1]) {
+        cols.push({ x: tx + sx * 3.4, y: elev + 3.5, z: zWall + 0.2, sx: 0.7, sy: 7.0, sz: 0.7 });
+        bases.push({ x: tx + sx * 3.4, y: elev + 0.35, z: zWall + 0.2, sx: 1.0, sy: 0.7, sz: 1.0 });
+        gold.push({ x: tx + sx * 3.4, y: elev + 7.05, z: zWall + 0.2, sx: 0.95, sy: 0.32, sz: 0.95 });
+        addBeamXY(tx + sx * 3.4, elev + 7.1, tx, top + 1.9, zWall + 0.2, 0.34, 0.42);
+      }
+      // роза-окно (тёмно-багровое свечение за алтарём)
+      const rose = new THREE.Mesh(new THREE.CircleGeometry(2.2, 24), sharedBasic('arch:rose', { color: 0xff5a2a, transparent: true, opacity: 0.62, side: THREE.DoubleSide }));
+      rose.position.set(tx, elev + 9.3, zWall + 0.55);
+      this.root.add(rose);
+      const roseRing = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.13, 6, 24), goldMat);
+      roseRing.position.set(tx, elev + 9.3, zWall + 0.58);
+      this.root.add(roseRing);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        gold.push({ x: tx + Math.cos(a) * 1.1, y: elev + 9.3 + Math.sin(a) * 1.1, z: zWall + 0.64, sx: 0.08, sy: 2.1, sz: 0.09, rz: a + Math.PI / 2 });
+      }
+      const light = new THREE.PointLight(0xff6a3a, 20, 22, 1.25);
+      light.position.set(tx, elev + 8.2, zWall + 2.4);
+      this.staticLights.push(light); this.scene.add(light);
+      this.glows.push({ x: tx, y: elev + 9.2, z: zWall + 0.8, size: 5.5, color: 0xff6a3a, opacity: 0.38, phase: 0.4, speed: 2.2 });
+    }
+
+    // 3. Зал духов: ниши четырёх статуй с цветным светом
+    if (palKey === 'ruins' && zone.roomById.spirits) {
+      const r = zone.roomById.spirits;
+      const cx = (r.x + r.w / 2) * CELL, cz = (r.y + r.h / 2) * CELL;
+      const colors = { kon: 0xff8a4a, loshad: 0x8fe6a0, medved: 0xff5a3a, sobaka: 0xb08aff };
+      let si = 0;
+      for (const s of c.statues) {
+        const vx0 = s.x - cx, vz0 = s.z - cz;
+        const l = Math.hypot(vx0, vz0) || 1;
+        let vx = vx0 / l, vz = vz0 / l;
+        // ниша позади статуи (ближе к внешней стене), не выходя за комнату
+        let nx = s.x + vx * 1.25, nz = s.z + vz * 1.25;
+        nx = Math.max(r.x * CELL + 0.8, Math.min((r.x + r.w) * CELL - 0.8, nx));
+        nz = Math.max(r.y * CELL + 0.8, Math.min((r.y + r.h) * CELL - 0.8, nz));
+        const ry = Math.atan2(vx, vz);
+        dark.push({ x: nx, y: (s.y || 0) + 2.2, z: nz, sx: 2.6, sy: 4.0, sz: 0.22, ry });
+        for (const sg of [-1, 1]) {
+          const px = nx + vz * sg * 1.35, pz = nz - vx * sg * 1.35;
+          cols.push({ x: px, y: (s.y || 0) + 2.25, z: pz, sx: 0.32, sy: 4.3, sz: 0.32, ry });
+          gold.push({ x: px, y: (s.y || 0) + 4.42, z: pz, sx: 0.48, sy: 0.24, sz: 0.48, ry });
+        }
+        const color = colors[s.spirit] || 0xffc27a;
+        this.glows.push({ x: nx - vx * 0.2, y: (s.y || 0) + 2.6, z: nz - vz * 0.2, size: 2.3, color, opacity: 0.44, phase: si * 1.4, speed: 2.8 + si * 0.4 });
+        // стрельчатая арка над нишей
+        const archY = (s.y || 0) + 4.45;
+        const apexY = archY + 1.05;
+        const p1x = nx - vz * 1.35, p1z = nz + vx * 1.35;
+        const p2x = nx + vz * 1.35, p2z = nz - vx * 1.35;
+        // для простоты — наклонные блоки в локальной плоскости ниши
+        for (const sg of [-1, 1]) {
+          const bx = nx + vz * sg * 0.68, bz = nz - vx * sg * 0.68;
+          const len = Math.hypot(1.35, apexY - archY);
+          const ang = Math.atan2(apexY - archY, 1.35) * (sg < 0 ? -1 : 1);
+          ribs.push({ x: bx, y: (archY + apexY) / 2, z: bz, sx: len, sy: 0.2, sz: 0.26, ry, rz: ang });
+        }
+        si++;
+      }
+      // лёгкий холодный контровой свет в зале духов
+      const l = new THREE.PointLight(0x9fd0ff, 10, 20, 1.3);
+      l.position.set(cx, (r.elev || 0) + 6.2, cz);
+      this.staticLights.push(l); this.scene.add(l);
+    }
+
+    // 4. Лаборатория в катакомбах: чаны с зельем, столы, трубы
+    if (zone.roomById.lab) {
+      const r = zone.roomById.lab;
+      const spots = freeCellsInRoom(r, 3, 1);
+      for (const sp of spots) {
+        const g = new THREE.Group();
+        const gy = heightAtWorld(zone, sp.wx, sp.wz);
+        g.position.set(sp.wx, gy, sp.wz);
+        const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.62, 1.9, 10, 1, true), glassMat);
+        glass.position.y = 1.15;
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.26, 10), ironMat);
+        base.position.y = 0.13;
+        const topR = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.16, 10), ironMat);
+        topR.position.y = 2.18;
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 1.55, 8), sharedBasic('arch:vial', { color: 0x8fe6ff }));
+        core.position.y = 1.15;
+        g.add(base, glass, core, topR);
+        this.root.add(g);
+        this.glows.push({ x: sp.wx, y: gy + 1.35, z: sp.wz, size: 1.5, color: 0x6fdcff, opacity: 0.4, phase: sp.x * 0.7, speed: 3.4 });
+        // медная труба к потолку
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, Math.max(1.2, (r.ceil || 4) - 2.3), 6), ironMat);
+        pipe.position.set(sp.wx + 0.42, gy + 2.45 + Math.max(1.2, (r.ceil || 4) - 2.3) / 2, sp.wz);
+        this.root.add(pipe);
+      }
+      const free = freeCellsInRoom(r, 1, 2);
+      if (free.length) {
+        const sp = free[0];
+        wood.push({ x: sp.wx, y: heightAtWorld(zone, sp.wx, sp.wz) + 0.85, z: sp.wz, sx: 2.2, sy: 0.14, sz: 0.9 });
+        for (const sx of [-0.9, 0.9]) for (const sz of [-0.32, 0.32]) {
+          wood.push({ x: sp.wx + sx, y: heightAtWorld(zone, sp.wx, sp.wz) + 0.42, z: sp.wz + sz, sx: 0.12, sy: 0.84, sz: 0.12 });
+        }
+      }
+    }
+
+    // 5. Темница: стол/post охраны, оружейная стойка, решётки камер
+    if (palKey === 'dungeon') {
+      if (zone.roomById.guard) {
+        const r = zone.roomById.guard;
+        const free = freeCellsInRoom(r, 2, 2, new Set(['16,11']));
+        if (free[0]) {
+          const sp = free[0], gy = heightAtWorld(zone, sp.wx, sp.wz);
+          wood.push({ x: sp.wx, y: gy + 0.82, z: sp.wz, sx: 2.4, sy: 0.16, sz: 0.95 });
+          for (const sx of [-0.95, 0.95]) for (const sz of [-0.34, 0.34]) wood.push({ x: sp.wx + sx, y: gy + 0.4, z: sp.wz + sz, sx: 0.14, sy: 0.8, sz: 0.14 });
+          wood.push({ x: sp.wx - 1.6, y: gy + 0.25, z: sp.wz, sx: 2.0, sy: 0.12, sz: 0.35 });
+        }
+        if (free[1]) {
+          const sp = free[1], gy = heightAtWorld(zone, sp.wx, sp.wz);
+          for (let i = -2; i <= 2; i++) iron.push({ x: sp.wx + i * 0.28, y: gy + 0.95, z: sp.wz, sx: 0.045, sy: 1.9, sz: 0.045 });
+          iron.push({ x: sp.wx, y: gy + 1.85, z: sp.wz, sx: 1.35, sy: 0.07, sz: 0.07 });
+          iron.push({ x: sp.wx - 0.35, y: gy + 1.35, z: sp.wz + 0.02, sx: 0.07, sy: 1.0, sz: 0.04, rz: 0.25 });
+          iron.push({ x: sp.wx + 0.2, y: gy + 1.35, z: sp.wz + 0.02, sx: 0.07, sy: 1.0, sz: 0.04, rz: -0.2 });
+        }
+      }
+      // железные прутья у камер (визуальные, не меняют коллизии)
+      for (const rid of ['cell', 'lockup', 'cells']) {
+        const r = zone.roomById[rid]; if (!r) continue;
+        const gy = roomY(r);
+        for (let y = r.y + 1; y < r.y + r.h - 1; y += 2) {
+          for (let i = 0; i < 5; i++) {
+            iron.push({ x: (r.x + r.w - 0.12) * CELL, y: gy + 1.5, z: (y + 0.35 + i * 0.16) * CELL, sx: 0.05, sy: 2.8, sz: 0.05 });
+          }
+        }
+      }
+    }
+
+    // 6. Ниши склепов/усыпальниц: тёмные арочные углубления по периметру
+    if (palKey === 'crypts') {
+      const spots = this._decorSpot(zone).spots.filter((s) => (s.side === 'W' || s.side === 'E') && !zone.secretMask[s.cy * zone.w + s.cx]);
+      let si = 0;
+      for (const s of spots) {
+        if (si >= 18 || si % 2) { si++; continue; }
+        const gy = roomY(zone.roomById[zone.rooms[zone.roomAt[s.cy * zone.w + s.cx]]?.id] || {});
+        const x = s.side === 'W' ? s.cx * CELL + 0.25 : (s.cx + 1) * CELL - 0.25;
+        const z = (s.cy + 0.5) * CELL;
+        const ry = s.side === 'W' ? Math.PI / 2 : -Math.PI / 2;
+        dark.push({ x, y: gy + 1.55, z, sx: 2.2, sy: 3.0, sz: 0.16, ry });
+        gold.push({ x, y: gy + 3.12, z, sx: 2.4, sy: 0.16, sz: 0.26, ry });
+        for (const sg of [-1, 1]) {
+          gold.push({ x: x + (s.side === 'W' ? 0.03 : -0.03), y: gy + 1.55, z: z + sg * 1.14, sx: 0.22, sy: 3.1, sz: 0.24 });
+        }
+        si++;
+      }
+    }
+
+    this._inst(cube, colMat, cols, false);
+    this._inst(cube, ribMat, ribs, false);
+    this._inst(cube, colMat, ridge, false);
+    this._inst(cube, ribMat, bases, false);
+    this._inst(cube, goldMat, caps, false);
+    this._inst(cube, darkMat, dark, false);
+    this._inst(cube, ironMat, iron, false);
+    this._inst(cube, woodMat, wood, false);
+    this._inst(cube, goldMat, gold, false);
+  }
+
   _buildDecor(zone, palKey, pal) {
     const { spots, rng } = this._decorSpot(zone);
     const tx = assets.textures || {};
@@ -506,23 +818,26 @@ export class WorldView {
     const root = this.root;
 
     // Ореолы свечения собираются в один инстансный billboard-меш (1 draw call вместо десятков Sprite).
-    const addGlow = (x, y, z, size, color, opacity = 0.45) => {
-      this.glows.push({ x, y, z, size, color, opacity, phase: rng.float() * 6.28, speed: 6 + rng.float() * 5 });
+    // yAbs=true — координата уже абсолютная по миру (факелы), иначе добавляется высота пола клетки.
+    const addGlow = (x, y, z, size, color, opacity = 0.45, yAbs = false) => {
+      const gy = yAbs ? 0 : heightAtWorld(zone, x, z);
+      this.glows.push({ x, y: y + gy, z, size, color, opacity, phase: rng.float() * 6.28, speed: 6 + rng.float() * 5 });
     };
 
-    // ---- балки/рёбра потолка во всех зонах ----
+    // ---- балки/рёбра потолка во всех зонах (на фактической высоте потолка комнаты) ----
     const beams = [];
     for (const r of zone.rooms) {
       if (r.w < 6 && r.h < 6) continue;
-      const step = palKey === 'throne' ? 3 : 2;
+      const ceilAbs = (r.elev || 0) + (r.ceil || WALL_H);
+      const step = palKey === 'throne' ? 3 : (ceilAbs > 4.5 ? 3 : 2);
       for (let cy = r.y + 2; cy < r.y + r.h - 1; cy += step) {
-        beams.push({ x: r.x * CELL + r.w * CELL / 2, y: WALL_H - 0.17, z: cy * CELL + CELL / 2, sx: r.w * CELL, sy: 0.22, sz: palKey === 'throne' ? 0.36 : 0.30 });
+        beams.push({ x: r.x * CELL + r.w * CELL / 2, y: ceilAbs - 0.17, z: cy * CELL + CELL / 2, sx: r.w * CELL, sy: 0.22, sz: palKey === 'throne' ? 0.36 : 0.30 });
       }
     }
     const beamMat = palKey === 'catacombs' ? matIceBeam : palKey === 'throne' ? matStoneDark : matWoodDark;
-    this._inst(cube, beamMat, beams);
-    // светящиеся факелы: мягкие ореолы
-    for (const t of zone.content.torches) addGlow(t.x, t.y2 + 0.16, t.z, 1.55, pal.torch, 0.42);
+    this._inst(cube, beamMat, beams, false);
+    // светящиеся факелы: мягкие ореолы (y2 уже абсолютный)
+    for (const t of zone.content.torches) addGlow(t.x, t.y2 + 0.16, t.z, 1.55, pal.torch, 0.42, true);
 
     const rollSpots = (density) => spots.filter(() => rng.float() < density);
     const along = (s) => (s.side === 'N' || s.side === 'S' ? [1, 0] : [0, 1]);
@@ -916,7 +1231,7 @@ export class WorldView {
         z = ((z + R) % span + span) % span - R;
         let y = base[i3 + 1] + Math.sin(time * 0.22 + ph[i] * 1.7) * 0.45;
         if (y < 0.06) y += 5.4; else if (y > 5.8) y -= 5.4;
-        pos[i3] = playerPos.x + x; pos[i3 + 1] = y; pos[i3 + 2] = playerPos.z + z;
+        pos[i3] = playerPos.x + x; pos[i3 + 1] = (playerPos.y || 0) + y; pos[i3 + 2] = playerPos.z + z;
       }
       this.dust.geo.attributes.position.needsUpdate = true;
     }
@@ -936,7 +1251,7 @@ export class WorldView {
     for (const it of this.animated) {
       if (!it.group.visible) continue;
       const y = Math.sin(time * 1.6 + it.phase) * 0.06;
-      it.group.position.y = y;
+      it.group.position.y = (it.baseY || 0) + y;
       if (it.group.userData && it.group.userData.spin) {
         it.group.userData.spin.rotation.y = time * 1.2;
         if (it.group.userData.halo) it.group.userData.halo.rotation.z = time * 0.6;
@@ -991,6 +1306,8 @@ export class WorldView {
     }
     this.glows = [];
     this.glowMesh = null;
+    for (const l of this.staticLights) this.scene.remove(l);
+    this.staticLights = [];
     // очистка геометрий/уникальных материалов/текстур (общие материалы и PBR-текстуры не трогаем)
     const root = this.root;
     root.traverse((o) => {

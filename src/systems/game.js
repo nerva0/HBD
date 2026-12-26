@@ -367,12 +367,16 @@ export class Game {
       if (bad) {
         const safe = this.nav.nearestFree(pos.x, pos.z);
         pos = safe ? { x: safe.x, z: safe.z } : { x: spawn.x, z: spawn.z };
+        yaw = this.defaultArrivalYaw(zoneId, pos.x, pos.z);
         if (this.ui && this.ui.toast) this.ui.toast('Точка сохранения перенесена на свободный пол.', 2200);
       }
     }
+    this.arrivalPortal = opts.portal ? this.zone.content[opts.portal] : null;
+    this.arrivalLeft = !this.arrivalPortal;
     const p = this.player;
     p.x = pos.x; p.z = pos.z;
-    p.yaw = yaw != null ? yaw : (zoneId === 4 ? 0 : -Math.PI / 2);
+    p.y = this.nav.heightAt(p.x, p.z);
+    p.yaw = yaw != null ? yaw : this.defaultArrivalYaw(zoneId, p.x, p.z);
     p.pitch = 0;
     this.deaths = Math.max(0, Math.floor(Number(this.run.deaths) || 0));
     this.run.deaths = this.deaths;
@@ -424,11 +428,38 @@ export class Game {
     return ok;
   }
 
-  // Точка появления у портала: чуть впереди по направлению взгляда зоны, не в стене.
+  // Ориентир зоны для взгляда на входе: выход дальше, печать/трон в финале, иначе центр зала.
+  zoneTargetPoint(zoneId, x, z) {
+    const zone = this.zone;
+    if (!zone) return { x: x || 0, z: (z || 0) - 5 };
+    const c = zone.content;
+    if (zoneId === 4) {
+      const seal = c.props.find((p) => p.type === 'seal');
+      if (seal) return { x: seal.x, z: seal.z };
+    }
+    const r = zone.roomById.guard || zone.roomById.hall || zone.roomById.lab || zone.roomById.spirits || zone.roomById.throne || zone.rooms[0];
+    return r ? { x: (r.x + r.w / 2) * CELL, z: (r.y + r.h / 2) * CELL } : { x: x || 0, z: (z || 0) - 5 };
+  }
+
+  defaultArrivalYaw(zoneId, x, z) {
+    const t = this.zoneTargetPoint(zoneId, x, z);
+    return Math.atan2(-(t.x - x), -(t.z - z));
+  }
+
+  // Точка появления у портала: чуть впереди в сторону продолжения/ориентира, не в стене.
   portalArrival(portal) {
-    const yaw = this.zoneId === 4 ? 0 : -Math.PI / 2;
+    const c = this.zone.content;
+    const forwardArrival = portal === c.backExit;
+    let target = forwardArrival ? this.zoneTargetPoint(this.zoneId, portal.x, portal.z) : null;
+    if (!target) {
+      // Возврат наверх из глубин: развернуться вглубь зоны (к центру/следующей комнате), а не в стену.
+      const r = this.zone.rooms.find((rm) => portal.cx >= rm.x && portal.cx < rm.x + rm.w && portal.cy >= rm.y && portal.cy < rm.y + rm.h);
+      if (r) target = { x: (r.x + r.w / 2) * CELL, z: (r.y + r.h / 2) * CELL };
+      if (!target || Math.hypot(target.x - portal.x, target.z - portal.z) < 1.5) target = this.zoneTargetPoint(this.zoneId, portal.x, portal.z);
+    }
+    const yaw = Math.atan2(-(target.x - portal.x), -(target.z - portal.z));
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-    for (const d of [1.7, 1.0, 0.4, 0]) {
+    for (const d of [1.9, 1.2, 0.5, 0]) {
       const x = portal.x + fx * d, z = portal.z + fz * d;
       if (d === 0 || !this.nav.isWallAt(x, z, PLAYER_RADIUS)) return { pos: { x, z }, yaw };
     }
@@ -559,6 +590,7 @@ export class Game {
       let label = null;
       if (pk.kind === 'weapon') label = `[ E ] Взять оружие: ${WEAPON_BY_ID[pk.ref].name}`;
       else if (pk.kind === 'memory') label = `[ E ] Обрывок памяти: ${MEMORY[pk.ref].title}`;
+      else if (pk.kind === 'souls') label = `[ E ] Собрать блуждающие души (+${pk.amount || 25})`;
       else if (pk.kind === 'secret') label = `[ E ] Секретный документ: ${NOTES[pk.ref].title}`;
       else label = `[ E ] Прочесть записку: ${NOTES[pk.ref].title}`;
       add('pickup', pk, d, label, 2.3);
@@ -586,11 +618,17 @@ export class Game {
         }
       }
     }
-    if (zone.content.exit) {
+    const canShowExit = (ex) => {
+      if (!this.arrivalPortal || ex !== this.arrivalPortal || this.arrivalLeft) return true;
+      const dx = ex.x - p.x, dz = ex.z - p.z, d = Math.hypot(dx, dz) || 1;
+      const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+      return (dx * fx + dz * fz) / d > 0.2; // подсказка появится, только если развернуться к порталу
+    };
+    if (zone.content.exit && canShowExit(zone.content.exit)) {
       const ex = zone.content.exit;
       add('exit', ex, Math.hypot(ex.x - p.x, ex.z - p.z), `[ E ] ${ex.label}`, 2.6);
     }
-    if (zone.content.backExit) {
+    if (zone.content.backExit && canShowExit(zone.content.backExit)) {
       const ex = zone.content.backExit;
       // нельзя уйти из тронного зала, пока гибнет Пятый зверь (запущена концовка «Уничтожение»)
       const leaving = this.boss && this.boss.stage === 4 && this.boss.state === 'dying';
@@ -683,6 +721,14 @@ export class Game {
           this.equipWeapon(pk.ref, true);
           this.audio.pickup(0);
           this.ui.toast(`Получено оружие: ${w.name}`, 2200);
+          this.saveCheckpoint();
+        } else if (pk.kind === 'souls') {
+          run.flags.pickups.push(pk.id);
+          const amount = pk.amount || 25;
+          run.souls += amount;
+          this.world.setPickupVisible(pk.id, false);
+          this.audio.memory();
+          this.ui.toast(`Блуждающие души: +${amount}`, 2200);
           this.saveCheckpoint();
         } else if (pk.kind === 'memory') {
           const mem = MEMORY[pk.ref];
@@ -964,14 +1010,14 @@ export class Game {
     if (p.throwCooldown > 0) return;
     p.throwCooldown = PLAYER.throwCooldown;
     const dx = -Math.sin(p.yaw), dz = -Math.cos(p.yaw);
-    const start = new THREE.Vector3(p.x + dx * 0.5, EYE_H - 0.15, p.z + dz * 0.5);
+    const start = new THREE.Vector3(p.x + dx * 0.5, (p.y || 0) + EYE_H - 0.15, p.z + dz * 0.5);
     let lx = p.x + dx, lz = p.z + dz;
     for (let t = 1; t <= PLAYER.throwRange; t += 0.5) {
       const x = p.x + dx * t, z = p.z + dz * t;
       if (this.nav.isWallAt(x, z, 0.2)) break;
       lx = x; lz = z;
     }
-    const land = new THREE.Vector3(lx, 0.28, lz);
+    const land = new THREE.Vector3(lx, this.nav.heightAt(lx, lz) + 0.28, lz);
     this.audio.throwStone();
     this.fx.throwRock(start, land, 0.55, (x, z) => {
       this.audio.stoneLand(0, 0.8);
@@ -1374,6 +1420,8 @@ export class Game {
 
     // обзор и колесо обрабатываются каждый кадр рендера в applyFrameInput (без двойного consume)
 
+    if (this.arrivalPortal && !this.arrivalLeft && Math.hypot(p.x - this.arrivalPortal.x, p.z - this.arrivalPortal.z) > 3.5) this.arrivalLeft = true;
+
     // таймеры
     if (p.dodgeCooldown > 0) p.dodgeCooldown -= dt;
     if (p.attackCooldown > 0) p.attackCooldown -= dt;
@@ -1423,6 +1471,23 @@ export class Game {
       const nx = p.x + stepX, nz = p.z + stepZ;
       if (!this.nav.isWallAt(nx, p.z, PLAYER_RADIUS)) p.x = nx;
       if (!this.nav.isWallAt(p.x, nz, PLAYER_RADIUS)) p.z = nz;
+    }
+    p.y = this.nav.heightAt(p.x, p.z);
+    // Секретная комната/проход: открываем на миникарте при входе
+    if (this.zone.secretRooms && this.zone.secretRooms.length) {
+      const ccx = Math.floor(p.x / CELL), ccy = Math.floor(p.z / CELL);
+      if (ccx >= 0 && ccy >= 0 && ccx < this.zone.w && ccy < this.zone.h) {
+        const si = this.zone.cellSecret ? this.zone.cellSecret[ccy * this.zone.w + ccx] : -1;
+        if (si >= 0 && this.zone.secretRooms[si]) {
+          const sr = this.zone.secretRooms[si];
+          if (!this.run.flags.discovered.includes(sr.id)) {
+            this.run.flags.discovered.push(sr.id);
+            this.audio.note(0);
+            this.ui.toast(`Скрытое место: ${sr.name}`, 2400);
+            this.hudTimer = 0; this.minimapTimer = 0;
+          }
+        }
+      }
     }
 
     // выносливость
@@ -1482,13 +1547,13 @@ export class Game {
 
   _snapshotPrev() {
     const p = this.player;
-    p.prevX = p.x; p.prevZ = p.z; p.prevHeadBob = p.headBob;
+    p.prevX = p.x; p.prevZ = p.z; p.prevY = p.y || 0; p.prevHeadBob = p.headBob;
     for (const e of this.enemies) {
       if (!e) continue;
-      e.prevX = e.x; e.prevZ = e.z; e.prevFacing = e.facing;
+      e.prevX = e.x; e.prevZ = e.z; e.prevY = e.groundY || 0; e.prevFacing = e.facing;
     }
     const b = this.boss;
-    if (b) { b.prevX = b.x; b.prevZ = b.z; b.prevY = b.y; b.prevYaw = b.yaw; }
+    if (b) { b.prevX = b.x; b.prevZ = b.z; b.prevY = b.y; b.prevFloorY = b.floorY || 0; b.prevYaw = b.yaw; }
   }
 
   // Сброс интерполяции: телепорты, смена зоны, паузы, открытие оверлеев, респавн, меню.
@@ -1503,6 +1568,7 @@ export class Game {
     const a = clamp(alpha, 0, 1);
     const p = this.player;
     const px = lerp(p.prevX ?? p.x, p.x, a), pz = lerp(p.prevZ ?? p.z, p.z, a);
+    const py = lerp(p.prevY ?? (p.y || 0), p.y || 0, a);
     const hb = lerp(p.prevHeadBob ?? p.headBob, p.headBob, a);
     for (const e of this.enemies) {
       if (!e || !e.model) continue;
@@ -1510,21 +1576,23 @@ export class Game {
       const ez = e.prevZ != null ? lerp(e.prevZ, e.z, a) : e.z;
       e.model.position.x = ex;
       e.model.position.z = ez;
+      e.model.position.y = lerp(e.prevY ?? 0, e.groundY ?? 0, a);
       if (e.prevFacing != null) e.model.rotation.y = lerpAngle(e.prevFacing, e.facing, a);
     }
     const b = this.boss;
     if (b && b.model && b.prevX != null) {
       b.model.position.x = lerp(b.prevX, b.x, a);
-      b.model.position.y = lerp(b.prevY ?? 0, b.y, a);
+      b.model.position.y = lerp(b.prevFloorY ?? 0, b.floorY ?? 0, a) + lerp(b.prevY ?? 0, b.y, a);
       b.model.position.z = lerp(b.prevZ, b.z, a);
       b.model.rotation.y = lerpAngle(b.prevYaw ?? b.yaw, b.yaw, a);
     }
-    return { x: px, z: pz, headBob: hb };
+    return { x: px, y: py, z: pz, headBob: hb };
   }
 
   updateCamera(dt, rp = null) {
     const p = this.player;
     const rx = rp ? rp.x : p.x, rz = rp ? rp.z : p.z;
+    const ry = rp ? (rp.y ?? p.y ?? 0) : (p.y || 0);
     const hb = rp ? rp.headBob : p.headBob;
     const bob = Math.sin(hb) * 0.035;
     let sx = 0, sy = 0;
@@ -1534,11 +1602,11 @@ export class Game {
       sy = (Math.random() - 0.5) * p.shakeIntensity;
       if (p.shakeTime <= 0) p.shakeIntensity = 0;
     }
-    this.camera.position.set(rx, EYE_H + bob + sy * 0.12, rz);
+    this.camera.position.set(rx, ry + EYE_H + bob + sy * 0.12, rz);
     this.camera.rotation.y = p.yaw + sx * 0.3;
     this.camera.rotation.x = p.pitch + sy * 0.3;
     this.camera.rotation.z = 0;
-    this.engine.playerLight.position.set(rx, EYE_H + 0.15, rz);
+    this.engine.playerLight.position.set(rx, ry + EYE_H + 0.15, rz);
 
     if (this.viewmodel) {
       const w = this.run.weapon ? WEAPON_BY_ID[this.run.weapon] : null;

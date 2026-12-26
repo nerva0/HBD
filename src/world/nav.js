@@ -47,6 +47,24 @@ export class Nav {
     return { x: cx * CELL + CELL * 0.5, z: cy * CELL + CELL * 0.5 };
   }
 
+  // Высота пола в мире: комнаты плоские, коридоры-рампы линейно интерполируются по градиенту клетки.
+  heightAt(x, z) {
+    const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
+    if (!this.inBounds(cx, cy)) return 0;
+    const i = cy * this.w + cx;
+    const z0 = this.zone;
+    if (!z0 || !z0.floorY) return 0;
+    let y = z0.floorY[i] || 0;
+    if (this.grid[i] !== 1) return y;
+    const gx = z0.gradX ? z0.gradX[i] : 0;
+    const gz = z0.gradZ ? z0.gradZ[i] : 0;
+    if (gx || gz) {
+      const fx = x - (cx * CELL + CELL * 0.5), fz = z - (cy * CELL + CELL * 0.5);
+      y += gx * fx + gz * fz;
+    }
+    return y;
+  }
+
   // Линия видимости по прямой (шаг 0.4 м).
   lineOfSight(ax, az, bx, bz) {
     const dx = bx - ax, dz = bz - az;

@@ -142,6 +142,7 @@ export class Boss {
     this.lastStrike = null;
     this.windupTime = 0;
     this._forceClipRestart = false;
+    this.floorY = 0; this.prevFloorY = 0;
     this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevYaw = this.yaw;
     const glb = assets.hasModel('chimera') ? assets.cloneModel('chimera') : null;
     if (glb) {
@@ -227,7 +228,7 @@ export class Boss {
     });
   }
 
-  get pos() { return { x: this.x, z: this.z }; }
+  get pos() { return { x: this.x, y: this.floorY || 0, z: this.z }; }
   hpFrac() { return Math.max(0, this.hp / this.maxHp); }
   isSealExposed() { return sealIsExposed(this.stage, this.active, this.state, this.hp, this.maxHp); }
 
@@ -260,9 +261,10 @@ export class Boss {
     this.stuckTime = 0; this._stuckRef = { x: this.x, z: this.z };
     this.yaw = Math.atan2(player.x - this.x, player.z - this.z);
     this.model.visible = true;
-    this.model.position.set(this.x, 0, this.z);
+    this.floorY = ctx.nav && typeof ctx.nav.heightAt === 'function' ? ctx.nav.heightAt(this.x, this.z) : 0;
+    this.model.position.set(this.x, this.floorY, this.z);
     this.model.rotation.y = this.yaw;
-    this.prevX = this.x; this.prevZ = this.z; this.prevY = 0; this.prevYaw = this.yaw;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = 0; this.prevFloorY = this.floorY; this.prevYaw = this.yaw;
     if (this.stage === 4) {
       ctx.audio.bossAwaken(this.pos);
       ctx.screamer('final');
@@ -276,7 +278,7 @@ export class Boss {
     this.revealWas = this.revealed;
     this.revealed = false;
     this.model.visible = false;
-    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevYaw = this.yaw;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevFloorY = this.floorY || 0; this.prevYaw = this.yaw;
     this.seesPlayer = false;
     this.investigate = null; this.investigateTimer = 0;
     this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
@@ -334,6 +336,7 @@ export class Boss {
 
   update(dt, ctx) {
     if (this.done) return;
+    if (this.active && ctx.nav && typeof ctx.nav.heightAt === 'function') this.floorY = ctx.nav.heightAt(this.x, this.z);
     const cfg = this.cfg;
     const player = ctx.player;
 
@@ -768,7 +771,7 @@ export class Boss {
   }
 
   _syncModel() {
-    this.model.position.set(this.x, this.y, this.z);
+    this.model.position.set(this.x, (this.floorY || 0) + this.y, this.z);
     this.model.rotation.y = this.yaw;
   }
 

@@ -5,7 +5,7 @@ import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?
 import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=042';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
-  CELL, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
+  CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
 } from '../src/data/config.js?v=042';
 import { generateZone } from '../src/world/map.js?v=042';
 import { Nav } from '../src/world/nav.js?v=042';
@@ -82,8 +82,8 @@ check('4 статуи в руинах и 4 в тронном зале', ZONE_BY_
 check('Тайник короля в руинах', ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === 'mem_crown');
 
 // ================= КАРТА И СВЯЗНОСТЬ (много сидов) =================
-section('Генерация карт: 80 сидов × 5 зон');
-const SEEDS = 80;
+section('Генерация карт: 300 сидов × 5 зон');
+const SEEDS = 300;
 let mapErrors = [];
 let determinismOk = true;
 for (let i = 0; i < SEEDS; i++) {
@@ -1550,6 +1550,88 @@ section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, д�
     }
   } finally {
     restore();
+  }
+}
+
+// ================= 0.5.0: ВЫСОТЫ, СЕКРЕТЫ, ВАРИАТИВНОСТЬ, МИГРАЦИЯ ПОЗИЦИИ =================
+section('0.5.0: высоты/рампы, секретные комнаты, вариативность, безопасная миграция позиции');
+{
+  const noop = () => {};
+  let rampCells = 0, highRooms = 0, lowRooms = 0, secretTotal = 0, finiteOk = true, gradsOk = true;
+  const roomSigs = ZONES.map(() => new Set());
+  const secretSeen = ZONES.map(() => new Set());
+  for (let i = 0; i < 120; i++) {
+    const seed = `h-${i}`;
+    for (const def of ZONES) {
+      const z = generateZone(def, makeZoneStreams(seed, def.id));
+      for (let k = 0; k < z.grid.length; k++) {
+        if (z.grid[k] !== 1) continue;
+        if (!Number.isFinite(z.floorY[k]) || !Number.isFinite(z.ceilY[k]) || z.ceilY[k] <= z.floorY[k] + 2.2) finiteOk = false;
+        if (z.floorY[k] < -0.2) lowRooms++;
+        if (z.ceilY[k] > WALL_H + 1.0) highRooms++;
+        if (Math.abs(z.gradX[k]) + Math.abs(z.gradZ[k]) > 0.01) {
+          rampCells++;
+          if (Math.abs(z.gradX[k]) > 1.5 || Math.abs(z.gradZ[k]) > 1.5) gradsOk = false;
+        }
+      }
+      secretTotal += z.secretRooms.length;
+      for (const sr of z.secretRooms) secretSeen[def.id].add(sr.id);
+      const sig = z.rooms.filter((r) => !r.isSecret).map((r) => `${r.id}:${r.x},${r.y}`).join('|');
+      roomSigs[def.id].add(sig);
+    }
+  }
+  check('0.5.0 карта: у всех клеток пола конечные высоты, потолок выше пола минимум на 2,2 м', finiteOk && lowRooms > 0 && highRooms > 0, `finite=${finiteOk} low=${lowRooms} high=${highRooms}`);
+  check('0.5.0 карта: коридоры-рампы между этажами существуют, градиенты пологие', rampCells > 100 && gradsOk, `rampCells=${rampCells} gradsOk=${gradsOk}`);
+  check('0.5.0 секреты: скрытые комнаты генерируются во всех зонах', ZONES.every((z, i) => secretSeen[i].size > 0) && secretTotal > 100, `всего=${secretTotal} по зонам=${secretSeen.map((s) => s.size).join('/')}`);
+  check('0.5.0 вариативность: не-фиксированные комнаты меняют положение по сиду хотя бы в 3 зонах', roomSigs.filter((s) => s.size > 1).length >= 3, `вариативных зон=${roomSigs.filter((s) => s.size > 1).length}`);
+  {
+    const z = generateZone(ZONE_BY_ID[4], makeZoneStreams('h-throne', 4));
+    const nav = new Nav(z);
+    const tr = z.roomById.throne;
+    const hCenter = nav.heightAt((tr.x + tr.w / 2) * CELL, (tr.y + tr.h / 2) * CELL);
+    let maxCeil = 0; for (let k = 0; k < z.ceilY.length; k++) maxCeil = Math.max(maxCeil, z.ceilY[k]);
+    const visLen = z.content.backExit && z.content.props.find((p) => p.type === 'throne') ? Math.hypot(z.content.backExit.x - z.content.props.find((p) => p.type === 'throne').x, z.content.backExit.z - z.content.props.find((p) => p.type === 'throne').z) : 0;
+    check('0.5.0 тронный зал: высокий свод (≥11 м), трон в прямой видимости от входа, высота пола 0', hCenter === 0 && maxCeil >= 11 && z.content.props.find((p) => p.type === 'throne') && visLen > 20,
+      `ceil=${maxCeil} dist=${visLen.toFixed(1)}`);
+  }
+  {
+    // Миграция позиции 0.4.1/0.3.3 на изменённой карте: точка в стене/вне пола переносится на свободный пол, ID сохраняются
+    const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+    const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+    const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+    const engine = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100), ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10), render: noop, setQuality: noop };
+    const input = { enabled: false, keys: new Set(), reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; } };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({ toast: noop }, { get: (t, p) => (p in t ? t[p] : noop) });
+    try {
+      for (const k of keys) localStorage.removeItem(k);
+      const legacy = {
+        seed: 'old-map', zone: 2, time: 90, hp: 85, maxHp: 100, stamina: 80, staminaMax: 100,
+        souls: 77, weapon: 'hammer', owned: ['file', 'hammer', 'sword'], ammo: 0, medkits: 1,
+        upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 }, altarsUsed: {},
+        flags: { notes: ['m1','m2','m3','m4'], secret: ['s1'], memory: ['mem_ring','mem_decree'], pickups: ['p_m4','p_s1'], chests: ['c_cr_1','c_ca_1'], barriers: ['b_cell'], statues: [], puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [], screamer1: false, screamerFinal: false },
+        deadEnemies: ['e_cr_1'], pos: { x: 0.2, z: 0.2 }, yaw: 0.4,
+      };
+      localStorage.setItem(NS + 'run', JSON.stringify(legacy));
+      const g = new Game({ engine, input, audio, ui });
+      g.continueGame();
+      const onFloor = g.zone.grid[Math.floor(g.player.z / CELL) * g.zone.w + Math.floor(g.player.x / CELL)] === 1 && !g.nav.isWallAt(g.player.x, g.player.z, PLAYER_RADIUS);
+      const run = g.run;
+      check('0.5.0 миграция: старая точка (0.2,0.2) вне пола перенесена на свободный пол, зона 2 и все ID сохранены',
+        g.zoneId === 2 && onFloor && g.player.y === g.nav.heightAt(g.player.x, g.player.z) &&
+        run.flags.pickups.includes('p_s1') && run.flags.chests.includes('c_ca_1') && run.deadEnemies.includes('e_cr_1') && run.weapon === 'hammer' && run.deaths === 0,
+        `zone=${g.zoneId} pos=${g.player.x.toFixed(1)},${g.player.z.toFixed(1)} y=${g.player.y.toFixed(2)} floor=${onFloor}`);
+
+      // Валидная точка новой карты сохраняется точно (например, у выхода)
+      const ex = g.zone.content.exit;
+      const valid = { ...run, version: 2, deaths: 2, pos: { x: ex.x, z: ex.z }, yaw: -1.2, flags: { ...run.flags, notes: run.flags.notes.slice() } };
+      localStorage.setItem(NS + 'run', JSON.stringify(valid));
+      const g2 = new Game({ engine, input, audio, ui });
+      g2.continueGame();
+      check('0.5.0 миграция: валидная точка на новой карте сохраняется точно, смерти=2, высота пола учтена',
+        Math.hypot(g2.player.x - ex.x, g2.player.z - ex.z) < 0.01 && g2.run.deaths === 2 && g2.player.y === g2.nav.heightAt(g2.player.x, g2.player.z),
+        `pos=${g2.player.x.toFixed(2)},${g2.player.z.toFixed(2)} vs ${ex.x.toFixed(2)},${ex.z.toFixed(2)} y=${g2.player.y}`);
+    } finally { restore(); }
   }
 }
 
