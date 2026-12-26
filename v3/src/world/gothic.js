@@ -1,7 +1,7 @@
 import * as T from '../../vendor/three/three.module.min.js';
-import { CELL } from '../data/config.js?v=062';
-import { finish } from './materials.js?v=062';
-import { Rng,hashSeed } from '../core/rng.js?v=062';
+import { CELL } from '../data/config.js?v=063';
+import { finish } from './materials.js?v=063';
+import { Rng,hashSeed } from '../core/rng.js?v=063';
 
 // Каменная аркада в высоких залах. Координаты опор общие для рендера, коллизий и атласа.
 export function buildGallery(view,z) {
@@ -14,7 +14,7 @@ export function buildGallery(view,z) {
   const occupied=[content.spawn,content.exit,content.backExit,...content.pickups,...content.chests,
     ...content.enemies,...content.altars,...content.statues,...content.props,z.bossStart].filter(Boolean);
   for(const r of z.rooms) {
-    if(r.isSecret || r.w<9 || r.h<8 || r.ceil<4) continue;
+    if((z.id===6 && r.id==='hall') || r.isSecret || r.w<9 || r.h<8 || r.ceil<4) continue;
     const floor=r.elev||0, top=floor+r.ceil;
     const mid=r.x+Math.floor(r.w/2), span=Math.max(2,Math.floor(r.w*.26));
     const gap=r.h>=12 ? 4 : 3;
@@ -53,6 +53,36 @@ export function buildGallery(view,z) {
           lights.push({...pos,y:floor+1.61+height,sx:.049,sy:.165,sz:.049});
         }
         view.glows.push({x:bx,y:floor+2,z:zz,size:2.8,color:0xff9a33,opacity:.76,phase:x,speed:5});
+      }
+    }
+  }
+  // Каменные цоколи, фриз и факельные ниши по внутреннему периметру комнат.
+  for(const r of z.rooms){
+    if(r.isSecret)continue;
+    for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const count=dx?r.h:r.w;
+      for(let j=0;j<count;j++){
+        const ix=r.x+(dx?dx>0?r.w-1:0:j),iz=r.y+(dz?dz>0?r.h-1:0:j);
+        if(z.grid[(iz+dz)*z.w+ix+dx])continue;
+        const x=(ix+.5)*CELL+dx*1.41,zz=(iz+.5)*CELL+dz*1.41;
+        const base={x,z:zz,ry:dx?Math.PI/2:0},floor=r.elev||0;
+        arches.push({...base,y:floor+.145,sx:3,sy:.29,sz:.21});
+        bands.push({...base,y:floor+.32,sx:3,sy:.054,sz:.23});
+        if(j%3===0) {
+          arches.push({...base,y:floor+1.6,sx:.38,sy:2.6,sz:.34});
+          for(const dy of [.4,2.77])bands.push({...base,y:floor+dy,sx:.49,sy:.17,sz:.4});
+        }
+        if(z.id===0 && r.id==='cell' && j!==Math.floor(count/2)){
+          const a=x-dx*.29,b=zz-dz*.29;
+          bands.push({...base,y:floor+1.58,sx:.42,sy:.68,sz:.19});
+          sconces.push({x:a,z:b,y:floor+1.5,sx:.24,sz:.24,sy:.38});
+          for(let m=-1;m<=1;m++){
+            const t={x:a+dz*m*.13,z:b+dx*m*.13};
+            candles.push({...t,y:floor+1.73,sx:.054,sy:.24,sz:.054});
+            lights.push({...t,y:floor+1.94,sx:.059,sy:.18,sz:.059});
+          }
+          view.glows.push({x:a,y:floor+1.93,z:b,size:2.9,color:0xff9a38,opacity:.88,phase:a,speed:5});
+        }
       }
     }
   }

@@ -1,8 +1,8 @@
-import { ROUTE } from '../data/bells.js?v=062';
-import { CELL } from '../data/config.js?v=062';
-import { ZONE_BY_ID } from '../data/zones.js?v=062';
-import { objective } from '../systems/bells.js?v=062';
-import { known,updateRoute } from '../world/route.js?v=062';
+import { ROUTE } from '../data/bells.js?v=063';
+import { CELL } from '../data/config.js?v=063';
+import { ZONE_BY_ID } from '../data/zones.js?v=063';
+import { objective } from '../systems/bells.js?v=063';
+import { known,updateRoute } from '../world/route.js?v=063';
 const $=id=>document.getElementById(id);
 
 function frame(ctx,w,h) {

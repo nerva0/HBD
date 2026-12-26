@@ -1,6 +1,6 @@
 // Вид от первого лица 0.5.0: оружие + освещаемые анимированные руки/хват для всех пяти оружий.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { createWeaponModel, bakeStatic } from './models.js?v=062';
+import { createWeaponModel, bakeStatic } from './models.js?v=063';
 
 export const GLB_VM = {
   file:   { pos: [0.33, -0.27, -0.58], rot: [0.24, -0.30, 0.30], scale: 0.74 },
@@ -143,8 +143,8 @@ export function createViewModel(id, glbWeapon = null) {
   return group;
 }
 
-import { MOTION } from '../data/motion.js?v=062';
-import { PLAYER } from '../data/config.js?v=062';
+import { MOTION, PARRY } from '../data/motion.js?v=063';
+import { PLAYER } from '../data/config.js?v=063';
 const rest=[0,0,0,0,0,0];
 const smooth=t=>t*t*(3-2*t);
 const mix=(a,b,t)=>a+(b-a)*t;
@@ -175,5 +175,11 @@ export function animateWeapon(vm,p,time,dt,bob,filing,echo) {
     pose.rot[0]+mix(a[3],b[3],k)-raise*.84-.87*saw+.03*Math.sin(time*1.63),
     pose.rot[1]+mix(a[4],b[4],k)+sway*1.85+arm*.47,
     pose.rot[2]+mix(a[5],b[5],k)-.51*dodge+.44*raise+.64*saw+.51*arm+.045*stride*Math.cos(bob*.5));
+  const guard=p.guardLeft>0?Math.min(1,p.guardLeft*16,(PARRY.window-p.guardLeft)*18):0;
+  ud.guard=(ud.guard||0)+(guard-(ud.guard||0))*(1-Math.exp(-dt*38));
+  vm.position.x-=ud.guard*.14;
+  vm.position.y+=ud.guard*.27;
+  vm.rotation.z+=ud.guard*.91;
+  vm.rotation.x-=ud.guard*.67;
   ud.animate(time,bob,swinging);
 }

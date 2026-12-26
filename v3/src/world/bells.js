@@ -1,7 +1,8 @@
+import { foundry } from './foundry.js?v=063';
 import * as T from '../../vendor/three/three.module.min.js';
-import { finish } from './materials.js?v=062';
-import { CELL } from '../data/config.js?v=062';
-import { CHAPTERS, WARDEN } from '../data/bells.js?v=062';
+import { finish } from './materials.js?v=063';
+import { CELL } from '../data/config.js?v=063';
+import { CHAPTERS, WARDEN } from '../data/bells.js?v=063';
 
 function mesh(root, geo, mat, x, y, z) {
   const m = new T.Mesh(geo, mat);
@@ -57,7 +58,8 @@ function surface(root, room, id, color, clock) {
           vec2 q=p*.95;
           q+=.14*sin(q.yx*3.+t);
           float waves=sin(q.y*7.+sin(q.x*2.+t)+t*1.4)+sin(q.x*4.-q.y*3.-t);
-          f=.025+.31*pow(max(0.,waves*.5),5.)*exp(-abs(q.x)*.18);
+          float crest=sin(r*6.8-t*2.+.42*waves);
+          f=.03+.42*pow(max(0.,waves*.5),4.)+.18*pow(max(0.,crest),16.)*exp(-r*.16);
         #endif
         #ifdef FORGE
           float d=abs(abs(p.x)-4.5);
@@ -107,6 +109,7 @@ export function buildBells(world, zone) {
     const trim = new T.MeshBasicMaterial({color:0xffcb78});
     const glow = new T.MeshBasicMaterial({color:spec.color});
     surface(pivot,hall,zone.id,spec.color,clock);
+    compass(world,pivot,zone.id);
     const light = new T.PointLight(spec.color,68,22,1.5);
     light.position.y=3.6;
     pivot.add(light);
@@ -123,16 +126,24 @@ export function buildBells(world, zone) {
       for(let i=0;i<9;i++) links.push({x:pivot.position.x,y:9.75+i*.32,z:pivot.position.z,sy:1.55,ry:(i%2)*Math.PI/2});
       world._inst(new T.TorusGeometry(.165,.049,6,16),metal,links,false);
     } else if(zone.id===6) {
-      const blocks=[], slits=[];
-      for(const side of [-1,1]) for(let i=-2;i<=2;i++){
-        const x=pivot.position.x+side*7.5,z=pivot.position.z+i*6;
-        blocks.push({x,y:7,z,sx:3,sy:6.5,sz:3.3});
-        for(let j=0;j<4;j++) slits.push({x:x-side*1.53,y:4.2+j*.4,z,sx:.05,sy:.16,sz:2.8});
-      }
-      world._inst(new T.BoxGeometry(),metal,blocks,false);
-      world._inst(new T.BoxGeometry(),glow,slits,false);
+      foundry(world,pivot.position,clock);
     } else {
-      mesh(pivot,new T.IcosahedronGeometry(1.45,2),glow,0,7,0);
+      const star=new T.ShaderMaterial({
+        uniforms:{clock},
+        vertexShader:`varying vec3 n; varying vec3 p;
+          void main(){n=normalMatrix*normal;p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        fragmentShader:`varying vec3 n;varying vec3 p;uniform float clock;
+          void main(){
+            float d=length(p.xz);
+            float a=sin(p.y*14.+sin(d*11.+clock)+sin(p.x*5.-clock));
+            float b=sin(p.x*18.+2.*a+p.z*19.+clock*.56);
+            float rim=pow(1.-abs(normalize(n).z),2.);
+            vec3 c=mix(vec3(.23,.096,.52),vec3(.98,.68,.98),.47+.28*a+.16*b);
+            gl_FragColor=vec4(c+rim*vec3(.75,.9,1.),1.);
+          }`
+      });
+      const planet=mesh(pivot,new T.SphereGeometry(1.48,36,24),star,0,7,0);
+      orbits.push(planet);
       for(let i=0;i<5;i++){
         const orbit=mesh(pivot,new T.TorusGeometry(2.35+i*.55,.054,8,96),i%2?trim:metal,0,7,0);
         orbit.rotation.x=i*.66;
@@ -238,4 +249,36 @@ function addGallery(world, center, hall, metal, glow, color) {
       }`,
   });
   world._inst(new T.PlaneGeometry(),glass,windows,false);
+}
+
+// Гравировка под центральным механизмом. Один материал и один плоский меш.
+function compass(world,pivot,id){
+  const cv=document.createElement('canvas');
+  cv.width=cv.height=1024;
+  const c=cv.getContext('2d');
+  c.translate(512,512);
+  c.strokeStyle=id===5?'#88d0cf':'#f8bc73';
+  c.fillStyle=id===5?'#244659':'#382330';
+  function circle(r,width){
+    c.lineWidth=width;c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.stroke();
+  }
+  function needle(r,l,w){
+    c.beginPath();c.moveTo(0,r);c.lineTo(w,r+l*.34);c.lineTo(0,r+l);
+    c.lineTo(-w,r+l*.34);c.closePath();c.fill();c.stroke();
+  }
+  for(const r of [98,113,289,305,412,426,483,491])circle(r,r===426?7:3);
+  for(let i=0;i<120;i++){
+    c.rotate(Math.PI/60);
+    if(i%5===0)needle(434,42,10);
+    else c.fillRect(-2,442,4,26);
+    if(i%15===0)needle(79,324,44);
+    else if(i%5===0)needle(116,164,18);
+    if(i%3===0)needle(318,80,19);
+  }
+  const map=new T.CanvasTexture(cv);
+  map.colorSpace=T.SRGBColorSpace;
+  map.anisotropy=4;
+  world._texDispose.push(map);
+  const material=new T.MeshBasicMaterial({map,transparent:true,opacity:.59,depthWrite:false});
+  mesh(pivot,new T.PlaneGeometry(17,17),material,0,.031,0).rotation.x=-Math.PI/2;
 }

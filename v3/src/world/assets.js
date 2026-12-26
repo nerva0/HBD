@@ -14,7 +14,7 @@ const TEXTURE_SETS = {
   wood: ['color', 'normal', 'rough'],
   metal: ['color', 'normal', 'rough', 'metalness'],
 };
-const MODEL_NAMES = ['chimera', 'shadow', 'hound', 'guard', 'warden', 'weapons'];
+const MODEL_NAMES = ['chimera', 'shadow', 'hound', 'guard', 'warden', 'weapons', 'wraith', 'alchemist'];
 const WEAPON_ROOTS = { file: 'File', hammer: 'Hammer', sword: 'Sword', katana: 'Katana', gun: 'Gun' };
 
 class AssetLib {
@@ -73,7 +73,7 @@ class AssetLib {
 
     const loadModel = async (name) => {
       try {
-        const url = new URL(`models/${name}.glb?v=062`, BASE).href;
+        const url = new URL(`models/${name}.glb?v=063`, BASE).href;
         const g = await gltfLoader.loadAsync(url);
         this.gltfs[name] = g;
       } catch (e) {

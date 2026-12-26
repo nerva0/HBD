@@ -33,6 +33,8 @@ export const DEFAULT_SETTINGS = {
   invertY: false,
   screamer: true,
   flashes: true,
+  cameraShake: true,
+  fov: 76,
   hints: false,
   quality: 'auto', // auto | low | medium | high
   musicEnabled: true,

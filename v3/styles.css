@@ -403,3 +403,15 @@ body:not([data-state="playing"]) #zone-card {display:none;}
 #atlas-map {cursor:crosshair;max-height:none;display:block;margin:auto;width:min(100%,81vh);}
 #atlas-info {padding:10px 0;color:#ffda8b!important;font-size:15px;}
 #hud #minimap-wrap {border-color:#b99757a1;}
+
+#combat {display:none;position:fixed;left:50%;top:50%;pointer-events:none;z-index:11}
+body[data-state="playing"] #combat {display:block}
+#incoming,#contact {position:absolute;opacity:0;box-sizing:border-box;filter:drop-shadow(0 1px 3px #160903)}
+#incoming {width:190px;height:190px;margin:-95px;border-radius:50%;border:5px solid transparent;border-top-color:#ff7454}
+#contact {width:34px;height:34px;margin:-17px;transform:rotate(45deg);color:#fff3ce;
+  background:linear-gradient(currentColor,currentColor) center /100% 2px no-repeat,linear-gradient(currentColor,currentColor) center /2px 100% no-repeat;
+  mask:radial-gradient(circle,transparent 7px,#000 8px)}
+#contact[data-kind="kill"] {color:#ff774f;border:2px solid currentColor}
+#contact[data-kind="block"] {color:#9bc0dc;transform:rotate(0deg);border-radius:50%;border:2px solid currentColor}
+#contact[data-kind="parry"] {color:#ffcf77;border:2px solid currentColor;width:54px;height:54px;margin:-27px}
+#guard-state {position:absolute;top:48px;transform:translateX(-50%);white-space:nowrap;letter-spacing:.13em;color:#ffdd91;font:bold 14px Georgia,serif;text-shadow:0 2px 5px #000,0 1px 4px #000}

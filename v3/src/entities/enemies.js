@@ -1,8 +1,8 @@
 // Враги HBD: Тени, Гончие, Стражи, Алхимики (дальний бой), Ледяные духи (телепорт/рывок).
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=062';
-import { assets } from '../world/assets.js?v=062';
-import { attachBlobShadow } from '../world/shadows.js?v=062';
+import { ENEMIES } from '../data/config.js?v=063';
+import { assets } from '../world/assets.js?v=063';
+import { attachBlobShadow } from '../world/shadows.js?v=063';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
@@ -133,7 +133,9 @@ export class Enemy {
     this.mixer = null; this.clips = {}; this.curClip = null;
     this.model = null;
     const cfgGlb = spawn.id === 'bell_warden' && assets.hasModel('warden')
-      ? { ...ENEMY_GLB.guard, model:'warden' } : ENEMY_GLB[type];
+      ? { ...ENEMY_GLB.guard, model:'warden' }
+      : (type==='wraith'||type==='alchemist') && assets.hasModel(type)
+        ? {...ENEMY_GLB[type],model:type,tint:null} : ENEMY_GLB[type];
     this._ownMats = null;
     if (cfgGlb && assets.hasModel(cfgGlb.model || type)) {
       const g = assets.cloneModel(cfgGlb.model || type);
@@ -336,7 +338,16 @@ export class Enemy {
     if (!this.alive) return;
     this._syncGround(ctx);
     if (this.blockTimer > 0) this.blockTimer -= dt;
-    if (this.mixer) { this._syncClip(); this.mixer.update(dt); }
+    // Вне обзора снижаем частоту только у скелета. ИИ и контакт удара
+    // по-прежнему обсчитываются на каждом шаге симуляции.
+    if(this.mixer){
+      this.poseDebt=(this.poseDebt||0)+dt;
+      if(this.model.visible || this.poseDebt>=.125 || this.state==='windup'){
+        this._syncClip();
+        this.mixer.update(this.poseDebt);
+        this.poseDebt=0;
+      }
+    }
     const cfg = this.cfg;
     const player = ctx.player;
     this.animT += dt;
@@ -423,7 +434,7 @@ export class Enemy {
       this.faceTo(player.x, player.z, dt, 6);
       if (this.timer <= 0) {
         if (dist < cfg.attackRange + 0.7 && los && !inLight) {
-          ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'shadow');
+          ctx.damagePlayer(cfg.damage, this, 'shadow');
           ctx.audio.enemyAttack('shadow', { x: this.x, z: this.z });
         }
         this.state = 'chase'; this.cooldown = cfg.cooldown;
@@ -466,7 +477,7 @@ export class Enemy {
       if (!ctx.nav.isWallAt(this.x, nz, cfg.radius)) this.z = nz;
       if (!this.hitDone && Math.hypot(player.x - this.x, player.z - this.z) < 1.25) {
         this.hitDone = true;
-        ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'hound');
+        ctx.damagePlayer(cfg.damage, this, 'hound');
       }
       if (this.lungeTimer <= 0) { this.state = 'recover'; this.recoverTimer = cfg.recover; this.cooldown = cfg.lungeCooldown; }
       return;
@@ -493,7 +504,7 @@ export class Enemy {
       this.model.rotation.x = -Math.sin((1 - Math.max(0, this.timer) / cfg.windupTime) * Math.PI) * 0.25;
       if (this.timer <= 0) {
         if (dist < cfg.attackRange + 0.5 && los) {
-          ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'guard');
+          ctx.damagePlayer(cfg.damage, this, 'guard');
           ctx.audio.enemyAttack('guard', { x: this.x, z: this.z });
         }
         this.state = 'chase'; this.cooldown = cfg.cooldown;
@@ -517,7 +528,7 @@ export class Enemy {
       this.faceTo(player.x, player.z, dt, 8);
       if (this.timer <= 0) {
         if (dist < cfg.attackRange + 0.35 && los) {
-          ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'wraith');
+          ctx.damagePlayer(cfg.damage, this, 'wraith');
         }
         ctx.audio.enemyAttack('wraith', { x: this.x, z: this.z });
         ctx.fx.burst(new THREE.Vector3(this.x, (this.groundY || 0) + 1.1, this.z), 0x8fe6ff, 10, 4.2, 0.45);
@@ -556,7 +567,7 @@ export class Enemy {
       if (this.timer <= 0) {
         if (los && dist <= cfg.range + 1.6) {
           if (ctx.spawnProjectile) ctx.spawnProjectile(this.x, this.z, player.x, player.z, cfg.damage, cfg.projectileSpeed, 'alchemist');
-          else if (dist < cfg.range) ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'alchemist');
+          else if (dist < cfg.range) ctx.damagePlayer(cfg.damage, this, 'alchemist');
           ctx.audio.enemyAttack('alchemist', { x: this.x, z: this.z });
         }
         this.state = 'chase'; this.cooldown = cfg.cooldown;
