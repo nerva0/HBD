@@ -1,9 +1,9 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js?v=040';
+import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js?v=041';
 import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
-  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=040';
-import { assets } from '../world/assets.js?v=040';
+  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=041';
+import { assets } from '../world/assets.js?v=041';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -140,14 +140,15 @@ export class Boss {
     this.usingGltf = false;
     this.mixer = null; this.clips = {}; this.activeClip = null; this.gltfMats = {};
     this.lastStrike = null;
+    this.windupTime = 0;
+    this._forceClipRestart = false;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevYaw = this.yaw;
     const glb = assets.hasModel('chimera') ? assets.cloneModel('chimera') : null;
     if (glb) {
       // GLB-химера 0.4.0 со скелетными анимациями (Blender). Материалы клонируем для свечения фаз.
       this.usingGltf = true;
-      this.model = buildBossModel();
+      this.model = new THREE.Group();
       this.model.visible = false;
-      this.model.userData = {};
-      this.model.clear();
       glb.scene.scale.setScalar(0.82);
       glb.scene.traverse((o) => {
         if (!o.isMesh) return;
@@ -202,8 +203,23 @@ export class Boss {
     const p = this.model.parent;
     if (p) p.remove(this.model);
     if (this.usingGltf) {
-      if (this.mixer) { this.mixer.stopAllAction(); try { this.mixer.uncacheRoot(this.mixer.getRoot()); } catch (e) { /* ignore */ } }
-      return; // геометрия/скелет общие с исходным GLB — не освобождаем
+      if (this.mixer) {
+        this.mixer.stopAllAction();
+        try { this.mixer.uncacheRoot(this.mixer.getRoot()); } catch (e) { /* ignore */ }
+        this.mixer = null;
+      }
+      // Скелеты клонов владеют boneTexture; материалы фаз — собственные клоны (не общие с AssetLib).
+      const seen = new Set();
+      this.model.traverse((o) => {
+        if (o.isSkinnedMesh && o.skeleton && !seen.has(o.skeleton)) {
+          seen.add(o.skeleton);
+          o.skeleton.dispose();
+        }
+      });
+      for (const m of Object.values(this.gltfMats)) { if (m && m.dispose) m.dispose(); }
+      this.gltfMats = {}; this.clips = {}; this.activeClip = null;
+      this.model.clear();
+      return;
     }
     this.model.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
@@ -246,6 +262,7 @@ export class Boss {
     this.model.visible = true;
     this.model.position.set(this.x, 0, this.z);
     this.model.rotation.y = this.yaw;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = 0; this.prevYaw = this.yaw;
     if (this.stage === 4) {
       ctx.audio.bossAwaken(this.pos);
       ctx.screamer('final');
@@ -259,6 +276,7 @@ export class Boss {
     this.revealWas = this.revealed;
     this.revealed = false;
     this.model.visible = false;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevYaw = this.yaw;
     this.seesPlayer = false;
     this.investigate = null; this.investigateTimer = 0;
     this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
@@ -292,7 +310,7 @@ export class Boss {
       this.phase = ph;
       ctx.onBossPhase(this, ph);
       if (this.stage >= 3) {
-        this.state = 'recover'; this.timer = 0.5; this.kind = null;
+        this.state = 'recover'; this.timer = 0.5; this.kind = null; this.lastStrike = null;
         ctx.audio.bossRoar(this.pos);
         ctx.fx.shockwave(this.pos, 0xff5a2e, 4.2, 0.5);
       }
@@ -676,9 +694,10 @@ export class Boss {
 
   _beginWindup(kind, time, ctx, player) {
     const cfg = this.cfg;
-    this.state = 'windup'; this.kind = kind; this.timer = time;
+    this.state = 'windup'; this.kind = kind; this.timer = time; this.windupTime = time;
     this.lastStrike = null;
     this.hitDone = false;
+    this._forceClipRestart = true;
     // цель для прыжка/рывка
     if (kind === 'leap') {
       let tx = player.x, tz = player.z;
@@ -749,12 +768,35 @@ export class Boss {
     this.model.rotation.y = this.yaw;
   }
 
-  _playClip(name, ts = 1) {
+  _clipDuration(name) {
+    const act = this.clips[name];
+    const clip = act && act.getClip ? act.getClip() : null;
+    return clip ? clip.duration : 0;
+  }
+
+  // Контактный кадр клипа Blender (24 fps): Swipe — кадр 9 из 17 (доля 0.5),
+  // Slam — кадр 11 из 21 (доля 0.5). Масштаб подгоняет контакт ровно к концу замаха,
+  // поэтому урон наносится в момент визуального удара, а не до него.
+  _strikeScale(name, kind) {
+    const frac = kind === 'slam' ? 10 / 20 : 8 / 16;
+    const d = this._clipDuration(name);
+    return d > 0 && this.windupTime > 0 ? (d * frac) / this.windupTime : 1;
+  }
+
+  _playClip(name, ts = 1, restart = false) {
     if (!this.mixer) return;
     const act = this.clips[name];
     if (!act) return;
     if (this.activeClip === name) {
-      if (act.timeScale !== ts) act.timeScale = ts;
+      if (!restart) {
+        if (act.timeScale !== ts) act.timeScale = ts;
+        return;
+      }
+      act.reset();
+      act.timeScale = ts;
+      act.setEffectiveWeight(1);
+      act.fadeIn(0.08);
+      act.play();
       return;
     }
     const prev = this.activeClip ? this.clips[this.activeClip] : null;
@@ -772,29 +814,34 @@ export class Boss {
       this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);
       let clip = 'Idle', ts = 1;
       const st = this.state;
-      if (st === 'dying') clip = 'Dying';
-      else if (st === 'windup') { clip = 'Roar'; ts = this.kind === 'swipe' ? 2.1 : this.kind === 'slam' ? 1.7 : 1.9; }
-      else if (st === 'dash') { clip = 'Dash'; ts = 1.3; }
-      else if (st === 'leap') { clip = 'Leap'; ts = 1.0; }
+      if (st === 'dying') { clip = 'Dying'; ts = this._clipDuration('Dying') / 2.0 || 1; }
+      else if (st === 'windup') {
+        if (this.kind === 'swipe') { clip = 'Swipe'; ts = this._strikeScale('Swipe', 'swipe'); }
+        else if (this.kind === 'slam') { clip = 'Slam'; ts = this._strikeScale('Slam', 'slam'); }
+        else { clip = 'Roar'; ts = this._clipDuration('Roar') / Math.max(0.05, this.windupTime) || 1; }
+      } else if (st === 'dash') { clip = 'Dash'; ts = this._clipDuration('Dash') / Math.max(0.05, this.cfg.dashTime) || 1; }
+      else if (st === 'leap') { clip = 'Leap'; ts = this._clipDuration('Leap') / Math.max(0.05, this.cfg.leapTime) || 1; }
       else if (st === 'recover') {
-        if (this.lastStrike === 'slam') { clip = 'Slam'; ts = 1.25; }
-        else if (this.lastStrike === 'swipe') { clip = 'Swipe'; ts = 1.35; }
+        if (this.lastStrike === 'slam') { clip = 'Slam'; ts = this._strikeScale('Slam', 'slam'); }
+        else if (this.lastStrike === 'swipe') { clip = 'Swipe'; ts = this._strikeScale('Swipe', 'swipe'); }
       } else if (st === 'roam' && this.moving) {
         clip = this.seesPlayer ? 'Run' : 'Walk';
         ts = this.seesPlayer ? 1.15 : 0.95;
       }
-      this._playClip(clip, ts);
+      const force = this._forceClipRestart;
+      this._forceClipRestart = false;
+      this._playClip(clip, ts, force);
       this.mixer.update(dt);
-      // свечение фаз: глаза и раскалённые трещины (без смены геометрии)
+      // свечение фаз: глаза и раскалённые трещины (без смены геометрии); уровни ниже, без белого пересвета
       const rage = this.stage === 4 && this.phase >= 4;
       const pulse = 0.86 + 0.14 * Math.sin(this.animT * (rage ? 9 : 3.4));
       const eyeM = this.gltfMats['ChimeraEye'];
       const emberM = this.gltfMats['ChimeraEmber'];
       if (eyeM) {
-        eyeM.emissiveIntensity = (rage ? 6.8 : 2.6 + this.phase * 0.55) * pulse * (this.hitFlash > 0 ? 1.35 : 1);
+        eyeM.emissiveIntensity = (rage ? 3.4 : 1.25 + this.phase * 0.28) * pulse * (this.hitFlash > 0 ? 1.3 : 1);
         eyeM.color.setHex(rage ? 0xff2a08 : 0xff5a1a);
       }
-      if (emberM) emberM.emissiveIntensity = (rage ? 2.8 : 0.9 + this.phase * 0.32) * pulse;
+      if (emberM) emberM.emissiveIntensity = (rage ? 1.45 : 0.45 + this.phase * 0.16) * pulse;
       return;
     }
     this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);

@@ -9,16 +9,16 @@ OUT = os.path.abspath(os.path.join(HERE, "..", "..", "assets", "models", "chimer
 
 reset()
 # ---------- материалы ----------
-hide = mat("ChimeraHide", (0.040, 0.026, 0.018), 0.9)
-hide2 = mat("ChimeraHideLight", (0.085, 0.052, 0.032), 0.85)
+hide = mat("ChimeraHide", (0.032, 0.021, 0.015), 0.92)
+hide2 = mat("ChimeraHideLight", (0.062, 0.039, 0.024), 0.87)
 mane = mat("ChimeraMane", (0.012, 0.010, 0.009), 0.96)
-bone = mat("ChimeraBone", (0.56, 0.48, 0.34), 0.52)
+bone = mat("ChimeraBone", (0.28, 0.23, 0.16), 0.62)
 sinew = mat("ChimeraSinew", (0.26, 0.055, 0.045), 0.58)
-ember = mat("ChimeraEmber", (0.35, 0.05, 0.02), 0.5, emit=(1.0, 0.19, 0.03), emit_strength=2.6)
-eye = mat("ChimeraEye", (1.0, 0.25, 0.05), 0.3, emit=(1.0, 0.26, 0.04), emit_strength=8.0)
+ember = mat("ChimeraEmber", (0.35, 0.05, 0.02), 0.5, emit=(1.0, 0.19, 0.03), emit_strength=1.8)
+eye = mat("ChimeraEye", (0.9, 0.22, 0.04), 0.3, emit=(1.0, 0.26, 0.04), emit_strength=3.0)
 iron = mat("ChimeraIron", (0.06, 0.055, 0.05), 0.42, metal=0.85)
 hoof = mat("ChimeraHoof", (0.018, 0.016, 0.014), 0.32)
-maw = mat("ChimeraMaw", (0.17, 0.025, 0.028), 0.42)
+maw = mat("ChimeraMaw", (0.12, 0.020, 0.022), 0.48)
 
 b = Builder("ChimeraMesh")
 

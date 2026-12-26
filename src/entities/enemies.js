@@ -1,7 +1,7 @@
 // Обычные враги: Тени, Гончие, Стражи. Процедурные модели + конечные автоматы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=040';
-import { assets } from '../world/assets.js?v=040';
+import { ENEMIES } from '../data/config.js?v=041';
+import { assets } from '../world/assets.js?v=041';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
@@ -125,6 +125,7 @@ export class Enemy {
     this.lungeTimer = 0;
     this.recoverTimer = 0;
     this.animT = Math.random() * 6;
+    this.blockTimer = 0;
     this.usingGltf = false;
     this.mixer = null; this.clips = {}; this.curClip = null;
     this.model = null;
@@ -152,36 +153,62 @@ export class Enemy {
     }
     if (!this.model) this.model = buildEnemyModel(type);
     this.model.position.set(this.x, 0, this.z);
+    this.prevX = this.x; this.prevZ = this.z; this.prevFacing = this.facing;
     this.heardCooldown = 0;
   }
 
   // Переключение клипа GLB с коротким кроссфейдом (повторный вызов с тем же именем — no-op).
-  _setClip(name, ts = 1) {
+  _setClip(name, ts = 1, restart = false) {
     if (!this.mixer) return;
     const act = this.clips[name];
     if (!act) return;
-    if (this.curClip === name) { if (act.timeScale !== ts) act.timeScale = ts; return; }
+    if (this.curClip === name) {
+      if (act.timeScale !== ts) act.timeScale = ts;
+      if (!restart) return;
+      act.reset(); act.setEffectiveWeight(1); act.play();
+      return;
+    }
     const prev = this.curClip ? this.clips[this.curClip] : null;
     if (prev) prev.fadeOut(0.12);
     act.reset(); act.timeScale = ts; act.setEffectiveWeight(1); act.fadeIn(0.1); act.play();
     this.curClip = name;
   }
 
+  _clipDuration(name) {
+    const act = this.clips[name];
+    const clip = act && act.getClip ? act.getClip() : null;
+    return clip ? clip.duration : 0;
+  }
+  // Весь клип укладывается в фазу: Crouch -> lungeWindup, Lunge -> lungeTime, Recover -> recover.
+  _durationScale(name, phaseDur) {
+    const d = this._clipDuration(name);
+    return d > 0 && phaseDur > 0 ? d / phaseDur : 1;
+  }
+  // Контактный кадр клипа (доля длительности) приходится ровно на конец замаха.
+  _contactScale(name, windupDur, contactFrac) {
+    const d = this._clipDuration(name);
+    return d > 0 && windupDur > 0 ? (d * contactFrac) / windupDur : 1;
+  }
+
   _syncClip() {
     if (!this.mixer) return;
+    const cfg = this.cfg;
     if (this.type === 'shadow') {
       if (!this.aggro) this._setClip('Idle');
-      else if (this.state === 'windup') this._setClip('Reach', 1.8);
+      // Reach: удар в кадре 10 из 24 (смещение 9 кадров от старта, доля 9/23 длительности).
+      else if (this.state === 'windup') this._setClip('Reach', this._contactScale('Reach', cfg.windup, 9 / 23));
       else this._setClip('Move', 1.0);
     } else if (this.type === 'hound') {
       if (!this.aggro) this._setClip('Idle');
-      else if (this.state === 'windup') this._setClip('Crouch', 1.1);
-      else if (this.state === 'lunge') this._setClip('Lunge', 1.3);
-      else if (this.state === 'recover') this._setClip('Recover', 1.2);
+      else if (this.state === 'windup') this._setClip('Crouch', this._durationScale('Crouch', cfg.lungeWindup));
+      else if (this.state === 'lunge') this._setClip('Lunge', this._durationScale('Lunge', cfg.lungeTime));
+      else if (this.state === 'recover') this._setClip('Recover', this._durationScale('Recover', cfg.recover));
       else this._setClip('Run', 1.05);
     } else if (this.type === 'guard') {
-      if (!this.aggro) this._setClip('Idle', 1.0);
-      else if (this.state === 'windup') this._setClip('Slash', 1.45);
+      if (this.aggro && this.blockTimer > 0 && this.state !== 'windup') this._setClip('Block', 1.0);
+      else if (!this.aggro) this._setClip('Idle', 1.0);
+      // Slash: удар в кадре 11 из 24 (смещение 10 кадров, доля 10/23 длительности).
+      else if (this.state === 'windup') this._setClip('Slash', this._contactScale('Slash', cfg.windupTime, 10 / 23));
       else this._setClip('Walk', 1.1);
     }
   }
@@ -189,8 +216,21 @@ export class Enemy {
   dispose() {
     this.model.parent && this.model.parent.remove(this.model);
     if (this.usingGltf) {
-      if (this.mixer) this.mixer.stopAllAction();
-      return; // общие буферы GLB не освобождаем
+      if (this.mixer) {
+        this.mixer.stopAllAction();
+        try { this.mixer.uncacheRoot(this.mixer.getRoot()); } catch (e) { /* ignore */ }
+        this.mixer = null;
+      }
+      // Клоны получили собственные скелеты и boneTexture — освобождаем их; геометрии и материалы общие с AssetLib.
+      const seen = new Set();
+      this.model.traverse((o) => {
+        if (o.isSkinnedMesh && o.skeleton && !seen.has(o.skeleton)) {
+          seen.add(o.skeleton);
+          o.skeleton.dispose();
+        }
+      });
+      this.clips = {}; this.curClip = null;
+      return;
     }
     this.model.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
@@ -256,6 +296,7 @@ export class Enemy {
 
   update(dt, ctx) {
     if (!this.alive) return;
+    if (this.blockTimer > 0) this.blockTimer -= dt;
     if (this.mixer) { this._syncClip(); this.mixer.update(dt); }
     const cfg = this.cfg;
     const player = ctx.player;
@@ -412,6 +453,7 @@ export class Enemy {
       return;
     }
     if (dist < cfg.attackRange && los && this.cooldown <= 0) {
+      this.blockTimer = 0;
       this.state = 'windup'; this.timer = cfg.windupTime; return;
     }
     this.followPath(target, cfg.speed, dt, ctx, cfg.attackRange - 0.5);
@@ -459,6 +501,11 @@ export class Enemy {
     if (this.state === 'windup' && this.type !== 'guard') {
       // сбиваем замах
       this.state = 'recover'; this.recoverTimer = 0.5;
+    }
+    // Клип Block у Стража — визуальный отклик на заблокированный удар, без изменения состояния/баланса.
+    if (blocked && this.type === 'guard' && this.mixer && this.state !== 'windup') {
+      this.blockTimer = 0.5;
+      this._setClip('Block', 1.0, true);
     }
     if (!blocked && weaponId === 'file' && this.type === 'shadow') dmg *= 1.15;
     this._applyRawDamage(dmg, ctx);
