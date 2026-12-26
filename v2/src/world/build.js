@@ -1,12 +1,32 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=040';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=041';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
   createPickupModel, createCacheModel, createThroneModel, createSealModel,
-} from './models.js?v=040';
-import { assets } from './assets.js?v=040';
-import { Rng, hashSeed } from '../core/rng.js?v=040';
+} from './models.js?v=041';
+import { assets } from './assets.js?v=041';
+import { Rng, hashSeed } from '../core/rng.js?v=041';
+
+// Общие материалы сцены: переживают смену зоны, чтобы не перекомпилировать WebGL-программы каждый переход.
+const _stdCache = new Map();
+const _lamCache = new Map();
+const _basicCache = new Map();
+function sharedStd(key, opts) {
+  let m = _stdCache.get(key);
+  if (!m) { m = new THREE.MeshStandardMaterial(opts); m.userData.shared = true; _stdCache.set(key, m); }
+  return m;
+}
+function sharedLambert(key, opts) {
+  let m = _lamCache.get(key);
+  if (!m) { m = new THREE.MeshLambertMaterial(opts); m.userData.shared = true; _lamCache.set(key, m); }
+  return m;
+}
+function sharedBasic(key, opts) {
+  let m = _basicCache.get(key);
+  if (!m) { m = new THREE.MeshBasicMaterial(opts); m.userData.shared = true; _basicCache.set(key, m); }
+  return m;
+}
 
 function makeGlowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -117,7 +137,7 @@ export class WorldView {
     this.torchPositions = [];
     this.torchLights = [];
     for (let i = 0; i < 6; i++) {
-      const l = new THREE.PointLight(0xffa040, 0, 15, 1.45);
+      const l = new THREE.PointLight(0xffa040, 0, 15, 1.2);
       l.position.set(0, -50, 0);
       scene.add(l);
       this.torchLights.push(l);
@@ -141,7 +161,8 @@ export class WorldView {
     this.glowTex = makeGlowTexture();
     this.dustTex = makeDustTexture();
     this.dust = null; this.dustBase = null;
-    this.flickerSprites = [];
+    this.glows = [];
+    this.glowMesh = null;
     this.beamMats = null;
   }
 
@@ -171,19 +192,20 @@ export class WorldView {
     const usePbr = assets.hasTextures('wall', 'color', 'normal', 'rough') && assets.hasTextures('floor', 'color', 'normal', 'rough');
     let wallMat, floorMat, ceilMat;
     if (usePbr) {
-      const wset = (pbrCfg.wallSet === 'ruins' && assets.hasTextures('ruins', 'color', 'normal', 'rough')) ? assets.textures.ruins : assets.textures.wall;
+      const wallSet = (pbrCfg.wallSet === 'ruins' && assets.hasTextures('ruins', 'color', 'normal', 'rough')) ? 'ruins' : 'wall';
+      const wset = wallSet === 'ruins' ? assets.textures.ruins : assets.textures.wall;
       const fset = assets.textures.floor;
-      wallMat = new THREE.MeshStandardMaterial({
+      wallMat = sharedStd(`wall:${pal.key}:${wallSet}`, {
         map: wset.color, normalMap: wset.normal || null, roughnessMap: wset.rough || null,
         color: pbrCfg.wallTint ?? 0x9a938a, roughness: pbrCfg.wallRough ?? 0.92, metalness: 0.0,
         normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
       });
-      floorMat = new THREE.MeshStandardMaterial({
+      floorMat = sharedStd(`floor:${pal.key}`, {
         map: fset.color, normalMap: fset.normal || null, roughnessMap: fset.rough || null,
         color: pbrCfg.floorTint ?? 0x8e867a, roughness: pbrCfg.floorRough ?? 0.9, metalness: pbrCfg.floorMetal ?? 0.0,
         normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
       });
-      ceilMat = new THREE.MeshStandardMaterial({ map: wset.color, color: pbrCfg.ceilTint ?? 0x4a3c32, roughness: 1.0 });
+      ceilMat = sharedStd(`ceil:${pal.key}`, { map: wset.color, color: pbrCfg.ceilTint ?? 0x4a3c32, roughness: 1.0 });
       this._texDispose = [];
     } else {
       const wallTex = makeStoneTexture(pal.wall);
@@ -246,9 +268,9 @@ export class WorldView {
     const torches = zone.content.torches;
     this.torchPositions = torches.map((t) => ({ x: t.x, z: t.z, y: t.y2 }));
     const flameGeo = new THREE.ConeGeometry(0.125, 0.40, 5);
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const flameMat = sharedBasic('torch:flame', { color: 0xffffff });
     const handleGeo = new THREE.BoxGeometry(0.07, 0.55, 0.07);
-    const handleMat = new THREE.MeshLambertMaterial({ color: 0x2e1d10 });
+    const handleMat = sharedLambert('torch:handle', { color: 0x2e1d10 });
     const flameInst = new THREE.InstancedMesh(flameGeo, flameMat, Math.max(1, torches.length));
     const handleInst = new THREE.InstancedMesh(handleGeo, handleMat, Math.max(1, torches.length));
     const flameColor = new THREE.Color(pal.flame);
@@ -271,7 +293,7 @@ export class WorldView {
     // ---- декор тронного зала: колонны и ковёр ----
     if (palKey === 'throne') {
       const colGeo = new THREE.BoxGeometry(0.85, WALL_H, 0.85);
-      const colMat = new THREE.MeshLambertMaterial({ color: 0x7a5f4e });
+      const colMat = sharedLambert('throne:col', { color: 0x7a5f4e });
       const colPos = [[5, 7], [5, 11], [5, 15], [18, 7], [18, 11], [18, 15], [9, 5], [15, 5]];
       const cols = new THREE.InstancedMesh(colGeo, colMat, colPos.length);
       colPos.forEach(([cx, cy], i) => {
@@ -281,7 +303,7 @@ export class WorldView {
       });
       cols.instanceMatrix.needsUpdate = true; cols.frustumCulled = false;
       root.add(cols);
-      const capMat = new THREE.MeshLambertMaterial({ color: 0x9a7a4a });
+      const capMat = sharedLambert('throne:cap', { color: 0x9a7a4a });
       const capGeo = new THREE.BoxGeometry(1.15, 0.22, 1.15);
       const caps = new THREE.InstancedMesh(capGeo, capMat, colPos.length * 2);
       colPos.forEach(([cx, cy], i) => {
@@ -292,11 +314,11 @@ export class WorldView {
       });
       caps.instanceMatrix.needsUpdate = true; caps.frustumCulled = false;
       root.add(caps);
-      const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 32.4), new THREE.MeshStandardMaterial({ color: 0x3c1010, roughness: 0.96 }));
+      const carpet = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 32.4), sharedStd('throne:carpet', { color: 0x3c1010, roughness: 0.96 }));
       carpet.rotation.x = -Math.PI / 2;
       carpet.position.set(12.5 * CELL, 0.02, 33.0);
       root.add(carpet);
-      const trimMat = new THREE.MeshBasicMaterial({ color: 0x8f6f36 });
+      const trimMat = sharedBasic('throne:trim', { color: 0x8f6f36 });
       for (const sx of [-1, 1]) {
         const trim = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 32.4), trimMat);
         trim.rotation.x = -Math.PI / 2;
@@ -391,6 +413,7 @@ export class WorldView {
       }
     }
     this._buildDecor(zone, palKey, pal);
+    this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
     this._poolTimer = 0;
     this.updateTorchPool(zone.content.spawn.x, zone.content.spawn.z, true);
@@ -455,25 +478,26 @@ export class WorldView {
     const { spots, rng } = this._decorSpot(zone);
     const tx = assets.textures || {};
     const hasTex = (n) => !!(assets.hasTextures && assets.hasTextures(n, 'color'));
-    const S = (opts) => new THREE.MeshStandardMaterial(opts);
-    const matWood = S({ map: hasTex('wood') ? tx.wood.color : null, normalMap: hasTex('wood') && tx.wood.normal ? tx.wood.normal : null, roughnessMap: hasTex('wood') && tx.wood.rough ? tx.wood.rough : null, color: 0x9a7854, roughness: 0.85 });
-    const matWoodDark = S({ map: matWood.map, color: 0x4a3422, roughness: 0.9 });
-    const matIron = S({ map: hasTex('metal') ? tx.metal.color : null, normalMap: hasTex('metal') && tx.metal.normal ? tx.metal.normal : null, roughnessMap: hasTex('metal') && tx.metal.rough ? tx.metal.rough : null, color: 0x8a8a8e, metalness: 0.78, roughness: 0.52 });
-    const matStone = S({ map: hasTex('ruins') ? tx.ruins.color : null, normalMap: hasTex('ruins') && tx.ruins.normal ? tx.ruins.normal : null, color: pal.pbr?.wallTint ?? 0x9a938a, roughness: 0.95 });
-    const matStoneDark = S({ map: matStone.map, color: 0x6b645b, roughness: 0.96 });
-    const matBone = S({ color: 0xbbac88, roughness: 0.62 });
-    const matStraw = S({ color: 0x8a7436, roughness: 0.96 });
-    const matMoss = S({ color: 0x4c5c36, roughness: 0.96 });
-    const matCloth = S({ color: 0x6f1a1c, roughness: 0.92, side: THREE.DoubleSide });
-    const matGold = S({ map: hasTex('metal') ? tx.metal.color : null, color: 0xc79a4a, metalness: 0.82, roughness: 0.38 });
-    const matCandle = S({ color: 0xcdbb92, roughness: 0.7 });
-    const matWax = S({ color: 0x8a7c62, roughness: 0.8 });
-    const matIce = S({ color: 0x9fd2ee, roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.86, emissive: 0x0a2230, emissiveIntensity: 0.8 });
-    const matIceDeep = S({ color: 0x6fb0d8, roughness: 0.25, transparent: true, opacity: 0.74, emissive: 0x081a28, emissiveIntensity: 0.6 });
-    const matIceBeam = S({ color: 0x1f374b, roughness: 0.8 });
-    const matFire = new THREE.MeshBasicMaterial({ color: 0xffa040 });
-    const matFireHot = new THREE.MeshBasicMaterial({ color: 0xffe4a8 });
-    const matFrostGlow = new THREE.MeshBasicMaterial({ color: 0xb8f0ff });
+    const sig = `${palKey}|${hasTex('wood') ? 1 : 0}${hasTex('metal') ? 1 : 0}${hasTex('ruins') ? 1 : 0}`;
+    const S = (name, opts) => sharedStd(`decor:${name}:${sig}`, opts);
+    const matWood = S('wood', { map: hasTex('wood') ? tx.wood.color : null, normalMap: hasTex('wood') && tx.wood.normal ? tx.wood.normal : null, roughnessMap: hasTex('wood') && tx.wood.rough ? tx.wood.rough : null, color: 0x9a7854, roughness: 0.85 });
+    const matWoodDark = S('woodDark', { map: matWood.map, color: 0x4a3422, roughness: 0.9 });
+    const matIron = S('iron', { map: hasTex('metal') ? tx.metal.color : null, normalMap: hasTex('metal') && tx.metal.normal ? tx.metal.normal : null, roughnessMap: hasTex('metal') && tx.metal.rough ? tx.metal.rough : null, color: 0x8a8a8e, metalness: 0.78, roughness: 0.52 });
+    const matStone = S('stone', { map: hasTex('ruins') ? tx.ruins.color : null, normalMap: hasTex('ruins') && tx.ruins.normal ? tx.ruins.normal : null, color: pal.pbr?.wallTint ?? 0x9a938a, roughness: 0.95 });
+    const matStoneDark = S('stoneDark', { map: matStone.map, color: 0x6b645b, roughness: 0.96 });
+    const matBone = S('bone', { color: 0xbbac88, roughness: 0.62 });
+    const matStraw = S('straw', { color: 0x8a7436, roughness: 0.96 });
+    const matMoss = S('moss', { color: 0x4c5c36, roughness: 0.96 });
+    const matCloth = S('cloth', { color: 0x6f1a1c, roughness: 0.92, side: THREE.DoubleSide });
+    const matGold = S('gold', { map: hasTex('metal') ? tx.metal.color : null, color: 0xc79a4a, metalness: 0.82, roughness: 0.38 });
+    const matCandle = S('candle', { color: 0x9a8868, roughness: 0.84 });
+    const matWax = S('wax', { color: 0x8a7c62, roughness: 0.8 });
+    const matIce = S('ice', { color: 0x9fd2ee, roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.86, emissive: 0x0a2230, emissiveIntensity: 0.8 });
+    const matIceDeep = S('iceDeep', { color: 0x6fb0d8, roughness: 0.25, transparent: true, opacity: 0.74, emissive: 0x081a28, emissiveIntensity: 0.6 });
+    const matIceBeam = S('iceBeam', { color: 0x1f374b, roughness: 0.8 });
+    const matFire = sharedBasic('decor:fire', { color: 0xffa040 });
+    const matFireHot = sharedBasic('decor:fireHot', { color: 0xffe4a8 });
+    const matFrostGlow = sharedBasic('decor:frostGlow', { color: 0xb8f0ff });
     const cube = new THREE.BoxGeometry(1, 1, 1);
     const ico = new THREE.IcosahedronGeometry(1, 1);
     const cyl6 = new THREE.CylinderGeometry(1, 1, 1, 6);
@@ -481,14 +505,9 @@ export class WorldView {
     const cone6 = new THREE.ConeGeometry(1, 1, 6);
     const root = this.root;
 
+    // Ореолы свечения собираются в один инстансный billboard-меш (1 draw call вместо десятков Sprite).
     const addGlow = (x, y, z, size, color, opacity = 0.45) => {
-      const m = new THREE.SpriteMaterial({ map: this.glowTex, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
-      const s = new THREE.Sprite(m);
-      s.position.set(x, y, z);
-      s.scale.set(size, size, 1);
-      root.add(s);
-      this.flickerSprites.push({ s, base: opacity, phase: rng.float() * 6.28, speed: 6 + rng.float() * 5 });
-      return s;
+      this.glows.push({ x, y, z, size, color, opacity, phase: rng.float() * 6.28, speed: 6 + rng.float() * 5 });
     };
 
     // ---- балки/рёбра потолка во всех зонах ----
@@ -691,6 +710,73 @@ export class WorldView {
     }
   }
 
+  _buildGlows() {
+    const list = this.glows;
+    if (!list.length) { this.glowMesh = null; return; }
+    const n = list.length;
+    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), op = new Float32Array(n), ps = new Float32Array(n * 2);
+    const c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const g = list[i];
+      pos[i * 3] = g.x; pos[i * 3 + 1] = g.y; pos[i * 3 + 2] = g.z;
+      c.setHex(g.color);
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      size[i] = g.size; op[i] = g.opacity;
+      ps[i * 2] = g.phase; ps[i * 2 + 1] = g.speed;
+    }
+    const quad = new THREE.PlaneGeometry(1, 1);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = quad.index;
+    geo.setAttribute('position', quad.attributes.position);
+    geo.setAttribute('uv', quad.attributes.uv);
+    geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(pos, 3));
+    geo.setAttribute('iColor', new THREE.InstancedBufferAttribute(col, 3));
+    geo.setAttribute('iSize', new THREE.InstancedBufferAttribute(size, 1));
+    geo.setAttribute('iOpacity', new THREE.InstancedBufferAttribute(op, 1));
+    geo.setAttribute('iPhaseSpeed', new THREE.InstancedBufferAttribute(ps, 2));
+    geo.instanceCount = n;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uMap: { value: this.glowTex }, uTime: { value: 0 } },
+      vertexShader: `
+        attribute vec3 iPos;
+        attribute vec3 iColor;
+        attribute float iSize;
+        attribute float iOpacity;
+        attribute vec2 iPhaseSpeed;
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying float vOpacity;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+          mv.xy += position.xy * iSize;
+          gl_Position = projectionMatrix * mv;
+          float fl = 0.78 + 0.16 * sin(uTime * iPhaseSpeed.y + iPhaseSpeed.x) + 0.08 * sin(uTime * 19.3 + iPhaseSpeed.x * 2.1);
+          vColor = iColor;
+          vOpacity = iOpacity * fl;
+          vUv = uv;
+        }`,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        varying float vOpacity;
+        void main() {
+          vec4 t = texture2D(uMap, vUv);
+          gl_FragColor = vec4(vColor, t.a * vOpacity);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    this.root.add(mesh);
+    this.glowMesh = { mesh, geo, mat };
+  }
+
   _buildAtmosphere(zone, palKey, pal) {
     const pbr = pal.pbr || {};
     // Пыль/пепел/ледяная крошка вокруг игрока
@@ -813,13 +899,10 @@ export class WorldView {
     }
   }
 
-  update(dt, time, playerPos) {
+  update(dt, time, playerPos, camera, renderer) {
     this._time = time;
-    // мерцание ореолов свечей/факелов/бра
-    for (const f of this.flickerSprites) {
-      const fl = 0.78 + 0.16 * Math.sin(time * f.speed + f.phase) + 0.08 * Math.sin(time * 19.3 + f.phase * 2.1);
-      f.s.material.opacity = f.base * fl;
-    }
+    // мерцание ореолов свечения — в шейдере одного инстансного меша
+    if (this.glowMesh) this.glowMesh.mat.uniforms.uTime.value = time;
     // пыль/пепел/ледяная крошка вокруг игрока
     if (this.dust && playerPos && this.dustBase) {
       const pos = this.dust.geo.attributes.position.array;
@@ -846,7 +929,7 @@ export class WorldView {
     for (let k = 0; k < this.torchLights.length; k++) {
       const l = this.torchLights[k];
       if (!l.userData.on) { l.intensity = 0; continue; }
-      const fl = ((this.lights && this.lights.torchI) || 21) * (1 + Math.sin(time * 9.3 + k * 2.1) * 0.12 + Math.sin(time * 23.7 + k) * 0.07);
+      const fl = ((this.lights && this.lights.torchI) || 32) * (1 + Math.sin(time * 9.3 + k * 2.1) * 0.12 + Math.sin(time * 23.7 + k) * 0.07);
       l.intensity = fl;
     }
     // покачивание находок
@@ -906,19 +989,20 @@ export class WorldView {
       this.dust.geo.dispose(); this.dust.mat.dispose();
       this.dust = null; this.dustBase = null;
     }
-    this.flickerSprites = [];
-    // очистка геометрий/материалов/текстур
+    this.glows = [];
+    this.glowMesh = null;
+    // очистка геометрий/уникальных материалов/текстур (общие материалы и PBR-текстуры не трогаем)
     const root = this.root;
     root.traverse((o) => {
       if (o.isSprite) {
-        if (o.material) o.material.dispose();
+        if (o.material && !o.material.userData.shared) o.material.dispose();
         return;
       }
       if (o.isMesh || o.isInstancedMesh) {
         if (o.geometry) o.geometry.dispose();
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
-          if (!m) continue;
+          if (!m || m.userData.shared) continue;
           // общие PBR-текстуры ассетов не трогаем; освобождаем только собственные canvas-текстуры зоны
           if (m.map && (this._texDispose || []).includes(m.map)) m.map.dispose();
           m.dispose();
@@ -933,6 +1017,7 @@ export class WorldView {
     this.chests.clear(); this.altars.clear(); this.statues.clear(); this.pickups.clear(); this.barriers.clear();
     this.animated = [];
     this.cache = null; this.seal = null; this.exitGroups = [];
+    this.flameInst = null;
     this.torchPositions = [];
     for (const l of this.torchLights) { l.intensity = 0; l.userData.on = false; }
   }

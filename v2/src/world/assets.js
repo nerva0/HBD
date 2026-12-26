@@ -1,8 +1,8 @@
 // Загрузчик ассетов HBD 0.4.0: PBR-текстуры (ambientCG CC0, обработаны) и GLB-модели Blender.
 // Все пути локальные (./assets/...), без CDN и сборщика.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=040';
-import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=040';
+import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=041';
+import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=041';
 
 const BASE = new URL('../../assets/', import.meta.url);
 
@@ -99,10 +99,21 @@ class AssetLib {
   }
 
   // Клон модели с собственным скелетом (SkeletonUtils), исходные буферы общие — не dispose'ить!
+  // Все SkinnedMesh одной модели вешаются на один общий скелет клона: экономит boneTexture/обновления.
   cloneModel(name) {
     const g = this.gltfs[name];
     if (!g) return null;
-    return { scene: cloneSkeleton(g.scene), animations: g.animations || [] };
+    const scene = cloneSkeleton(g.scene);
+    let shared = null;
+    scene.traverse((o) => {
+      if (!o.isSkinnedMesh || !o.skeleton) return;
+      if (!shared) { shared = o.skeleton; return; }
+      if (o.skeleton !== shared) {
+        if (o.skeleton.boneTexture) o.skeleton.dispose();
+        o.skeleton = shared;
+      }
+    });
+    return { scene, animations: g.animations || [] };
   }
 
   // Клон части weapons.glb (File/Hammer/Sword/Katana/Gun), без скелета.

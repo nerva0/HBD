@@ -1,8 +1,69 @@
 // Процедурные 3D-модели: оружие, статуи духов, сундуки, алтари, барьеры, порталы, трон, печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
+import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=041';
 
-function lam(color, extra = {}) { return new THREE.MeshLambertMaterial({ color, ...extra }); }
-function basic(color, extra = {}) { return new THREE.MeshBasicMaterial({ color, ...extra }); }
+// Общие материалы пропсов (переживают смену зоны вместе с WebGL-программами).
+const _matCache = new Map();
+function lam(color, extra = {}) {
+  const key = 'L|' + color + '|' + JSON.stringify(extra);
+  let m = _matCache.get(key);
+  if (!m) {
+    m = new THREE.MeshLambertMaterial({ color, ...extra });
+    m.userData.shared = true;
+    _matCache.set(key, m);
+  }
+  return m;
+}
+function basic(color, extra = {}) {
+  const key = 'B|' + color + '|' + JSON.stringify(extra);
+  let m = _matCache.get(key);
+  if (!m) {
+    m = new THREE.MeshBasicMaterial({ color, ...extra });
+    m.userData.shared = true;
+    _matCache.set(key, m);
+  }
+  return m;
+}
+// Уникальный материал для анимируемых opacity/color (не кэшируется и освобождается при dispose зоны).
+function uniqBasic(color, extra = {}) { return new THREE.MeshBasicMaterial({ color, ...extra }); }
+
+// Слияние статических мешей группы по материалам: меньше draw calls, геометрий и загрузок на GPU.
+// keep — объекты/поддеревья, которые должны остаться отдельными (анимация, скрытие, смена opacity).
+function bakeStatic(root, keep = []) {
+  const skip = new Set(keep);
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const groups = new Map();
+  const remove = [];
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material)) return;
+    for (let p = o; p && p !== root; p = p.parent) { if (skip.has(p)) return; }
+    if (skip.has(o)) return;
+    const g = o.geometry;
+    if (!g || !g.attributes || !g.attributes.position || !o.material) return;
+    const m4 = new THREE.Matrix4().multiplyMatrices(invRoot, o.matrixWorld);
+    const cg = g.index ? g.toNonIndexed() : g.clone();
+    cg.applyMatrix4(m4);
+    let grp = groups.get(o.material.uuid);
+    if (!grp) { grp = { mat: o.material, geos: [] }; groups.set(o.material.uuid, grp); }
+    grp.geos.push(cg);
+    remove.push(o);
+  });
+  for (const o of remove) {
+    if (o.parent) o.parent.remove(o);
+    if (o.geometry) o.geometry.dispose();
+  }
+  for (const { mat, geos } of groups.values()) {
+    let merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) {
+      for (const gg of geos) root.add(new THREE.Mesh(gg, mat));
+      continue;
+    }
+    if (geos.length > 1) for (const gg of geos) gg.dispose();
+    root.add(new THREE.Mesh(merged, mat));
+  }
+  return root;
+}
 
 function box(parent, w, h, d, x, y, z, material, rx = 0, ry = 0, rz = 0) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
@@ -67,7 +128,7 @@ export function createWeaponModel(id, unlit = false) {
     box(g, 0.05, 0.14, 0.1, 0, -0.17, 0.08, woodDark, 0.35);
     box(g, 0.07, 0.07, 0.14, 0, 0.12, 0.1, gold);
   }
-  return g;
+  return bakeStatic(g);
 }
 
 // ================== СУНДУК ==================
@@ -83,8 +144,10 @@ export function createChestModel(woodColor = 0x52311a, ironColor = 0xd4a442) {
   lidPivot.position.set(0, 0.5, -0.33);
   box(lidPivot, 0.96, 0.2, 0.7, 0, 0.1, 0.33, wood);
   box(lidPivot, 1.0, 0.06, 0.74, 0, 0.2, 0.33, iron);
+  bakeStatic(lidPivot);
   group.add(lidPivot);
   box(group, 0.2, 0.12, 0.04, 0, 0.42, 0.36, glow); // замок-огонёк
+  bakeStatic(group, [lidPivot]);
   return { group, lidPivot };
 }
 
@@ -158,8 +221,8 @@ export function createStatueModel(spirit) {
     box(g, 0.1, 0.56, 0.12, 0, 1.02, -0.46, stoneDark, -0.5);
   }
 
-  // Свечение активации (скрыто по умолчанию)
-  const glowMat = basic(0xffc860, { transparent: true, opacity: 0.0 });
+  // Свечение активации (скрыто по умолчанию) — уникальный материал (меняется opacity).
+  const glowMat = uniqBasic(0xffc860, { transparent: true, opacity: 0.0 });
   const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.7, 12, 1, true), glowMat);
   glow.position.set(0, 1.6, 0);
   glow.visible = false;
@@ -178,6 +241,8 @@ export function createStatueModel(spirit) {
   }
   eyes.visible = false;
   g.add(eyes);
+  bakeStatic(eyes);
+  bakeStatic(g, [glow, eyes]);
   g.userData = { glow, eyes, glowMat };
   return g;
 }
@@ -194,10 +259,11 @@ export function createAltarModel() {
   cyl(g, 0.52, 0.4, 0.2, 0, 1.34, 0, stoneLight, 0, 0, 12);
   cyl(g, 0.44, 0.44, 0.06, 0, 1.45, 0, gold, 0, 0, 12);
   const orb = sphere(g, 0.2, 0, 1.72, 0, basic(0x7fe6ff), 12, 8);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.035, 6, 24), basic(0x7fe6ff, { transparent: true, opacity: 0.65 }));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.035, 6, 24), uniqBasic(0x7fe6ff, { transparent: true, opacity: 0.65 }));
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.03;
   g.add(ring);
+  bakeStatic(g, [orb, ring]);
   g.userData = { orb, ring };
   return g;
 }
@@ -211,13 +277,14 @@ export function createExitModel(veilColor = 0x9fd8ff, lightColor = 0xa8ddff) {
   box(g, 0.35, 2.7, 0.35, 0.85, 1.35, 0, stone);
   box(g, 2.15, 0.35, 0.42, 0, 2.75, 0, stone);
   box(g, 2.0, 0.12, 0.2, 0, 2.95, 0, gold);
-  const veilMat = basic(veilColor, { transparent: true, opacity: 0.28, side: THREE.DoubleSide });
+  const veilMat = uniqBasic(veilColor, { transparent: true, opacity: 0.28, side: THREE.DoubleSide });
   const veil = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.5), veilMat);
   veil.position.set(0, 1.3, 0);
   g.add(veil);
   const light = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), basic(lightColor, { transparent: true, opacity: 0.22 }));
   light.rotation.x = -Math.PI / 2; light.position.y = 0.02;
   g.add(light);
+  bakeStatic(g, [veil]);
   g.userData = { veil, veilMat };
   return g;
 }
@@ -261,7 +328,7 @@ export function createBarrierModel(type) {
     sphere(g, 0.06, -0.35, 2.15, 0.3, eye);
     sphere(g, 0.06, 0.35, 2.15, 0.3, eye);
   }
-  return g;
+  return bakeStatic(g);
 }
 
 // ================== ТРОН И ПЕЧАТЬ ==================
@@ -280,13 +347,13 @@ export function createThroneModel() {
   cone(g, 0.2, 0.5, 0.62, 3.45, -0.48, gold);
   box(g, 0.28, 0.9, 0.95, -0.85, 1.25, 0.05, dark);
   box(g, 0.28, 0.9, 0.95, 0.85, 1.25, 0.05, dark);
-  return g;
+  return bakeStatic(g);
 }
 
 export function createSealModel() {
   const g = new THREE.Group();
-  const matOuter = basic(0xff4a26, { transparent: true, opacity: 0.75, side: THREE.DoubleSide });
-  const matInner = basic(0xffb347, { transparent: true, opacity: 0.5, side: THREE.DoubleSide });
+  const matOuter = uniqBasic(0xff4a26, { transparent: true, opacity: 0.75, side: THREE.DoubleSide });
+  const matInner = uniqBasic(0xffb347, { transparent: true, opacity: 0.5, side: THREE.DoubleSide });
   const outer = new THREE.Mesh(new THREE.RingGeometry(2.35, 2.6, 40), matOuter);
   outer.rotation.x = -Math.PI / 2; outer.position.y = 0.035; g.add(outer);
   const inner = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.45, 32), matInner);
@@ -299,6 +366,7 @@ export function createSealModel() {
     b.rotation.y = a;
     spokes.add(b);
   }
+  bakeStatic(spokes);
   g.add(spokes);
   g.userData = { outer, inner, matOuter, matInner, spokes };
   return g;
@@ -316,12 +384,15 @@ export function createPickupModel(kind, ref) {
     cyl(g, 0.22, 0.28, 0.8, 0, 0.4, 0, lam(0x40382e), 0, 0, 8);
     const ringM = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.025, 6, 20), basic(0xffd27a, { transparent: true, opacity: 0.8 }));
     ringM.rotation.x = -Math.PI / 2; ringM.position.y = 0.83; g.add(ringM);
+    bakeStatic(g);
   } else if (kind === 'memory') {
-    const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), basic(0x8fe8ff));
+    const spinMat = basic(0x8fe8ff);
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), spinMat);
     m.position.y = 1.05; g.add(m);
     const halo = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.018, 6, 24), basic(0x8fe8ff, { transparent: true, opacity: 0.65 }));
     halo.rotation.x = -Math.PI / 2; halo.position.y = 1.05; g.add(halo);
     const ped = cyl(g, 0.2, 0.26, 0.55, 0, 0.27, 0, lam(0x4a4338), 0, 0, 8);
+    bakeStatic(g, [m, halo]);
     g.userData = { spin: m, halo };
     void ped;
   } else {
@@ -338,6 +409,7 @@ export function createPickupModel(kind, ref) {
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), glowM);
     disc.rotation.x = -Math.PI / 2; disc.position.y = 0.03; g.add(disc);
     const ped = cyl(g, 0.16, 0.24, 0.45, 0, 0.22, 0, lam(0x3c352c), 0, 0, 8);
+    bakeStatic(g);
     void ped;
   }
   return g;
@@ -348,7 +420,6 @@ export function createCacheModel() {
   const g = new THREE.Group();
   const gold = lam(0xc09a48);
   const dark = lam(0x2b211a);
-  const glow = basic(0xffd27a);
   box(g, 1.5, 0.35, 1.1, 0, 0.18, 0, dark);
   box(g, 1.3, 0.62, 0.92, 0, 0.72, 0, dark);
   box(g, 1.36, 0.1, 0.98, 0, 0.55, 0, gold);
@@ -357,17 +428,21 @@ export function createCacheModel() {
   lid.position.set(0, 1.03, -0.46);
   box(lid, 1.34, 0.22, 0.96, 0, 0.11, 0.46, dark);
   box(lid, 1.4, 0.07, 1.0, 0, 0.22, 0.46, gold);
+  bakeStatic(lid);
   g.add(lid);
   const crown = new THREE.Group();
   crown.position.set(0, 1.25, 0);
-  cyl(crown, 0.24, 0.26, 0.14, 0, 0, 0, basic(0xffcf5a), 0, 0, 10);
+  const crownMat = basic(0xffcf5a);
+  cyl(crown, 0.24, 0.26, 0.14, 0, 0, 0, crownMat, 0, 0, 10);
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
-    cone(crown, 0.07, 0.26, Math.sin(a) * 0.2, 0.18, Math.cos(a) * 0.2, basic(0xffcf5a));
+    cone(crown, 0.07, 0.26, Math.sin(a) * 0.2, 0.18, Math.cos(a) * 0.2, crownMat);
   }
+  bakeStatic(crown);
   crown.visible = false;
   g.add(crown);
-  const orb = sphere(g, 0.12, 0, 1.0, 0, glow);
+  const orb = sphere(g, 0.12, 0, 1.0, 0, uniqBasic(0xffd27a));
+  bakeStatic(g, [lid, crown, orb]);
   g.userData = { lid, crown, orb };
   return g;
 }

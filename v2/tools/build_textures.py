@@ -36,7 +36,15 @@ for name, (asset, size, mul, gamma, sat, contrast, _) in SETS.items():
     color.save(os.path.join(DST, name + "_color.jpg"), quality=84, optimize=True)
     for suffix, out in (("NormalGL", "normal"), ("Roughness", "rough")):
         src = base + "_" + suffix + ".jpg"
-        if os.path.exists(src):
+        if not os.path.exists(src): continue
+        if suffix == "Roughness" and name == "floor":
+            # 0.4.1: каменный пол не должен быть зеркальным — поднимаем шероховатость
+            # (среднее 0.86, Contrast сохранён), иначе PBR-блики выжигают сцену.
+            a = np.asarray(Image.open(src).convert("L").resize((size, size), Image.LANCZOS), dtype=np.float32) / 255.0
+            a = np.clip(0.86 + (a - float(a.mean())) * 0.90, 0.0, 1.0)
+            Image.fromarray((a * 255).astype(np.uint8)).save(
+                os.path.join(DST, f"{name}_{out}.jpg"), quality=86, optimize=True)
+        else:
             Image.open(src).convert("RGB").resize((size, size), Image.LANCZOS).save(
                 os.path.join(DST, f"{name}_{out}.jpg"), quality=86, optimize=True)
     m = base + "_Metalness.jpg"
