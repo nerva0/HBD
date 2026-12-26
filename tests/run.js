@@ -1,29 +1,29 @@
 // Автотесты логики и интеграции HBD v3. Запуск: /tests.html (или tests/ci.mjs в CI).
 import * as THREE from '../vendor/three/three.module.min.js';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=062';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=062';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=062';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=063';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=063';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=063';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=062';
-import { generateZone } from '../src/world/map.js?v=062';
-import { Solids } from '../src/world/solids.js?v=062';
-import { routeTo } from '../src/world/route.js?v=062';
-import { SPARK_LIMIT } from '../src/data/motion.js?v=062';
-import { Nav } from '../src/world/nav.js?v=062';
-import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=062';
-import { Input } from '../src/core/input.js?v=062';
-import { UI } from '../src/ui/ui.js?v=062';
+} from '../src/data/config.js?v=063';
+import { generateZone } from '../src/world/map.js?v=063';
+import { Solids } from '../src/world/solids.js?v=063';
+import { routeTo } from '../src/world/route.js?v=063';
+import { SPARK_LIMIT } from '../src/data/motion.js?v=063';
+import { Nav } from '../src/world/nav.js?v=063';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=063';
+import { Input } from '../src/core/input.js?v=063';
+import { UI } from '../src/ui/ui.js?v=063';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=062';
-import { Boss } from '../src/entities/boss.js?v=062';
-import { Enemy } from '../src/entities/enemies.js?v=062';
-import { assets } from '../src/world/assets.js?v=062';
-import { Game } from '../src/systems/game.js?v=062';
-import { SCENES } from '../src/data/scenes.js?v=062';
+} from '../src/systems/rules.js?v=063';
+import { Boss } from '../src/entities/boss.js?v=063';
+import { Enemy } from '../src/entities/enemies.js?v=063';
+import { assets } from '../src/world/assets.js?v=063';
+import { Game } from '../src/systems/game.js?v=063';
+import { SCENES } from '../src/data/scenes.js?v=063';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -691,6 +691,54 @@ try {
     nav.setBlocked(['2,0']);
     check('Съёмная преграда не скрывает модель', !nav.occluded(1.5,1.5,13.5,1.5,1));
   }
+  section('Парирование и контратака');
+  {
+    const g=makeTestGame();
+    g.startNewGame('counter');
+    g.goToZone(5);
+    const p=g.player,r=g.run,e=g.enemies[0];
+    const reset=()=>{
+      g.equipWeapon('file');
+      Object.assign(p,{yaw:0,guardCooldown:0,dodgeTimer:0,invulnTimer:0,attackCooldown:0});
+      Object.assign(e,{x:p.x,z:p.z-1.42,stagger:0});
+      Object.assign(r,{hp:100,stamina:100,exhausted:false,wardCharges:0});
+    };
+    reset();
+    g.onKey('KeyC');
+    check('Защита расходует выносливость и запрещает одновременную атаку',p.guardLeft>0 && r.stamina===88 && (g.playerAttack(),!p.pendingStrike));
+    r.wardCharges=1;
+    g.damagePlayer(10,e,e.type);
+    check('Парирование сохраняет оберег и оглушает врага',r.wardCharges===1 && r.hp===100 && e.stagger>0 && p.counterLeft>0);
+    g.playerAttack();
+    check('Следующая атака усилена однократно',p.pendingStrike.damage===WEAPON_BY_ID.file.damage*1.8 && p.counterLeft===0);
+    const prevHp=e.hp;
+    for(let i=0;i<10;i++)g.stepSim(1/60);
+    check('Ответный удар попадает по оглушённому противнику',e.hp<prevHp-WEAPON_BY_ID.file.damage);
+    reset();g.parry();e.z=p.z+1;
+    check('Удар со спины проходит',g.damagePlayer(10,e,e.type) && r.hp===90);
+    reset();g.parry();
+    check('Удар по площади не парируется',g.damagePlayer(10,{x:p.x,z:p.z-1},'warden'));
+    reset();g.parry();
+    for(let i=0;i<18;i++)g.stepSim(1/60);
+    g.parry();
+    check('Окно защиты истекло, повторное нажатие в перезарядке не помогает',!p.guardLeft && g.damagePlayer(10,e,e.type));
+    reset();g.equipWeapon('gun');g.parry();
+    check('Огнестрел не парирует',!p.guardLeft && r.stamina===100);
+    reset();g.parry();g.equipWeapon('sword');
+    check('Смена оружия сбрасывает защиту',!p.guardLeft);
+    g.applySettings({cameraShake:false,fov:112});
+    g.addCameraShake(.4,.2);
+    check('Тряска отключается, поле зрения ограничено',p.shakeTime===0 && g.camera.fov===96);
+    g.applySettings({cameraShake:true,fov:76});
+    g.goToZone(6);
+    const item=g.zone.content.pickups[0],model=g.world.pickups.get(item.id).group;
+    g.world.updateSight(g.nav,item.x,item.z,false);
+    check('Находка в открытом поле зрения видима',model.visible);
+    g.world.setPickupVisible(item.id,false);
+    g.world.updateSight(g.nav,item.x+4,item.z,true);
+    check('Кат-сцена не возвращает собранные предметы',!model.visible);
+    check('Восемь плавильных печей имеют сплошное основание',g.world.solids.list.filter(a=>a.high && a.rx===1.425).length===8);
+  }
   section('Коллизии, карта и анимация');
   {
     const zone={w:5,h:5,grid:new Uint8Array(25).fill(1),secretMask:new Uint8Array(25)};
@@ -984,6 +1032,8 @@ try {
     hound: ['Idle', 'Move', 'Run', 'Crouch', 'Lunge', 'Recover'],
     guard: ['Idle', 'Walk', 'Slash', 'Block'],
     warden: ['Idle', 'Walk', 'Slash', 'Block'],
+    alchemist: ['Idle', 'Walk', 'Slash', 'Block'],
+    wraith: ['Idle', 'Move', 'Reach'],
   };
   for (const [name, clips] of Object.entries(_reqClips)) {
     const g = assets.gltfs[name];
@@ -1626,7 +1676,7 @@ section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, д�
         playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
 
       // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
-      const { AudioSys } = await import('../src/systems/audio.js?v=062');
+      const { AudioSys } = await import('../src/systems/audio.js?v=063');
       const a = new AudioSys();
       a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
       a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;

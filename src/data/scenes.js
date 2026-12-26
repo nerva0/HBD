@@ -22,7 +22,7 @@ export const SCENES = {
   },
 };
 
-import { CHAPTERS } from './bells.js?v=062';
+import { CHAPTERS } from './bells.js?v=063';
 for (const [id, chapter] of Object.entries(CHAPTERS)) {
   SCENES['bells' + id] = { kicker: 'НИЖНИЙ ГОРОД  /  ' + ['I','II','III'][id - 5],
     title: chapter.title, lines: chapter.lines, lineMs: 2000 };

@@ -5,32 +5,32 @@ import {
   ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
-} from '../data/config.js?v=062';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=062';
-import { sealGateState, unlockAchievements } from './rules.js?v=062';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=062';
-import { makeZoneStreams, Rng } from '../core/rng.js?v=062';
+} from '../data/config.js?v=063';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=063';
+import { sealGateState, unlockAchievements } from './rules.js?v=063';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=063';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=063';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
   defaultArchive, clone, deploymentName, freshRun as makeFreshRun, SAVE_VERSION,
-} from '../core/save.js?v=062';
-import { Progress } from './progress.js?v=062';
-import { generateZone } from '../world/map.js?v=062';
-import { Nav } from '../world/nav.js?v=062';
-import { WorldView } from '../world/build.js?v=062';
-import { createWeaponModel } from '../world/models.js?v=062';
-import { MOTION } from '../data/motion.js?v=062';
-import { createViewModel, animateWeapon } from '../world/viewmodel.js?v=062';
-import { makeBlobShadow } from '../world/shadows.js?v=062';
-import { assets } from '../world/assets.js?v=062';
-import { Enemy } from '../entities/enemies.js?v=062';
-import { Boss } from '../entities/boss.js?v=062';
-import { FX } from './fx.js?v=062';
-import { RandomEvents } from './events.js?v=062';
-import { SCENES } from '../data/scenes.js?v=062';
+} from '../core/save.js?v=063';
+import { Progress } from './progress.js?v=063';
+import { generateZone } from '../world/map.js?v=063';
+import { Nav } from '../world/nav.js?v=063';
+import { WorldView } from '../world/build.js?v=063';
+import { createWeaponModel } from '../world/models.js?v=063';
+import { MOTION, PARRY } from '../data/motion.js?v=063';
+import { createViewModel, animateWeapon } from '../world/viewmodel.js?v=063';
+import { makeBlobShadow } from '../world/shadows.js?v=063';
+import { assets } from '../world/assets.js?v=063';
+import { Enemy } from '../entities/enemies.js?v=063';
+import { Boss } from '../entities/boss.js?v=063';
+import { FX } from './fx.js?v=063';
+import { RandomEvents } from './events.js?v=063';
+import { SCENES } from '../data/scenes.js?v=063';
 
-import { CHAPTERS, WARDEN, ROUTE } from '../data/bells.js?v=062';
-import { activate, castEcho, complete, makeWarden, objective, updateBells } from './bells.js?v=062';
+import { CHAPTERS, WARDEN, ROUTE } from '../data/bells.js?v=063';
+import { activate, castEcho, complete, makeWarden, objective, updateBells } from './bells.js?v=063';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -90,6 +90,7 @@ export class Game {
     this.ui.attach(this);
     this.audio.applySettings(this.settings);
     this.engine.setQuality(this.settings.quality || 'medium');
+    this.applyFov();
 
     // отладочные параметры URL
     const qs = new URLSearchParams(location.search);
@@ -101,7 +102,11 @@ export class Game {
 
     // обработчики ввода
     this.input.onAction = (code) => this.onKey(code);
-    this.input.onMouseDown = (button) => { if (this.state === 'playing' && button === 0) this.playerAttack(); };
+    this.input.onMouseDown = button => {
+      if(this.state!=='playing')return;
+      if(button===0)this.playerAttack();
+      if(button===2)this.parry();
+    };
     // Колесо обрабатывается только в applyFrameInput (одно накопленное событие за кадр), без onWheel-дубля.
     this.input.onLockLost = () => { if (this.state === 'playing') this.pause(true); };
     this.booted = true;
@@ -158,8 +163,16 @@ export class Game {
   _persistArchive() { return this.progress.archive(this.archive); }
 
   // ===================== НАСТРОЙКИ И МУЗЫКА =====================
+  applyFov() {
+    this.settings.fov=clamp(Number(this.settings.fov)||76,64,96);
+    this.camera.fov=this.settings.fov;
+    this.camera.updateProjectionMatrix();
+  }
+
   applySettings(patch) {
+    if(patch.cameraShake===false)this.player.shakeTime=this.player.shakeIntensity=0;
     this.settings = { ...this.settings, ...patch };
+    if('fov' in patch)this.applyFov();
     if (typeof this.settings.sensitivity !== 'number') this.settings.sensitivity = 1;
     this.settings.sensitivity = clamp(this.settings.sensitivity, 0.3, 2.5);
     saveSettings(this.settings);
@@ -411,6 +424,7 @@ export class Game {
     this.deaths = Math.max(0, Math.floor(Number(this.run.deaths) || 0));
     this.run.deaths = this.deaths;
     if (!Array.isArray(this.run.flags.discovered)) this.run.flags.discovered = [];
+    p.guardLeft=p.guardCooldown=p.counterLeft=0;
     p.dodgeTimer = 0; p.dodgeCooldown = 0; p.attackCooldown = 0; p.swingTimer = 0;
     p.invulnTimer = 0; p.staminaDelay = 0; p.healCooldown = 0; p.throwCooldown = 0;
     p.headBob = 0; p.stepTimer = 0; p.shakeTime = 0; p.shakeIntensity = 0; p.hitFlash = 0;
@@ -530,6 +544,7 @@ export class Game {
 
   // ===================== ОРУЖИЕ =====================
   equipWeapon(id, silent = false) {
+    this.player.guardLeft=this.player.counterLeft=0;
     this.player.pendingStrike = null;
     this.player.swingTimer = 0;
     this.run.weapon = id && WEAPON_BY_ID[id] ? id : null;
@@ -598,6 +613,7 @@ export class Game {
       if (code === 'KeyJ') { this.openJournal(); return; }
       if (code === 'KeyE') { this.tryInteract(); return; }
       if (code === 'KeyM') { this.toggleMusic(); return; }
+      if (code === 'KeyC') { this.parry(); return; }
       if (code === 'KeyR') { castEcho(this); return; }
       if (code === 'KeyF') { this.useMedkit(); return; }
       if (code === 'KeyQ') { this.throwStone(); return; }
@@ -784,7 +800,8 @@ export class Game {
           if (pk.ref === 'gun') run.ammo = (run.ammo || 0) + 6;
           this.equipWeapon(pk.ref, true);
           this.audio.pickup(0);
-          this.ui.toast(`Получено оружие: ${w.name}`, 2200);
+          const tip=pk.ref==='file'?' · ПКМ перед ударом врага, затем ЛКМ для контратаки':'';
+          this.ui.toast(w.name+tip,tip?4400:2200);
           this.saveCheckpoint();
         } else if (pk.kind === 'souls') {
           run.flags.pickups.push(pk.id);
@@ -1076,7 +1093,7 @@ export class Game {
   // ===================== ДЕЙСТВИЯ ИГРОКА =====================
   performDodge() {
     const p = this.player, run = this.run;
-    if (p.dodgeCooldown > 0 || run.exhausted || run.stamina < PLAYER.dodgeCost) return;
+    if (p.guardLeft>0 || p.dodgeCooldown > 0 || run.exhausted || run.stamina < PLAYER.dodgeCost) return;
     run.stamina = Math.max(0, run.stamina - PLAYER.dodgeCost);
     if (run.stamina <= 0) run.exhausted = true;
     p.staminaDelay = 0.6;
@@ -1132,12 +1149,27 @@ export class Game {
     });
   }
 
+  parry() {
+    const p=this.player,r=this.run;
+    if(this.state!=='playing'||WEAPON_BY_ID[r.weapon]?.kind!=='melee')return;
+    if(p.guardCooldown>0||p.dodgeTimer>0||p.attackCooldown>0||this.playerInSafeZone())return;
+    if(r.exhausted||r.stamina<PARRY.cost){ this.ui.toast('Не хватает выносливости.',900);return; }
+    r.stamina-=PARRY.cost;
+    if(r.stamina<=0)r.exhausted=true;
+    p.staminaDelay=PARRY.cooldown;
+    p.guardLeft=PARRY.window;
+    p.guardCooldown=PARRY.cooldown;
+    p.swingTimer=0;
+    this.audio.swing(r.weapon,0);
+    this.hudTimer=0;
+  }
+
   playerAttack() {
     if (this.state !== 'playing') return;
     const p = this.player, run = this.run;
     if (this.playerInSafeZone()) { this.ui.toast('У алтаря оружие не поднимается.', 1200); return; }
     if (!run.weapon) { this.ui.toast('Нет оружия.', 1000); return; }
-    if (p.attackCooldown > 0) return;
+    if (p.attackCooldown > 0 || p.guardLeft>0) return;
     const w = WEAPON_BY_ID[run.weapon];
     const dmg = w.damage * this.damageMul();
     const px = p.x, pz = p.z;
@@ -1186,7 +1218,8 @@ export class Game {
     if (run.stamina <= 0) run.exhausted = true;
     p.attackCooldown = w.cooldown;
     p.swingTimer = p.swingDur = MOTION[w.id].duration;
-    p.pendingStrike = w;
+    p.pendingStrike = p.counterLeft>0 ? {...w, damage:w.damage*PARRY.multiplier} : w;
+    p.counterLeft=0;
     this.audio.swing(w.id, 0);
     this.emitNoise(px, pz, w.noise, 'swing');
 
@@ -1207,6 +1240,7 @@ export class Game {
       if (!this.nav.lineOfSight(px, pz, e.x, e.z)) continue;
       const res = e.takeDamage(dmg, w.id, this._enemyCtx());
       if (res.dealt>0) {
+        this.ui.combatCue(res.blocked?'block':res.killed?'kill':'hit');
         e.recoil=.2;
         this.fx.burst(new THREE.Vector3(e.x,e.groundY+1.12,e.z),res.blocked?0xffba57:0xffe6bc,res.blocked?11:6,2.7,.26);
       }
@@ -1225,6 +1259,7 @@ export class Game {
         if (dot >= Math.cos(Math.min(Math.PI, halfAngle + 0.35)) && this.nav.lineOfSight(px, pz, this.boss.x, this.boss.z)) {
           const res = this.boss.takeDamage(dmg, w.id, this._bossCtx());
           if (res.dealt > 0) {
+            this.ui.combatCue('hit');
             hitAny = true;
             this.audio.hit(w.id === 'hammer', 0);
             this.addCameraShake(0.14, 0.14);
@@ -1332,6 +1367,7 @@ export class Game {
       const e = best.obj;
       const res = e.takeDamage(dmg, w.id, this._enemyCtx());
       if (res.dealt>0) {
+        this.ui.combatCue(res.blocked?'block':res.killed?'kill':'hit');
         e.recoil=.2;
         this.fx.burst(new THREE.Vector3(e.x,e.groundY+1.12,e.z),res.blocked?0xffba57:0xffe6bc,res.blocked?11:6,2.7,.26);
       }
@@ -1341,7 +1377,7 @@ export class Game {
       }
     } else {
       const res = best.obj.takeDamage(dmg, w.id, this._bossCtx());
-      if (res.dealt > 0) this.audio.hit(false, 0);
+      if (res.dealt > 0) { this.ui.combatCue('hit'); this.audio.hit(false,0); }
     }
   }
 
@@ -1359,6 +1395,7 @@ export class Game {
 
   addCameraShake(intensity, duration) {
     const p = this.player;
+    if(this.settings.cameraShake===false)return;
     p.shakeIntensity = Math.max(p.shakeIntensity, intensity);
     p.shakeTime = Math.max(p.shakeTime, duration);
   }
@@ -1368,6 +1405,22 @@ export class Game {
     const p = this.player, run = this.run;
     if (p.dodgeTimer > 0 || p.invulnTimer > 0) return false;
     if (this.playerInSafeZone()) return false;
+    const dx=(sourcePos?.x??p.x)-p.x,dz=(sourcePos?.z??p.z)-p.z;
+    const angle=Math.atan2(dx,-dz)+p.yaw;
+    if(p.guardLeft>0 && sourcePos?.alive && this.enemies.includes(sourcePos)
+        && Math.cos(angle)>=Math.cos(PARRY.arc*Math.PI/360)
+        && this.nav.lineOfSight(p.x,p.z,sourcePos.x,sourcePos.z)) {
+      p.guardLeft=0;
+      p.counterLeft=PARRY.counter;
+      p.invulnTimer=PARRY.grace;
+      sourcePos.stagger=Math.max(sourcePos.stagger,PARRY.stagger);
+      sourcePos.recoil=.26;
+      this.audio.block(.25);
+      this.fx.burst(new THREE.Vector3(p.x+dx*.5,p.y+EYE_H-.22,p.z+dz*.5),0xffcf78,16,3,.32);
+      this.ui.combatCue('parry');
+      this.hudTimer=0;
+      return false;
+    }
     if ((run.wardCharges || 0) > 0) {
       run.wardCharges -= 1;
       p.invulnTimer = 0.55;
@@ -1379,6 +1432,7 @@ export class Game {
       this.hudTimer = 0;
       return false;
     }
+    if(dx||dz)this.ui.combatCue('damage',angle);
     run.hp = Math.max(0, run.hp - amount);
     p.invulnTimer = PLAYER.invulnAfterHit;
     run.timeSinceDamage = 0;
@@ -1652,6 +1706,9 @@ export class Game {
     if (this.arrivalPortal && !this.arrivalLeft && Math.hypot(p.x - this.arrivalPortal.x, p.z - this.arrivalPortal.z) > 3.5) this.arrivalLeft = true;
 
     // таймеры
+    if(p.guardLeft>0)p.guardLeft=Math.max(0,p.guardLeft-dt);
+    if(p.guardCooldown>0)p.guardCooldown=Math.max(0,p.guardCooldown-dt);
+    if(p.counterLeft>0)p.counterLeft=Math.max(0,p.counterLeft-dt);
     if (p.dodgeCooldown > 0) p.dodgeCooldown -= dt;
     if (p.attackCooldown > 0) p.attackCooldown -= dt;
     if (p.invulnTimer > 0) p.invulnTimer -= dt;
@@ -1806,6 +1863,7 @@ export class Game {
     const a = clamp(alpha, 0, 1);
     const p = this.player;
     const px = lerp(p.prevX ?? p.x, p.x, a), pz = lerp(p.prevZ ?? p.z, p.z, a);
+    this.world.updateSight(this.nav,px,pz,!!this.cinematic);
     const py = lerp(p.prevY ?? (p.y || 0), p.y || 0, a);
     const hb = lerp(p.prevHeadBob ?? p.headBob, p.headBob, a);
     for (const e of this.enemies) {
@@ -1845,8 +1903,9 @@ export class Game {
     let sx = 0, sy = 0;
     if (p.shakeTime > 0) {
       p.shakeTime -= dt;
-      sx = (Math.random() - 0.5) * p.shakeIntensity;
-      sy = (Math.random() - 0.5) * p.shakeIntensity;
+      const envelope=Math.min(1,Math.max(0,p.shakeTime)*7)*p.shakeIntensity;
+      sx = Math.sin(this.animTime*61)*envelope*.34;
+      sy = Math.sin(this.animTime*83+.8)*envelope*.43;
       if (p.shakeTime <= 0) p.shakeIntensity = 0;
     }
     this.camera.position.set(rx, ry + EYE_H + bob + sy * 0.12, rz);
@@ -1949,9 +2008,12 @@ export class Game {
     const run = this.run;
     const weapon = run.weapon ? WEAPON_BY_ID[run.weapon] : null;
     const dmg = weapon ? Math.round(weapon.damage * this.damageMul()) : 0;
+    const p=this.player;
+    this.ui.guardStatus(p.counterLeft>0?'КОНТРАТАКА  ×'+PARRY.multiplier+'  [ЛКМ]':
+      p.guardLeft>0?'ПАРИРОВАНИЕ':'');
     let weaponSub = weapon ? `УРОН ${dmg}` : 'Подбери оружие';
     let weaponExtra = '';
-    if (weapon) weaponExtra = weapon.id === 'gun' ? `ПАТРОНЫ: ${run.ammo || 0} · [1–5]` : '[1–5] — смена оружия';
+    if (weapon) weaponExtra = weapon.id === 'gun' ? `ПАТРОНЫ: ${run.ammo || 0} · [1–5]` : (p.guardCooldown>0?'ЗАЩИТА · '+p.guardCooldown.toFixed(1)+' с':'[ПКМ / C] парировать');
     let bossVisible = false, bossFrac = 1, bossName = 'ХИМЕРА', bossSub = '';
     const boss = this.boss;
     if (boss && boss.active && boss.revealed && boss.cfg.bar && boss.state !== 'dying') {

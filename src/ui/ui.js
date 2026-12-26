@@ -1,11 +1,11 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=062';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=062';
-import { ZONES } from '../data/zones.js?v=062';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=063';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=063';
+import { ZONES } from '../data/zones.js?v=063';
 
-import { ROUTE } from '../data/bells.js?v=062';
-import { updateRoute } from '../world/route.js?v=062';
-import { drawAtlas } from './atlas.js?v=062';
+import { ROUTE } from '../data/bells.js?v=063';
+import { updateRoute } from '../world/route.js?v=063';
+import { drawAtlas } from './atlas.js?v=063';
 const $ = (id) => document.getElementById(id);
 
 function el(tag, cls, text) {
@@ -16,6 +16,21 @@ function el(tag, cls, text) {
 }
 
 export class UI {
+  combatCue(kind,angle=0) {
+    const incoming=kind==='damage';
+    const node=$(incoming?'incoming':'contact');
+    node.dataset.kind=kind;
+    node.style.rotate=angle+'rad';
+    for(const a of node.getAnimations())a.cancel();
+    node.animate([{opacity:1,scale:'1.28'},{opacity:1,scale:'1',offset:.27},{opacity:0,scale:'.84'}],
+      {duration:incoming?820:kind==='parry'?490:275,easing:'ease-out'});
+  }
+
+  guardStatus(text) {
+    const n=$('guard-state');
+    if(n.textContent!==text)n.textContent=text;
+  }
+
   constructor() {
     this.game = null;
     this._toastTimer = null;
@@ -76,6 +91,7 @@ export class UI {
     bindRange('set-master', 'master', 'val-master', (v) => `${v}%`);
     bindRange('set-music', 'music', 'val-music', (v) => `${v}%`);
     bindRange('set-sfx', 'sfx', 'val-sfx', (v) => `${v}%`);
+    bindRange('set-fov','fov','val-fov',v=>v+'°');
     bindRange('set-sens', 'sensitivity', 'val-sens', (v) => (v / 100).toFixed(2));
     const bindCheck = (id, key) => {
       const input = $(id);
@@ -85,6 +101,7 @@ export class UI {
     bindCheck('set-invert', 'invertY');
     bindCheck('set-screamer', 'screamer');
     bindCheck('set-flashes', 'flashes');
+    bindCheck('set-shake','cameraShake');
     bindCheck('set-hints', 'hints');
     const qual = $('set-quality');
     if (qual) qual.addEventListener('change', () => { if (this.game) this.game.applySettings({ quality: qual.value }); });
@@ -196,8 +213,10 @@ export class UI {
     txt('val-music', `${Math.round(s.music * 100)}%`);
     const mEl = $('val-music'); if (mEl) mEl.textContent = `${Math.round(s.music * 100)}%`;
     txt('val-sfx', `${Math.round(s.sfx * 100)}%`);
+    set('set-fov',s.fov);txt('val-fov',s.fov+'°');
     txt('val-sens', Number(s.sensitivity || 1).toFixed(2));
     const chk = (id, v) => { const e = $(id); if (e) e.checked = !!v; };
+    chk('set-shake',s.cameraShake);
     chk('set-invert', s.invertY); chk('set-screamer', s.screamer); chk('set-flashes', s.flashes); chk('set-hints', s.hints);
     const q = $('set-quality'); if (q) q.value = s.quality || 'medium';
     const btn = $('btn-reset-progress'); if (btn) { btn.classList.remove('armed'); btn.textContent = 'СБРОСИТЬ ВЕСЬ ПРОГРЕСС'; }

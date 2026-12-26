@@ -1,12 +1,12 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=062';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=063';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
   createPickupModel, createCacheModel, createThroneModel, createSealModel,
-} from './models.js?v=062';
-import { assets } from './assets.js?v=062';
-import { Rng, hashSeed } from '../core/rng.js?v=062';
+} from './models.js?v=063';
+import { assets } from './assets.js?v=063';
+import { Rng, hashSeed } from '../core/rng.js?v=063';
 
 // Общие материалы сцены: переживают смену зоны, чтобы не перекомпилировать WebGL-программы каждый переход.
 const _stdCache = new Map();
@@ -144,10 +144,11 @@ function makeFloorTexture(pal) {
   return tex;
 }
 
-import { stoneSurface, finish } from './materials.js?v=062';
-import { buildGallery } from './gothic.js?v=062';
-import { Solids } from './solids.js?v=062';
-import { buildBells } from './bells.js?v=062';
+import { stoneSurface, finish } from './materials.js?v=063';
+import { bakeLight } from './baked.js?v=063';
+import { buildGallery } from './gothic.js?v=063';
+import { Solids } from './solids.js?v=063';
+import { buildBells } from './bells.js?v=063';
 export class WorldView {
   constructor(scene, ambientLight) {
     this.scene = scene;
@@ -482,7 +483,10 @@ export class WorldView {
     this.galleryTime=buildGallery(this,zone);
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
+    this.sightObjects=[...this.chests.values(),...this.pickups.values(),...this.statues.values(),...this.altars.values()];
+    this.sightX=NaN;
     this.bells = buildBells(this, zone);
+    if(usePbr)bakeLight(this,zone,[floorMat,wallMat]);
     // Тени: пол/потолок/рампы и прозрачные материалы не отбрасывают; стены/опоры/декор/пропсы — да (на качестве «высокое»).
     root.traverse((o) => {
       if (!(o.isMesh || o.isInstancedMesh)) return;
@@ -1195,7 +1199,11 @@ export class WorldView {
 
   setPickupVisible(id, visible) {
     const p = this.pickups.get(id);
-    if (p) p.group.visible = visible;
+    if (p) {
+      p.collected=!visible;
+      p.group.visible=visible;
+      this.sightX=NaN;
+    }
   }
 
   removeBarrier(id) {
@@ -1233,6 +1241,17 @@ export class WorldView {
       if (run.flags.cacheOpened) this.setCacheState('opened');
       else if (run.flags.puzzleSolved) this.setCacheState('unlocked');
       else this.setCacheState('locked');
+    }
+  }
+
+  // Видимость зависит от позиции, поворот камеры обрабатывает Three.
+  // Запас вокруг модели учитывает шаг кэша и отступ камеры в кат-сценах.
+  updateSight(nav,x,z,cinematic){
+    if(cinematic===this.sightMovie && Math.abs(x-this.sightX)<.22 && Math.abs(z-this.sightZ)<.22)return;
+    this.sightX=x;this.sightZ=z;this.sightMovie=cinematic;
+    for(const obj of this.sightObjects){
+      const p=obj.group.position;
+      obj.group.visible=!obj.collected && (cinematic || !nav.occluded(x,z,p.x,p.z,1.65));
     }
   }
 
@@ -1295,7 +1314,11 @@ export class WorldView {
     for (const it of this.animated) {
       if (!it.group.visible) continue;
       const y = Math.sin(time * 1.6 + it.phase) * 0.06;
-      it.group.position.y = (it.baseY || 0) + y;
+      const relic=it.group.userData.relic;
+      if(relic){
+        relic.position.y=it.group.userData.restY+y;
+        relic.rotation.y=it.group.userData.restAngle+.27*Math.sin(time*.95+it.phase);
+      }
       if (it.group.userData && it.group.userData.spin) {
         it.group.userData.spin.rotation.y = time * 1.2;
         if (it.group.userData.halo) it.group.userData.halo.rotation.z = time * 0.6;
@@ -1359,7 +1382,7 @@ export class WorldView {
         if (o.material && !o.material.userData.shared) o.material.dispose();
         return;
       }
-      if (o.isMesh || o.isInstancedMesh) {
+      if (o.isMesh || o.isInstancedMesh || o.isPoints) {
         if (o.isInstancedMesh) o.dispose();
         if (o.geometry) o.geometry.dispose();
         const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -1380,6 +1403,7 @@ export class WorldView {
     this.animated = [];
     this.cache = null; this.seal = null; this.exitGroups = [];
     this.flameInst = null;
+    this.sightObjects=[];
     this.torchPositions = [];
     for (const l of this.torchLights) { l.intensity = 0; l.userData.on = false; }
   }

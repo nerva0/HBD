@@ -1,4 +1,4 @@
-import { CELL, PLAYER_RADIUS } from '../data/config.js?v=062';
+import { CELL, PLAYER_RADIUS } from '../data/config.js?v=063';
 
 export function known(z,flags,i) {
   if(!z.grid[i]) return false;

@@ -1,7 +1,7 @@
 // Тексты мира HBD v2. Канон — docs/LORE.md.
 // cat: main (открывают печать) | optional (лор) | secret (нужны для «Освобождения»)
 
-import { BELL_NOTES } from './bells.js?v=062';
+import { BELL_NOTES } from './bells.js?v=063';
 export const NOTES = {
   ...BELL_NOTES,
   // ================= ОСНОВНЫЕ (8) =================

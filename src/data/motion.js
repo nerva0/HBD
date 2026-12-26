@@ -12,3 +12,8 @@ export const MOTION = {
     strike:[.01,.082,.14,.35,.04,-.12], follow:[.014,-.025,.032,-.06,.02,.055] },
 };
 export const SPARK_LIMIT = 192;
+
+export const PARRY = {
+  cost:12, window:.28, cooldown:.92, arc:112,
+  stagger:1.04, counter:1.25, multiplier:1.8, grace:.22,
+};

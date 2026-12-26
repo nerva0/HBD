@@ -1,4 +1,4 @@
-import { SPARK_LIMIT } from '../data/motion.js?v=062';
+import { SPARK_LIMIT } from '../data/motion.js?v=063';
 // Визуальные эффекты: частицы, ударные волны, подсказки атак, брошенный камень.
 import * as THREE from '../../vendor/three/three.module.min.js';
 

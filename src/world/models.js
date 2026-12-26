@@ -1,6 +1,6 @@
 // Процедурные 3D-модели: оружие, статуи духов, сундуки, алтари, барьеры, порталы, трон, печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { finish } from './materials.js?v=062';
+import { finish } from './materials.js?v=063';
 import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js';
 
 // Общие материалы пропсов (переживают смену зоны вместе с WebGL-программами).
@@ -432,7 +432,8 @@ export function createPickupModel(kind, ref) {
     }
     const ringM = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.025, 6, 20), basic(0xffd27a, { transparent: true, opacity: 0.8 }));
     ringM.rotation.x = -Math.PI / 2; ringM.position.y = 0.83; g.add(ringM);
-    bakeStatic(g);
+    bakeStatic(g,[w]);
+    g.userData={relic:w,restY:w.position.y+.16,restAngle:w.rotation.y};
   } else if (kind === 'memory') {
     const spinMat = basic(0x8fe8ff);
     const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), spinMat);
@@ -459,18 +460,32 @@ export function createPickupModel(kind, ref) {
     // записка / секрет
     const isSecret = kind === 'secret';
     const paper = lam(isSecret ? 0xe8cf9a : 0xe6dcc2, { emissive: isSecret ? 0x3a2a10 : 0x1c1a12, emissiveIntensity: 0.6 });
-    const scroll = cyl(g, 0.09, 0.09, 0.52, 0, 0.62, 0, paper, 0, 0, 10);
+    const letter=new THREE.Group();
+    g.add(letter);
+    letter.position.y=.99;
+    const scroll = cyl(letter, 0.073, 0.073, 0.52, 0, 0, 0, paper, 0, 0, 14);
     scroll.rotation.z = Math.PI / 2.6;
     const seal = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.024, 6, 16), basic(isSecret ? 0xff6a3a : 0xffc860));
-    seal.position.set(0, 0.62, 0.02);
+    seal.position.set(0, 0, 0.02);
     seal.rotation.y = 0.3;
-    g.add(seal);
+    letter.add(seal);
+    const wax=lam(0x951d13), brass=finish('metal',0xd0904d,.5,.5);
+    for(const side of [-1,1]){
+      const x=side*.205;
+      cyl(letter,.078,.078,.022,-x*Math.sin(scroll.rotation.z),x*Math.cos(scroll.rotation.z),0,brass,0,scroll.rotation.z,12);
+    }
+    cyl(letter,.053,.055,.051,0,0,.079,wax,Math.PI/2,0,12);
+    bakeStatic(letter);
     const glowM = basic(isSecret ? 0xff7a44 : 0xffd98a, { transparent: true, opacity: 0.14, side: THREE.DoubleSide });
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), glowM);
     disc.rotation.x = -Math.PI / 2; disc.position.y = 0.03; g.add(disc);
-    const ped = cyl(g, 0.16, 0.24, 0.45, 0, 0.22, 0, lam(0x3c352c), 0, 0, 8);
-    bakeStatic(g);
-    void ped;
+    const slate=lam(0x37302d);
+    for(const [y,h,r1,r2,m] of [[.06,.12,.27,.34,slate],[.14,.04,.22,.28,brass],
+      [.39,.48,.15,.205,slate],[.63,.045,.22,.175,brass],[.69,.09,.31,.2,slate],[.75,.035,.3,.3,brass]]){
+      cyl(g,r1,r2,h,0,y,0,m,0,0,10);
+    }
+    bakeStatic(g,[letter]);
+    g.userData={relic:letter,restY:.99,restAngle:0};
   }
   return g;
 }

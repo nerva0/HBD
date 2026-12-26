@@ -6,7 +6,7 @@
   <title>HBD III · Последний звон</title>
   <meta name="description" content="HBD — атмосферный хоррор от первого лица в подземелье Вальдхейма." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=062" />
+  <link rel="stylesheet" href="./styles.css?v=063" />
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.min.js" } }
   </script>
@@ -27,6 +27,11 @@
     </div>
   </div>
   <div id="crosshair"></div>
+  <div id="combat" aria-hidden="true">
+    <div id="incoming"></div>
+    <div id="contact"></div>
+    <div id="guard-state"></div>
+  </div>
   <div id="hearing-indicator" title="Чуткий слух">
     <svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 2l5 17-5-4-5 4z" fill="none" stroke="#ff6a3a" stroke-width="1.6"/></svg>
   </div>
@@ -135,6 +140,7 @@
           <div><b>CTRL</b> — тихий шаг</div>
           <div><b>ПРОБЕЛ</b> — рывок</div>
           <div><b>ЛКМ</b> — атака</div>
+          <div><b>ПКМ / C</b> — парировать удар спереди</div>
           <div><b>E</b> — взаимодействие</div>
           <div><b>F</b> — аптечка</div>
           <div><b>Q</b> — отвлечь броском</div>
@@ -190,8 +196,10 @@
         <label class="set-row"><span>Музыка <em id="val-music">70%</em></span><input id="set-music" type="range" min="0" max="100" step="1"></label>
         <label class="set-row"><span>Звуки <em id="val-sfx">85%</em></span><input id="set-sfx" type="range" min="0" max="100" step="1"></label>
         <label class="set-row"><span>Чувствительность мыши <em id="val-sens">1.00</em></span><input id="set-sens" type="range" min="30" max="250" step="5"></label>
+        <label class="set-row"><span>Поле зрения <em id="val-fov">76°</em></span><input id="set-fov" type="range" min="64" max="96" step="1"></label>
         <label class="set-check"><input id="set-invert" type="checkbox"><span>Инверсия мыши по Y</span></label>
         <label class="set-check"><input id="set-screamer" type="checkbox"><span>Скример (резкий кадр при появлении зверя)</span></label>
+        <label class="set-check"><input id="set-shake" type="checkbox"><span>Тряска камеры при ударах</span></label>
         <label class="set-check"><input id="set-flashes" type="checkbox"><span>Вспышки и красный экран урона</span></label>
         <label class="set-check"><input id="set-hints" type="checkbox"><span>Контрастные подсказки атак (для доступности)</span></label>
         <label class="set-row"><span>Качество графики</span>
@@ -307,6 +315,6 @@
 
   <div id="fatal-error" class="hidden"></div>
 
-  <script type="module" src="./src/main.js?v=062"></script>
+  <script type="module" src="./src/main.js?v=063"></script>
 </body>
 </html>

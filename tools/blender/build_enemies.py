@@ -172,7 +172,7 @@ def build_hound():
 # =====================================================================
 # ТЕНЬ (призрачный дух в капюшоне)
 # =====================================================================
-def build_shadow():
+def build_shadow(frost=False):
     reset()
     cloak = mat("ShadowCloak", (0.020, 0.017, 0.036), 0.92)
     cloak2 = mat("ShadowCloakLight", (0.050, 0.042, 0.086), 0.88)
@@ -181,7 +181,27 @@ def build_shadow():
     eye = mat("ShadowEye", (0.48, 0.30, 0.9), 0.3, emit=(0.52, 0.30, 1.0), emit_strength=3.0)
     wisp = mat("ShadowWisp", (0.10, 0.05, 0.22), 0.6, emit=(0.35, 0.16, 0.85), emit_strength=2.2)
 
-    b = Builder("ShadowMesh")
+    if frost:
+        cloak = mat("PolarNight", (.018,.054,.12),.51,.18)
+        cloak2 = mat("Rime", (.08,.28,.42),.34,.32)
+        bone = mat("Ice", (.39,.71,.83),.2,.43)
+        eye = mat("ColdFire", (.1,.86,1),.23,emit=(.12,.8,1),emit_strength=2.2)
+    b = Builder("Wraith" if frost else "ShadowMesh")
+    if frost:
+        for i in range(-5,6):
+            a=i*.275
+            x,z=math.sin(a),math.cos(a)
+            b.spike("Corona",(.178*x,.045,1.73+.19*z),(.43*x,.11,1.73+(.57-.04*(i%2))*z),.056, bone if i%2 else cloak2,"head",5)
+        for side in (-1,1):
+            for i in range(5):
+                x=side*(.18+i*.052)
+                b.spike("IceWing",(x,.14,1.43),(x*1.7,.35,1.96-i*.084),.085,cloak2 if i%2 else bone,"chest",5)
+                b.seg("Mask",(side*(.015+.028*i),-.185,1.71-i*.008),(side*.012,-.203,1.51+i*.024),.017,.006,bone,"head",5)
+            b.seg("Brow",(0,-.209,1.74),(side*.172,-.152,1.84),.02,.04,bone,"head",5)
+            for i in range(4):
+                b.seg("Ribs",(0,-.165,1.16+i*.061),(side*.255,-.114,1.25+i*.06),.011,.023,bone,"chest",5)
+        b.ico("Heart",(0,-.165,1.28),(.062,.066,.117),eye,"chest",1)
+        b.torus("Cage",(0,-.155,1.28),.129,.016,cloak2,"chest",rot=(90,0,0),maj_seg=12,min_seg=4)
     # балахон: торс
     b.ico("chest", (0, 0.08, 1.22), (0.30, 0.22, 0.36), cloak, "chest", 2)
     b.ico("shoulders", (0, 0.07, 1.45), (0.37, 0.25, 0.20), cloak, "chest", 2)
@@ -253,13 +273,13 @@ def build_shadow():
         },
     }
     make_actions(arm, actions)
-    export_glb([arm, mesh], os.path.join(OUTDIR, "shadow.glb"))
+    export_glb([arm, mesh], os.path.join(OUTDIR, "wraith.glb" if frost else "shadow.glb"))
     print("SHADOW tris:", sum(len(p.vertices) - 2 for p in mesh.data.polygons))
 
 # =====================================================================
 # СТРАЖ (мёртвая королевская гвардия)
 # =====================================================================
-def build_guard(warden=False):
+def build_guard(warden=False, alchemist=False):
     reset()
     armor = mat("GuardArmor", (0.075, 0.082, 0.092), 0.46, metal=0.65)
     trim = mat("GuardTrim", (0.16, 0.11, 0.04), 0.46, metal=0.72)
@@ -277,7 +297,30 @@ def build_guard(warden=False):
         cloth = mat("Midnight", (.046,.009,.083), .79)
         armor = mat("Obsidian", (.046,.038,.071), .38, metal=.46)
         eye = mat("Star", (.6,.35,.08), .35, emit=(1,.45,.06), emit_strength=4)
-    b = Builder("GuardMesh")
+    b = Builder("Alchemist" if alchemist else "GuardMesh")
+    if alchemist:
+        armor=mat("Verdigris",(.024,.088,.063),.54,.42)
+        cloth=mat("Malachite",(.018,.13,.09),.87)
+        cloth2=mat("Oilskin",(.013,.034,.027),.76)
+        trim=mat("Copper",(.52,.24,.065),.35,.56)
+        eye=mat("Elixir",(.19,.81,.24),.32,emit=(.18,1,.29),emit_strength=1.65)
+        b.seg("Coat",(0,.06,.33),(0,.03,1.16),.38,.21,cloth,"body",12)
+        b.torus("Hem",(0,.06,.36),.37,.024,trim,"body",maj_seg=16,min_seg=4)
+        b.seg("Brim",(0,0,1.92),(0,0,1.967),.395,.356,cloth2,"head",16)
+        b.seg("Hat",(0,0,1.95),(0,.04,2.18),.237,.18,cloth2,"head",12)
+        b.torus("Braid",(0,0,1.99),.226,.022,trim,"head",maj_seg=14,min_seg=4)
+        b.seg("Beak",(0,-.14,1.75),(0,-.48,1.59),.106,.013,leather,"head",8)
+        for side in (-1,1):
+            b.torus("Goggle",(side*.094,-.217,1.81),.072,.018,trim,"head",rot=(90,0,0),maj_seg=14,min_seg=5)
+            b.ico("Lens",(side*.094,-.222,1.81),(.065,.037,.065),eye,"head",2)
+            x=side*.205
+            b.seg("Tank",(x,.245,1.09),(x,.245,1.84),.108,.108,trim,"torso",10)
+            for z in [1.12,1.45,1.78]:
+                b.torus("Valve",(x,.245,z),.114,.024,armor,"torso",maj_seg=10,min_seg=4)
+        for x,y,z,r,bn in [(.46,-.34,.8,.133,"armR_lower"),(-.4,-.31,.72,.156,"armL_lower"),(-.16,-.19,.88,.068,"body"),(-.045,-.216,.86,.059,"body")]:
+            b.ico("Bottle",(x,y,z-r*.6),(r,r,1.21*r),eye,bn,2)
+            b.seg("Neck",(x,y,z),(x,y,z+r*1.38),r*.47,r*.37,trim,bn,8)
+            b.torus("Strap",(x,y,z-r*.6),r,r*.102,leather,bn,maj_seg=10,min_seg=4)
     # ноги (левая/правая — кости legL/legR)
     for sx, side in ((1, "L"), (-1, "R")):
         bn = f"leg{side}"
@@ -332,46 +375,49 @@ def build_guard(warden=False):
     b.ico("ArmLEl", (-0.44, -0.06, 1.13), (0.09, 0.09, 0.09), armor, "armL_upper", 1)
     b.seg("ArmLL", (-0.44, -0.06, 1.13), (-0.40, -0.25, 0.88), 0.085, 0.075, armor, "armL_lower", 6)
     b.ico("GauntletL", (-0.40, -0.29, 0.83), (0.075, 0.08, 0.085), armor, "armL_lower", 1)
-    # щит (каплевидный/кайтовый): доска + окантовка + умбон + герб
-    b.cube("shieldBoard", (-0.44, -0.375, 1.14), (0.58, 0.055, 0.74), wood, "armL_lower", rot=(-4, 0, 0), bevel=0.02)
-    for sy in (-1, 1):
-        b.cube(f"shieldRimV{sy}", (-0.44 + sy * 0.275, -0.39, 1.14), (0.045, 0.065, 0.76), trim, "armL_lower", rot=(-4, 0, 0), bevel=0.012)
-    b.cube("shieldRimT", (-0.44, -0.40, 1.505), (0.58, 0.065, 0.055), trim, "armL_lower", rot=(-4, 0, 0), bevel=0.012)
-    b.seg("shieldPoint", (-0.44, -0.39, 0.78), (-0.44, -0.36, 0.55), 0.285, 0.035, armor, "armL_lower", 6)
-    b.ico("shieldBoss", (-0.44, -0.42, 1.16), (0.10, 0.06, 0.10), trim, "armL_lower", 2)
-    b.cube("shieldCrossV", (-0.44, -0.415, 1.16), (0.055, 0.035, 0.56), trim, "armL_lower", rot=(-4, 0, 0))
-    b.cube("shieldCrossH", (-0.44, -0.417, 1.28), (0.36, 0.035, 0.055), trim, "armL_lower", rot=(-4, 0, 0))
-    for sx in (-1, 1):
-        for i in range(3):
-            b.ico(f"shieldRiv{sx}_{i}", (-0.44 + sx * 0.255, -0.425, 0.86 + i * 0.25), (0.022, 0.02, 0.022), steel, "armL_lower", 1)
+    if not alchemist:
+        # щит (каплевидный/кайтовый): доска + окантовка + умбон + герб
+        b.cube("shieldBoard", (-0.44, -0.375, 1.14), (0.58, 0.055, 0.74), wood, "armL_lower", rot=(-4, 0, 0), bevel=0.02)
+        for sy in (-1, 1):
+            b.cube(f"shieldRimV{sy}", (-0.44 + sy * 0.275, -0.39, 1.14), (0.045, 0.065, 0.76), trim, "armL_lower", rot=(-4, 0, 0), bevel=0.012)
+        b.cube("shieldRimT", (-0.44, -0.40, 1.505), (0.58, 0.065, 0.055), trim, "armL_lower", rot=(-4, 0, 0), bevel=0.012)
+        b.seg("shieldPoint", (-0.44, -0.39, 0.78), (-0.44, -0.36, 0.55), 0.285, 0.035, armor, "armL_lower", 6)
+        b.ico("shieldBoss", (-0.44, -0.42, 1.16), (0.10, 0.06, 0.10), trim, "armL_lower", 2)
+        b.cube("shieldCrossV", (-0.44, -0.415, 1.16), (0.055, 0.035, 0.56), trim, "armL_lower", rot=(-4, 0, 0))
+        b.cube("shieldCrossH", (-0.44, -0.417, 1.28), (0.36, 0.035, 0.055), trim, "armL_lower", rot=(-4, 0, 0))
+        for sx in (-1, 1):
+            for i in range(3):
+                b.ico(f"shieldRiv{sx}_{i}", (-0.44 + sx * 0.255, -0.425, 0.86 + i * 0.25), (0.022, 0.02, 0.022), steel, "armL_lower", 1)
     # правая рука с мечом
     b.seg("ArmRU", (0.34, 0.02, 1.42), (0.44, -0.06, 1.13), 0.10, 0.08, armor, "armR_upper", 6)
     b.ico("ArmREl", (0.44, -0.06, 1.13), (0.09, 0.09, 0.09), armor, "armR_upper", 1)
     b.seg("ArmRL", (0.44, -0.06, 1.13), (0.45, -0.27, 0.92), 0.085, 0.07, armor, "armR_lower", 6)
     b.ico("GauntletR", (0.46, -0.31, 0.88), (0.075, 0.08, 0.085), armor, "armR_lower", 1)
-    # меч: рукоять, гарда, клинок
-    b.cyl("swGrip", (0.46, -0.34, 0.96), 0.028, 0.24, leather, "armR_lower", rot=(12, 0, 0), verts=6)
-    b.ico("swPommel", (0.46, -0.315, 0.82), (0.055, 0.05, 0.05), trim, "armR_lower", 1)
-    b.cube("swGuard", (0.46, -0.36, 1.09), (0.34, 0.055, 0.06), trim, "armR_lower", rot=(12, 0, 10), bevel=0.015)
-    b.cube("swBlade", (0.46, -0.43, 1.56), (0.085, 0.022, 0.92), steel, "armR_lower", rot=(12, 0, 0), bevel=0.012)
-    b.cube("swFuller", (0.46, -0.447, 1.50), (0.028, 0.012, 0.68), armor, "armR_lower", rot=(12, 0, 0))
-    b.seg("swTip", (0.46, -0.525, 1.98), (0.46, -0.575, 2.20), 0.060, 0.006, steel, "armR_lower", 4)
+    if not alchemist:
+        # меч: рукоять, гарда, клинок
+        b.cyl("swGrip", (0.46, -0.34, 0.96), 0.028, 0.24, leather, "armR_lower", rot=(12, 0, 0), verts=6)
+        b.ico("swPommel", (0.46, -0.315, 0.82), (0.055, 0.05, 0.05), trim, "armR_lower", 1)
+        b.cube("swGuard", (0.46, -0.36, 1.09), (0.34, 0.055, 0.06), trim, "armR_lower", rot=(12, 0, 10), bevel=0.015)
+        b.cube("swBlade", (0.46, -0.43, 1.56), (0.085, 0.022, 0.92), steel, "armR_lower", rot=(12, 0, 0), bevel=0.012)
+        b.cube("swFuller", (0.46, -0.447, 1.50), (0.028, 0.012, 0.68), armor, "armR_lower", rot=(12, 0, 0))
+        b.seg("swTip", (0.46, -0.525, 1.98), (0.46, -0.575, 2.20), 0.060, 0.006, steel, "armR_lower", 4)
     # пара мелких деталей: цепь на поясе
     for i in range(3):
         b.torus(f"beltChain{i}", (0.18 + i * 0.075, -0.19 - i * 0.012, 0.93 - i * 0.055), 0.042, 0.013, rust, "body", rot=(0, 90 if i % 2 else 0, 20), maj_seg=6, min_seg=4)
-    # Сегментированные наплечники, забрало и чеканный щит.
-    for sign in (-1, 1):
-        for j in range(3):
-            b.ico("Lame", (sign*(.39+j*.015),-.025,1.43-j*.065), (.146,.184,.078), armor, "torso", 2)
-            b.seg("Flute", (sign*(.29+j*.01),-.165,1.45-j*.063), (sign*.49,-.13,1.41-j*.063), .012,.008,trim,"torso",6)
-            b.seg("Jaw", (sign*(.022+j*.037),-.195,1.76), (sign*(.022+j*.031),-.168,1.63+j*.015), .013,.01,steel,"head",5)
-        b.seg("Brow", (0,-.214,1.826), (sign*.153,-.132,1.868),.017,.009,trim,"head",6)
-        for j in range(4):
-            b.seg("CuirassFlute", (sign*.032,-.191,1.14+j*.055), (sign*.224,-.113,1.27+j*.055),.012,.006,trim,"torso",5)
-    b.torus("Dial",(-.44,-.451,1.16),.205,.014,trim,"armL_lower",rot=(90,0,0),maj_seg=24,min_seg=5)
-    for i in range(12):
-        a=i*math.pi/6
-        b.spike("Hour",(-.44+math.sin(a)*.201,-.454,1.16+math.cos(a)*.201),(-.44+math.sin(a)*.113,-.454,1.16+math.cos(a)*.113),.024,steel,"armL_lower")
+    if not alchemist:
+        # Сегментированные наплечники, забрало и чеканный щит.
+        for sign in (-1, 1):
+            for j in range(3):
+                b.ico("Lame", (sign*(.39+j*.015),-.025,1.43-j*.065), (.146,.184,.078), armor, "torso", 2)
+                b.seg("Flute", (sign*(.29+j*.01),-.165,1.45-j*.063), (sign*.49,-.13,1.41-j*.063), .012,.008,trim,"torso",6)
+                b.seg("Jaw", (sign*(.022+j*.037),-.195,1.76), (sign*(.022+j*.031),-.168,1.63+j*.015), .013,.01,steel,"head",5)
+            b.seg("Brow", (0,-.214,1.826), (sign*.153,-.132,1.868),.017,.009,trim,"head",6)
+            for j in range(4):
+                b.seg("CuirassFlute", (sign*.032,-.191,1.14+j*.055), (sign*.224,-.113,1.27+j*.055),.012,.006,trim,"torso",5)
+        b.torus("Dial",(-.44,-.451,1.16),.205,.014,trim,"armL_lower",rot=(90,0,0),maj_seg=24,min_seg=5)
+        for i in range(12):
+            a=i*math.pi/6
+            b.spike("Hour",(-.44+math.sin(a)*.201,-.454,1.16+math.cos(a)*.201),(-.44+math.sin(a)*.113,-.454,1.16+math.cos(a)*.113),.024,steel,"armL_lower")
     if warden:
         for i in range(9):
             a=i*math.tau/9
@@ -432,11 +478,15 @@ def build_guard(warden=False):
         },
     }
     make_actions(arm, actions)
-    export_glb([arm, mesh], os.path.join(OUTDIR, "warden.glb" if warden else "guard.glb"))
+    export_glb([arm, mesh], os.path.join(OUTDIR, "alchemist.glb" if alchemist else "warden.glb" if warden else "guard.glb"))
     print("GUARD tris:", sum(len(p.vertices) - 2 for p in mesh.data.polygons))
 
+if "--specialists" not in sys.argv:
+    if "--knights" not in sys.argv:
+        build_hound()
+        build_shadow()
+    build_guard()
+    build_guard(True)
 if "--knights" not in sys.argv:
-    build_hound()
-    build_shadow()
-build_guard()
-build_guard(True)
+    build_shadow(True)
+    build_guard(alchemist=True)

@@ -2,6 +2,8 @@
 
 ## v3
 
+Модели alchemist.glb и wraith.glb создаются в Blender скриптом tools/blender/build_enemies.py с флагом --specialists. Использованы скелеты и клипы Стража и Тени из проекта. Шейдеры расплава и планеты, геометрия печей и рисунок напольной гравировки созданы в коде игры.
+
 Текстуры кладки ashlar_color.jpg и плит paving_color.jpg созданы с ImageGen. Обновлённые модели guard.glb, warden.glb и weapons.glb сгенерированы скриптами проекта в tools/blender. Декор залов, геометрия рук и эффекты выполнены в Three.js.
 
 
