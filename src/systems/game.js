@@ -1,7 +1,7 @@
 // Ядро игры: состояния, зоны, взаимодействия, бой, сохранения, финалы.
 import * as THREE from '../../vendor/three/three.module.min.js';
 import {
-  APP_VERSION, CELL, EYE_H, PLAYER, PLAYER_RADIUS, WEAPON_BY_ID, NOISE, PALETTES,
+  APP_VERSION, ENEMY_CULL_RADIUS, CELL, EYE_H, PLAYER, PLAYER_RADIUS, WEAPON_BY_ID, NOISE, PALETTES,
   ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
@@ -27,6 +27,9 @@ import { Boss } from '../entities/boss.js?v=043';
 import { FX } from './fx.js?v=043';
 import { RandomEvents } from './events.js?v=043';
 import { SCENES } from '../data/scenes.js?v=043';
+
+import { CHAPTERS, WARDEN, ROUTE } from '../data/bells.js';
+import { activate, castEcho, complete, makeWarden, objective, updateBells } from './bells.js';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -367,6 +370,9 @@ export class Game {
     this.world.root.visible = true;
     this.fx.root.visible = true;
     this.world.applyRunVisuals(this.run);
+    this.world.bells.sync(this.run.flags);
+    this.warden = null; this.echoTime = 0;
+    if (this.world.bells.crown) this.world.bells.crown.visible = false;
     this.fx.clear();
 
     // игрок: точка прибытия (портал/координаты) или обычный спавн зоны
@@ -414,6 +420,7 @@ export class Game {
     for (const sp of this.zone.content.enemies) {
       if (this.run.deadEnemies.includes(sp.id)) continue;
       const e = new Enemy(sp, sp.type);
+      if (sp.id === WARDEN.id) this.warden = makeWarden(e);
       this.scene.add(e.model);
       this.enemies.push(e);
     }
@@ -430,7 +437,7 @@ export class Game {
     this.tempMods = { lanternMul: 1, coldTimer: 0 };
     this.applyLighting();
     // Случайное событие зоны (по сиду; не заменяет сюжетные объекты)
-    if (!opts.skipEvent) this._pendingZoneEvent = true;
+    if (!opts.skipEvent && !CHAPTERS[zoneId]) this._pendingZoneEvent = true;
     this.zoneClass = def.palette === 'catacombs' ? 'cold' : def.palette === 'ruins' ? 'ruins' : '';
     if (this._pendingZoneEvent) {
       this._pendingZoneEvent = false;
@@ -439,7 +446,9 @@ export class Game {
     this.audio.setMode('calm');
     if (this.audio.setZone) this.audio.setZone(def.palette);
     this.audio.setListener(p.x, p.z, p.yaw);
-    this.ui.zoneCard(def.zoneTitle);
+    if (!this.booted || this.skipCinematics || (!CHAPTERS[zoneId] && zoneId !== 0) || this.run.flags.cutscenes.includes('bells'+zoneId)) {
+      this.ui.zoneCard(def.zoneTitle);
+    }
     this.hudTimer = 0; this.minimapTimer = 0;
     this.acc = 0;
     this.resetInterpolation();
@@ -506,6 +515,12 @@ export class Game {
     this.enterZone(nextZone, { portal: from === 'forward' ? 'backExit' : from === 'back' ? 'exit' : null });
     this.saveCheckpoint();
     this.audio.zoneTransition();
+    const scene = 'bells' + nextZone;
+    if (this.booted && CHAPTERS[nextZone] && !this.run.flags.cutscenes.includes(scene)) {
+      this.run.flags.cutscenes.push(scene);
+      this.saveCheckpoint();
+      this.startCinematic(scene);
+    }
     this.audio.setMode('calm');
     this.hudTimer = 0; this.minimapTimer = 0;
   }
@@ -559,15 +574,26 @@ export class Game {
 
   // ===================== ВВОД =====================
   onKey(code) {
+    if (this.state === 'map') {
+      if (code === 'Tab' || code === 'Escape') this.closeMap();
+      return;
+    }
     if (this.state === 'cinematic') {
       if (code === 'Escape' || code === 'Space' || code === 'Enter') this.skipCinematic();
       return;
     }
     if (this.state === 'playing') {
       if (code === 'Escape') { this.pause(false); return; }
+      if (code === 'Tab') {
+        this.state = 'map'; document.body.dataset.state = 'map';
+        this.input.enabled = false; this.input.exitLock(); this.input.reset();
+        this.ui.setHudVisible(false); this.ui.showMap(this);
+        return;
+      }
       if (code === 'KeyJ') { this.openJournal(); return; }
       if (code === 'KeyE') { this.tryInteract(); return; }
       if (code === 'KeyM') { this.toggleMusic(); return; }
+      if (code === 'KeyR') { castEcho(this); return; }
       if (code === 'KeyF') { this.useMedkit(); return; }
       if (code === 'KeyQ') { this.throwStone(); return; }
       if (code === 'Space') { this.performDodge(); return; }
@@ -646,6 +672,10 @@ export class Game {
           else cands.push({ type: 'info', d, label: 'Тайник запечатан. Четыре души должны вспомнить порядок.' });
         }
       }
+    }
+    for (const pr of zone.content.props) {
+      if (pr.type !== 'resonator' || run.flags.bells.includes(this.zoneId + ':' + pr.index)) continue;
+      add('resonator', pr, Math.hypot(pr.x-p.x, pr.z-p.z), '[ E ] ' + pr.name, 2.8);
     }
     const canShowExit = (ex) => {
       if (!this.arrivalPortal || ex !== this.arrivalPortal || this.arrivalLeft) return true;
@@ -788,7 +818,8 @@ export class Game {
           this.world.setPickupVisible(pk.id, false);
           this.audio.note(0);
           this.ui.toast(`Записка: ${nt.title}`, 2300);
-          if (nt.cat === 'main') this.saveCheckpoint();
+          if (nt.cat === 'main' || CHAPTERS[this.zoneId]) this.saveCheckpoint();
+          if (CHAPTERS[this.zoneId]) this.openNarration(nt.title, nt.text);
         }
         this.hudTimer = 0;
         break;
@@ -846,8 +877,15 @@ export class Game {
         this.openNarration(MEMORY.mem_crown.title, `${MEMORY.mem_crown.text}\n\nВ тайнике также лежал свиток «${NOTES.s2.title}» — он добавлен в журнал.`);
         break;
       }
+      case 'resonator':
+        activate(this, cur.obj);
+        break;
       case 'exit': {
         const ex = cur.obj;
+        if (ex.dir === 'forward' && !complete(run,this.zoneId)) {
+          this.ui.toast(objective(this), 2600);
+          break;
+        }
         this.goToZone(ex.toZone, { from: ex.dir === 'back' ? 'back' : 'forward' });
         break;
       }
@@ -912,6 +950,12 @@ export class Game {
   }
 
   // ===================== ЖУРНАЛ / АЛТАРЬ / ВОСПОМИНАНИЕ =====================
+  closeMap() {
+    if (this.state !== 'map') return;
+    this.state = 'paused';
+    this.resume();
+  }
+
   openJournal() {
     if (this.state !== 'playing') return;
     this.state = 'journal'; document.body.dataset.state = 'journal';
@@ -1334,6 +1378,13 @@ export class Game {
     if (!this.run.deadEnemies.includes(enemy.id)) this.run.deadEnemies.push(enemy.id);
     this.run.souls += enemy.cfg.souls;
     this.fx.burst(new THREE.Vector3(enemy.x, 0.9, enemy.z), 0xa47bff, 9, 3.2, 0.55);
+    if (enemy === this.warden) {
+      this.warden = null;
+      this.world.bells.warning.visible = false;
+      this.world.bells.crown.visible = false;
+      this.ui.toast(CHAPTERS[7].reward, 3400);
+      this.saveCheckpoint();
+    }
     enemy.dispose();
     this.hudTimer = 0;
   }
@@ -1678,6 +1729,7 @@ export class Game {
     if (this.state === 'playing' && this.boss) {
       this.boss.update(dt, this._bossCtx());
     }
+    if (this.state === 'playing') updateBells(this,dt);
     if (this.state === 'playing') this.updateProjectiles(dt);
   }
 
@@ -1733,9 +1785,16 @@ export class Game {
       if (!e || !e.model) continue;
       const ex = e.prevX != null ? lerp(e.prevX, e.x, a) : e.x;
       const ez = e.prevZ != null ? lerp(e.prevZ, e.z, a) : e.z;
+      e.model.visible = !!this.cinematic || !this.nav?.occluded?.(px,pz,ex,ez,ENEMY_CULL_RADIUS);
       e.model.position.x = ex;
       e.model.position.z = ez;
       e.model.position.y = lerp(e.prevY ?? 0, e.groundY ?? 0, a);
+      if (e === this.warden) {
+        const c = this.world.bells.crown;
+        c.visible = e.model.visible;
+        c.position.set(ex - Math.sin(e.facing)*.38, e.model.position.y + 2.4, ez - Math.cos(e.facing)*.38);
+        c.rotation.set(0,e.facing,this.animTime*.35,'YXZ');
+      }
       if (e.prevFacing != null) e.model.rotation.y = lerpAngle(e.prevFacing, e.facing, a);
     }
     const b = this.boss;
@@ -1765,6 +1824,21 @@ export class Game {
     this.camera.rotation.y = p.yaw + sx * 0.3;
     this.camera.rotation.x = p.pitch + sy * 0.3;
     this.camera.rotation.z = 0;
+    // Камера возвращается в точку глаз к последней реплике.
+    if (this.cinematic && (this.zoneDef.landmark || this.cinematic.id === 'awake')) {
+      const t = 1 - this.cinematic.t / this.cinematic.dur;
+      const ease = t*t*(3-2*t);
+      if (this.zoneDef.landmark) {
+        this.camera.position.z -= ease * 6;
+        this.camera.position.x += ease * 1.8;
+        this.camera.rotation.x += ease * .38;
+        this.camera.rotation.y += ease * .16;
+      } else {
+        this.camera.position.y -= .93 * ease;
+        this.camera.rotation.z = .13 * ease;
+        this.camera.rotation.x -= .32 * ease;
+      }
+    }
     this.engine.playerLight.position.set(rx, ry + EYE_H + 0.15, rz);
     if (this.playerShadow) {
       this.playerShadow.visible = this.state === 'playing' || this.state === 'cinematic';
@@ -1773,6 +1847,7 @@ export class Game {
     if (this.engine.updateShadowLight) this.engine.updateShadowLight(rx, ry, rz);
 
     if (this.viewmodel) {
+      this.viewmodel.visible = !this.cinematic;
       const w = this.run.weapon ? WEAPON_BY_ID[this.run.weapon] : null;
       const pose = this.viewmodel.userData && this.viewmodel.userData.pose;
       const base = pose
@@ -1836,6 +1911,7 @@ export class Game {
       return;
     }
 
+    this.engine.adapt?.(dt);
     this.applyFrameInput();
     this.acc += Math.min(dt, 0.12);
     let steps = 0;
@@ -1894,7 +1970,13 @@ export class Game {
         hearingActive = true;
       }
     }
+    if (this.warden) {
+      bossVisible = true; bossName = 'СМОТРИТЕЛЬ'; bossFrac = this.warden.hp / WARDEN.hp;
+      bossSub = this.warden.shock > 0 ? 'УДАР · ВЫЙДИ ИЗ КРУГА' : bossFrac < .5 ? 'ЯРОСТЬ' : 'СТРАЖ ВОРОТ';
+    }
     this.ui.updateHud({
+      objective: objective(this), chapter: ROUTE.indexOf(this.zoneId)+1,
+      echo: complete(run,5) ? Math.max(0,Math.ceil((run.echoReady || 0)-run.time)) : null,
       hp: run.hp, maxHp: run.maxHp, stamina: run.stamina, staminaMax: run.staminaMax,
       exhausted: run.exhausted, regenerating: this.regenerating,
       souls: run.souls, chestsOpened: run.flags.chests.length, chestsTotal: CHESTS_TOTAL,

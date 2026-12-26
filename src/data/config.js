@@ -2,19 +2,20 @@
 
 // Свет по зонам: интенсивности для физически корректного рендера Three.js 0.188.
 export const ZONE_LIGHTS = {
-  dungeon: { lanternI: 14, lanternD: 17, torchI: 32, torchD: 22 },
+  dungeon: { lanternI: 10, lanternD: 15, torchI: 24, torchD: 22 },
   crypts: { lanternI: 14, lanternD: 17, torchI: 32, torchD: 22 },
   catacombs: { lanternI: 13, lanternD: 17, torchI: 34, torchD: 23 },
   ruins: { lanternI: 14, lanternD: 17, torchI: 30, torchD: 22 },
   throne: { lanternI: 15, lanternD: 19, torchI: 38, torchD: 34 },
 };
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0-alpha.1';
+export const ENEMY_CULL_RADIUS = 2.8; // запас на рывок, оружие и тень
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
 export const PLAYER_RADIUS = 0.42;
-export const CHESTS_TOTAL = 20;   // сундуков на весь мир
+export const CHESTS_TOTAL = 26;   // сундуков на весь мир
 
 // Восприятие и поиск химеры (слух/зрение/поиск после потери следа).
 export const BOSS_SENSES = {
@@ -35,7 +36,7 @@ export const BOSS_SENSES = {
 export const ACHIEVEMENTS = {
   crypt_keeper: {
     id: 'crypt_keeper', title: 'Хранитель крипты',
-    desc: 'Открыть все 20 сундуков за один забег', souls: 50,
+    desc: 'Открыть все 26 сундуков за один забег', souls: 50,
   },
 };
 
@@ -237,12 +238,12 @@ export const SCREAMER_LINES = ['ОН УЖЕ ЗДЕСЬ', 'ОТЕЦ'];
 export const PALETTES = {
   dungeon: {
     key: 'dungeon',
-    fog: 0x0b0907, fogDensity: 0.045, ambient: 0x6a5f54, ambIntensity: 0.9,
-    lantern: 0xffc27a, torch: 0xffa040, flame: '#ffb347',
+    fog: 0x070e14, fogDensity: 0.049, ambient: 0x6a5f54, ambIntensity: 0.9,
+    lantern: 0xbadfff, torch: 0xff9130, flame: '#ffb347',
     wall: { base: '#3b342d', a: '#6c5d4d', b: '#52473c', moss: 'rgba(90,120,70,0.32)' },
     floor: { base: '#2e2822', a: '#4c4136', b: '#3c332b' },
     ceiling: 0x554b41,
-    pbr: { wallSet: 'wall', wallTint: 0x92877a, floorTint: 0x7c7166, ceilTint: 0x4a4139, wallRough: 0.95, floorRough: 0.98, dust: 0xdccaa6, dustOpacity: 0.42, hemiSky: 0x7d6d59, hemiGround: 0x1b1410, hemiInt: 0.42 },
+    pbr: { wallSet: 'wall', ambientLight: 0x9caec9, wallTint: 0x7e8183, floorTint: 0x686865, ceilTint: 0x4a4139, wallRough: 0.95, floorRough: 0.98, dust: 0xdccaa6, dustOpacity: 0.42, hemiSky: 0x7d6d59, hemiGround: 0x1b1410, hemiInt: 0.42 },
   },
   crypts: {
     key: 'crypts',
@@ -281,3 +282,15 @@ export const PALETTES = {
     pbr: { wallSet: 'wall', wallTint: 0x96665b, floorTint: 0x7d6252, ceilTint: 0x412a22, wallRough: 0.82, floorRough: 0.96, dust: 0xe6bd90, dustOpacity: 0.5, hemiSky: 0xa87a5a, hemiGround: 0x1f100c, hemiInt: 0.55 },
   },
 };
+
+for (const [key, base, fog, torch, sky, stone, floor] of [
+  ['tide', 'catacombs', 0x092331, 0x74eeff, 0x96dcff, 0x678fa3, 0x405e6a],
+  ['forge', 'crypts', 0x2e0d07, 0xff5322, 0xffb779, 0x896250, 0x795141],
+  ['astral', 'ruins', 0x1b1036, 0xc49aff, 0xb9a6ff, 0x807998, 0x605579],
+]) {
+  const source = PALETTES[base];
+  PALETTES[key] = { ...source, key, fog, fogDensity: .032, torch, lantern: sky,
+    pbr: { ...source.pbr, hemiSky: sky, ambientLight: sky, wallTint: stone, floorTint: floor,
+      floorRough: key === 'tide' ? .23 : .69, dust: torch, dustOpacity: .74 } };
+  ZONE_LIGHTS[key] = { lanternI: 16, lanternD: 19, torchI: 44, torchD: 25 };
+}

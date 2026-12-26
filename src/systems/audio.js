@@ -77,6 +77,9 @@ export class AudioSys {
     const ctx = this.ctx;
     const key = this.zoneKey || 'crypts';
     const presets = {
+      tide: { freq: 410, q: 1.6, gain: .052, drone: 48, droneGain: .021, mod: .16 },
+      forge: { freq: 190, q: .6, gain: .075, drone: 73, droneGain: .024, mod: .29 },
+      astral: { freq: 820, q: 2, gain: .032, drone: 96, droneGain: .016, mod: .07 },
       dungeon: { freq: 150, q: 0.7, gain: 0.055, drone: 52, droneGain: 0.022, mod: 0.11 },
       crypts: { freq: 260, q: 0.9, gain: 0.045, drone: 61, droneGain: 0.018, mod: 0.08 },
       catacombs: { freq: 620, q: 1.4, gain: 0.06, drone: 82, droneGain: 0.016, mod: 0.19 },
@@ -242,6 +245,13 @@ export class AudioSys {
       node = p;
     }
     return node;
+  }
+
+  bell(index) {
+    const base = [113, 173, 221][index];
+    for (const [ratio, gain, dur] of [[1,.23,2.7],[2.03,.12,1.9],[2.71,.075,1.4],[5.41,.03,.72]]) {
+      this._tone({freq:base*ratio, gain, dur, release:dur, bus:this.fxBus});
+    }
   }
 
   _tone({ freq, freqEnd = null, type = 'sine', dur = 0.2, gain = 0.2, pan = 0, attack = 0.005, release = null, delay = 0, bus = null, filter = null, filterFreq = 800, q = 1, detune = 0 }) {

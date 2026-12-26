@@ -67,6 +67,11 @@ export class Input {
   _onLockChange = () => {
     const was = this.locked;
     this.locked = document.pointerLockElement === this.canvas;
+    if (!this.locked && this.releasing) {
+      this.releasing = false;
+      if (this.enabled) this.requestLock();
+      return;
+    }
     if (was && !this.locked && this.onLockLost) this.onLockLost();
   };
 
@@ -79,7 +84,9 @@ export class Input {
   }
   exitLock() {
     if (document.pointerLockElement === this.canvas) {
-      try { document.exitPointerLock(); } catch (e) { /* ignore */ }
+      // Событие приходит асинхронно и может застать уже закрытый диалог.
+      this.releasing = true;
+      try { document.exitPointerLock(); } catch (e) { this.releasing = false; }
     }
   }
   consumeLook() {

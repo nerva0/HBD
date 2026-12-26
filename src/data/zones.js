@@ -1,6 +1,7 @@
 // Зоны 0.5.0: ручные комнаты с высотами/сводами, процедурные коридоры-рампы, обходы и секреты по сиду.
 // Координаты комнат — в клетках (CELL = 3 м). Комнаты без fixed могут сдвигаться на ±1 клетку по сиду.
 
+import { BELL_ZONES } from './bells.js';
 export const ZONES = [
   // ===================== 0. ТЕМНИЦА =====================
   {
@@ -16,7 +17,7 @@ export const ZONES = [
     ],
     links: [['cell', 'guard', 'h'], ['guard', 'lockup'], ['guard', 'exit'], ['guard', 'cells', 'v'], ['cells', 'lockup', 'h', 0.55]],
     pickups: [
-      { id: 'p_file', kind: 'weapon', ref: 'file', room: 'cell', fx: 0.5, fy: 0.25 },
+      { id: 'p_file', kind: 'weapon', ref: 'file', room: 'cell', fx: 0.75, fy: 0.5 },
       { id: 'p_o1', kind: 'note', ref: 'o1', room: 'lockup', fx: 0.5, fy: 0.75 },
       { id: 'p_mem_ring', kind: 'memory', ref: 'mem_ring', room: 'guard', fx: 0.85, fy: 0.85 },
     ],
@@ -29,7 +30,7 @@ export const ZONES = [
     ],
     altars: [], statues: [], cache: null, props: [],
     barriers: [{ id: 'b_cell', type: 'chain', cell: [6, 11] }],
-    exit: { room: 'exit', fx: 0.5, fy: 0.5, toZone: 1, label: 'Спуститься в склепы' },
+    exit: { room: 'exit', fx: 0.5, fy: 0.5, toZone: 5, label: 'Спуститься в звонницу' },
     secretRooms: [
       { id: 'dungeon_cache', name: 'Забытая камера', x: 24, y: 2, w: 5, h: 4, parent: 'exit', elev: 0.2, ceil: 2.8 },
       { id: 'dungeon_well', name: 'Старый колодец', x: 2, y: 2, w: 5, h: 4, parent: 'guard', elev: -0.5, ceil: 3.4 },
@@ -84,8 +85,8 @@ export const ZONES = [
     altars: [{ id: 'altar_crypts', name: 'Алтарь склепов', room: 'hall', fx: 0.88, fy: 0.7 }],
     statues: [], cache: null, props: [],
     barriers: [],
-    exit: { room: 'exit', fx: 0.5, fy: 0.6, toZone: 2, label: 'Спуститься в катакомбы' },
-    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 0, label: 'Подняться в темницу' },
+    exit: { room: 'exit', fx: 0.5, fy: 0.6, toZone: 6, label: 'Войти в литейный двор' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 5, label: 'Вернуться в звонницу' },
     secretRooms: [
       { id: 'crypts_hidden', name: 'Забытая усыпальница', x: 45, y: 34, w: 5, h: 4, parent: 'tomb', elev: -1.2, ceil: 3.0 },
       { id: 'crypts_alcove', name: 'Тайная ниша', x: 2, y: 4, w: 5, h: 4, parent: 'entry', elev: -0.4, ceil: 2.9 },
@@ -149,8 +150,8 @@ export const ZONES = [
     altars: [{ id: 'altar_catacombs', name: 'Алтарь катакомб', room: 'icehall', fx: 0.5, fy: 0.85 }],
     statues: [], cache: null, props: [],
     barriers: [{ id: 'b_cracked', type: 'cracked', link: ['exit', 'alcove'] }],
-    exit: { room: 'exit', fx: 0.7, fy: 0.3, toZone: 3, label: 'Подняться к руинам' },
-    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 1, label: 'Подняться в старые склепы' },
+    exit: { room: 'exit', fx: 0.7, fy: 0.3, toZone: 7, label: 'Подняться в обсерваторию' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 6, label: 'Вернуться в литейный двор' },
     secretRooms: [
       { id: 'ice_vault', name: 'Мёрзлый архив', x: 45, y: 9, w: 6, h: 5, parent: 'armory', elev: 0.5, ceil: 3.4 },
       { id: 'frozen_cell', name: 'Вымерзшая келья', x: 2, y: 34, w: 5, h: 4, parent: 'entry', elev: -0.8, ceil: 3.0 },
@@ -216,7 +217,7 @@ export const ZONES = [
     props: [],
     barriers: [{ id: 'b_seal', type: 'seal', link: ['chambers', 'stairs'] }],
     exit: { room: 'stairs', fx: 0.5, fy: 0.5, toZone: 4, label: 'Войти в тронный зал' },
-    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 2, label: 'Спуститься в ледяные катакомбы' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 7, label: 'Вернуться в обсерваторию' },
     secretRooms: [
       { id: 'ruins_apse', name: 'Разрушенная апсида', x: 1, y: 4, w: 6, h: 5, parent: 'spirits', elev: 0.1, ceil: 3.4 },
       { id: 'ruins_sacristy', name: 'Ризница', x: 50, y: 28, w: 6, h: 6, parent: 'barracks', elev: -0.5, ceil: 3.0 },
@@ -255,6 +256,7 @@ export const ZONES = [
     ],
     secretLoot: { kind: 'souls', amount: 50 },
   },
+  ...BELL_ZONES,
 ];
 
 export const ZONE_BY_ID = Object.fromEntries(ZONES.map((z) => [z.id, z]));

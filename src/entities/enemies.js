@@ -357,11 +357,11 @@ export class Enemy {
     this.model.rotation.x = 0;
 
     const dist = Math.hypot(player.x - this.x, player.z - this.z);
-    const los = ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
+    const los = (this.aggro || dist <= cfg.detect) && ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
 
     // обнаружение
     if (!this.aggro) {
-      if (!player.inSafeZone && this.canSee(player, ctx)) {
+      if (!player.inSafeZone && los) {
         this.aggro = true; this.lastKnown = { x: player.x, z: player.z };
         this.sawTimer = 3; this.state = 'chase'; this.pathTimer = 0;
         ctx.audio.enemyAlert(this.type, { x: this.x, z: this.z });

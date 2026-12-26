@@ -11,6 +11,7 @@ function safeProfile() {
 export function deploymentName() {
   try {
     const p = typeof location !== 'undefined' ? location.pathname : '';
+    if (p.includes('/v3/')) return 'v3';
     if (p.includes('/v2/')) return 'v2';
     if (p.includes('/preview/')) return 'preview';
     return 'main';
@@ -33,7 +34,7 @@ export const DEFAULT_SETTINGS = {
   screamer: true,
   flashes: true,
   hints: false,
-  quality: 'medium', // low | medium | high
+  quality: 'auto', // auto | low | medium | high
   musicEnabled: true,
 };
 
@@ -142,7 +143,7 @@ export function freshRun(seed) {
     upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 },
     altarsUsed: {}, deaths: 0,
     flags: {
-      notes: [], secret: [], memory: [], pickups: [], chests: [], barriers: [], statues: [],
+      bells: [], notes: [], secret: [], memory: [], pickups: [], chests: [], barriers: [], statues: [],
       puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [],
       screamer1: false, screamerFinal: false, discovered: [], events: [], cutscenes: [],
     },
@@ -156,7 +157,7 @@ export function migrateRun(raw) {
   const base = freshRun(String(raw.seed ?? 'legacy'));
   const arr = (v) => (Array.isArray(v) ? v.slice() : []);
   const flags = { ...base.flags, ...(raw.flags && typeof raw.flags === 'object' ? raw.flags : {}) };
-  for (const k of ['notes', 'secret', 'memory', 'pickups', 'chests', 'barriers', 'statues', 'rewards', 'events', 'cutscenes']) {
+  for (const k of ['bells', 'notes', 'secret', 'memory', 'pickups', 'chests', 'barriers', 'statues', 'rewards', 'events', 'cutscenes']) {
     flags[k] = arr(flags[k]);
   }
   flags.discovered = arr(flags.discovered);
@@ -166,7 +167,7 @@ export function migrateRun(raw) {
     ...raw,
     version: SAVE_VERSION,
     seed: String(raw.seed ?? base.seed),
-    zone: Math.max(0, Math.min(4, Math.floor(num(raw.zone, 0)))),
+    zone: Math.max(0, Math.min(7, Math.floor(num(raw.zone, 0)))),
     time: Math.max(0, num(raw.time, 0)),
     hp: num(raw.hp, base.hp), maxHp: Math.max(1, num(raw.maxHp, base.maxHp)),
     stamina: num(raw.stamina, base.stamina), staminaMax: Math.max(1, num(raw.staminaMax, base.staminaMax)),

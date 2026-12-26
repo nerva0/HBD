@@ -31,7 +31,7 @@ function section(title) { results.push({ section: title }); }
 // ================= ДАННЫЕ =================
 section('Данные и контент');
 check('8 основных записок', MAIN_NOTE_IDS.length === 8, `сейчас ${MAIN_NOTE_IDS.length}`);
-check('12 дополнительных записок', OPTIONAL_NOTE_IDS.length === 12, `сейчас ${OPTIONAL_NOTE_IDS.length}`);
+check('18 дополнительных записок', OPTIONAL_NOTE_IDS.length === 18, `сейчас ${OPTIONAL_NOTE_IDS.length}`);
 check('2 секретных материала', SECRET_NOTE_IDS.length === 2, `сейчас ${SECRET_NOTE_IDS.length}`);
 check('3 обрывка памяти', MEMORY_IDS.length === 3, `сейчас ${MEMORY_IDS.length}`);
 check('5 оружий с уникальными слотами', WEAPONS.length === 5 && new Set(WEAPONS.map((w) => w.slot)).size === 5);
@@ -44,11 +44,14 @@ check('4 стадии босса в конфиге', [1, 2, 3, 4].every((s) => B
 check('Алтари: 5 улучшений, лимиты', ALTAR_UPGRADES.length === 5 && ALTAR_STOCK === 2 && ALTAR_MAX_PURCHASES === 4);
 check('Палитры для всех зон', ZONES.every((z) => PALETTES[z.palette]));
 check('Названия зон заданы', ZONES.every((z) => z.name && z.zoneTitle));
-check('CHESTS_TOTAL = 20', CHESTS_TOTAL === 20);
+check('CHESTS_TOTAL = 26', CHESTS_TOTAL === 26);
+const route = [0,5,1,6,2,7,3,4];
+check('Восемь глав кампании', ZONES.length === route.length && route.every(id => ZONE_BY_ID[id]));
 for (const z of ZONES) {
+  const pos = route.indexOf(z.id);
   if (z.id === 0) check('Темница: обратного выхода нет', !z.backExit);
-  else check(`Зона ${z.id}: обратный выход ведёт в зону ${z.id - 1}`, !!z.backExit && z.backExit.toZone === z.id - 1 && !!z.backExit.label);
-  if (z.id < 4) check(`Зона ${z.id}: прямой выход ведёт в зону ${z.id + 1}`, !!z.exit && z.exit.toZone === z.id + 1);
+  else check(`Зона ${z.id}: обратный выход ведёт в зону ${route[pos - 1]}`, !!z.backExit && z.backExit.toZone === route[pos - 1] && !!z.backExit.label);
+  if (z.id !== 4) check(`Зона ${z.id}: прямой выход ведёт в зону ${route[pos + 1]}`, !!z.exit && z.exit.toZone === route[pos + 1]);
   else check('Тронный зал: прямого выхода нет', !z.exit);
 }
 {
@@ -73,7 +76,7 @@ for (const z of ZONES) {
   for (const e of z.enemies) check(`Зона ${z.id}: враг ${e.id} имеет тип`, ['shadow', 'hound', 'guard', 'alchemist', 'wraith'].includes(e.type));
   for (const b of z.barriers) check(`Зона ${z.id}: барьер ${b.id} имеет тип`, ['chain', 'cracked', 'seal'].includes(b.type));
 }
-check('Всего сундуков ровно 20', chestsTotal === 20 && chestsTotal === CHESTS_TOTAL, `сейчас ${chestsTotal}`);
+check('Всего сундуков ровно 26', chestsTotal === 26 && chestsTotal === CHESTS_TOTAL, `сейчас ${chestsTotal}`);
 for (const id of MAIN_NOTE_IDS) check(`Основная записка ${id} имеет находку`, ZONES.some((z) => z.pickups.some((p) => p.kind === 'note' && p.ref === id)));
 for (const id of SECRET_NOTE_IDS) check(`Секрет ${id} доступен (находка или тайник)`, ZONES.some((z) => z.pickups.some((p) => p.ref === id)) || (ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.secret === id));
 for (const id of MEMORY_IDS) check(`Память ${id} доступна (находка или тайник)`, ZONES.some((z) => z.pickups.some((p) => p.ref === id)) || (ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === id));
@@ -83,7 +86,7 @@ check('4 статуи в руинах и 4 в тронном зале', ZONE_BY_
 check('Тайник короля в руинах', ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === 'mem_crown');
 
 // ================= КАРТА И СВЯЗНОСТЬ (много сидов) =================
-section('Генерация карт: 300 сидов × 5 зон');
+section('Генерация карт: 300 сидов × 8 зон');
 const SEEDS = 300;
 let mapErrors = [];
 let determinismOk = true;
@@ -299,7 +302,7 @@ section('Сохранения');
   const b = clone({ a: 1, b: [1, 2] });
   b.b.push(3);
   check('clone независим', JSON.stringify(b) === '{"a":1,"b":[1,2,3]}');
-  check('deploymentName возвращает допустимое значение', ['main', 'preview', 'v2'].includes(deploymentName()));
+  check('deploymentName возвращает допустимое значение', ['main', 'preview', 'v2', 'v3'].includes(deploymentName()));
 }
 
 // ================= ПРАВИЛА: ПЕЧАТЬ, ХИМЕРА, ДОСТИЖЕНИЯ =================
@@ -337,10 +340,10 @@ section('Правила: печать, химера, достижения');
 
   const ar = defaultArchive();
   const run19 = { flags: { chests: Array.from({ length: CHESTS_TOTAL - 1 }, (_, i) => 'c' + i) } };
-  check('Достижение: 19 сундуков — ещё не выдано', unlockAchievements(run19, ar).length === 0 && !ar.achievements.crypt_keeper);
+  check('Достижение: 25 сундуков — ещё не выдано', unlockAchievements(run19, ar).length === 0 && !ar.achievements.crypt_keeper);
   run19.flags.chests.push('c_last');
   const got = unlockAchievements(run19, ar);
-  check('Достижение: 20 сундуков — «Хранитель крипты» и души', got.length === 1 && got[0].id === ACHIEVEMENTS.crypt_keeper.id && ar.achievements.crypt_keeper === true && got[0].souls > 0);
+  check('Достижение: 26 сундуков — «Хранитель крипты» и души', got.length === 1 && got[0].id === ACHIEVEMENTS.crypt_keeper.id && ar.achievements.crypt_keeper === true && got[0].souls > 0);
   check('Достижение: повторно не выдаётся', unlockAchievements(run19, ar).length === 0);
 }
 
@@ -678,6 +681,73 @@ try {
   };
   const lastToast = (g) => g.ui.toasts[g.ui.toasts.length - 1] || '';
 
+  {
+    const nav = new Nav({ w: 5, h: 3, grid: new Uint8Array([1,1,1,1,1, 1,1,0,1,1, 1,1,1,1,1]) });
+    check('Сплошная стена скрывает модель', nav.occluded(1.5,4.5,13.5,4.5,1));
+    check('Силуэт за краем стены остаётся видимым', !nav.occluded(1.5,3.1,13.5,3.1,1));
+    nav.setBlocked(['2,0']);
+    check('Съёмная преграда не скрывает модель', !nav.occluded(1.5,1.5,13.5,1.5,1));
+  }
+  section('Последний звон · маршрут, взаимодействия, бой, сохранения');
+  {
+    const g = makeTestGame();
+    g.startNewGame('bells');
+    const use = target => {
+      Object.assign(g.player,{x:target.x,z:target.z,y:target.y});
+      g.arrivalLeft=true;
+      g.currentInteract=g.findInteract();
+      g.onKey('KeyE');
+    };
+    const forward = () => use(g.zone.content.exit);
+    const node = i => use(g.zone.content.props[i]);
+    use(g.zone.content.pickups.find(p=>p.ref==='file'));
+    g.removeBarrierById('b_cell',null);
+    forward();
+    check('Из темницы прямой выход ведёт в звонницу',g.zoneId===5 && g.zone.content.backExit.toZone===0);
+    g.onKey('KeyR');
+    check('Отзвук закрыт до двух колоколов', !g.run.echoReady);
+    node(1); node(1); forward();
+    check('Второй звон по одному колоколу не открывает выход',g.zoneId===5 && g.run.flags.bells.length===1);
+    node(0);
+    check('Оба колокола дают способность и сохраняются',g.state==='narration' && loadRun().flags.bells.length===2);
+    g.closeNarration();
+    const enemy=g.enemies[0];
+    Object.assign(g.player,{x:enemy.x,z:enemy.z});
+    g.onKey('KeyR');
+    check('Отзвук оглушает ближнего врага, дальнего не затрагивает',enemy.stagger===2 && !g.enemies[1].stagger && g.run.echoReady===g.run.time+12);
+    g.run.time++;
+    g.onKey('KeyR');
+    check('Перезарядка препятствует повторному применению', g.run.echoReady===g.run.time+11);
+    forward(); forward();
+    check('Склепы соединены с литейной',g.zoneId===6 && g.zone.content.backExit.toZone===1);
+    node(0); node(1);
+    check('Ошибка гасит горны, сохраняя колокола',g.run.flags.bells.join(',')==='5:1,5:0');
+    node(0);node(2);
+    g.continueGame();
+    check('Продолжение сохраняет главу, порядок и визуальное состояние',g.zoneId===6 && g.run.flags.bells.includes('6:2') && !g.world.bells.warning);
+    node(1);g.closeNarration();
+    g.run.time+=13;
+    g.onKey('KeyR');
+    check('Верный порядок сокращает перезарядку',g.run.echoReady===g.run.time+8);
+    forward();forward();forward();
+    check('Смотритель запирает путь в руины',g.zoneId===7 && g.warden?.hp===260);
+    const w=g.warden;
+    w.aggro=true; w.nextShock=.001;
+    Object.assign(g.player,{x:w.x+1,z:w.z});
+    g.stepSim(1/60);
+    check('Удар помечен кругом заранее', w.shock>0 && g.world.bells.warning.visible);
+    g.run.time+=9; g.onKey('KeyR');
+    check('Отзвук прерывает удар Смотрителя', !w.shock && !g.world.bells.warning.visible);
+    w.takeDamage(999,'hammer',g._enemyCtx());
+    g.continueGame();
+    check('Смерть Смотрителя переживает загрузку',g.zoneId===7 && !g.warden && g.run.deadEnemies.includes(w.id));
+    forward();
+    check('Победа открывает руины',g.zoneId===3);
+    const back=[];
+    while(g.zone.content.backExit && back.length<8){use(g.zone.content.backExit);back.push(g.zoneId);}
+    check('Обратный маршрут всех новых глав',back.join(',')==='7,2,6,1,5,0',back.join(','));
+  }
+
   // ---- 1. «Продолжить» → смерть → возрождение на чекпоинте ----
   {
     const g1 = makeTestGame();
@@ -805,7 +875,7 @@ try {
     check('Освобождение: концовка free записана в архив', g.state === 'victory' && g.archive.endings.includes('free') && !!g.ui.lastVictory && g.ui.lastVictory.id === 'free');
   }
 
-  // ---- 5. Достижение за 20 сундуков через игровое взаимодействие ----
+  // ---- 5. Достижение за 26 сундуков через игровое взаимодействие ----
   {
     const g = makeTestGame();
     g.startNewGame('it-ach');
@@ -813,15 +883,15 @@ try {
     const ch = g.zone.content.chests[0];
     g.run.flags.chests = allChestIds.filter((id) => id !== ch.id);
     g.run.souls = 0;
-    check('Сундуки: перед последним — 19 из 20, достижения нет', g.run.flags.chests.length === CHESTS_TOTAL - 1 && !g.archive.achievements.crypt_keeper);
+    check('Сундуки: перед последним — 25 из 26, достижения нет', g.run.flags.chests.length === CHESTS_TOTAL - 1 && !g.archive.achievements.crypt_keeper);
     g.currentInteract = { type: 'chest', obj: ch };
     g.tryInteract();
     const storedArchive = JSON.parse(localStorage.getItem(NS + 'archive') || '{}');
-    check('Сундуки: 20-й открывает достижение «Хранитель крипты» и даёт души',
+    check('Сундуки: 26-й открывает достижение «Хранитель крипты» и даёт души',
       g.archive.achievements.crypt_keeper === true && storedArchive.achievements && storedArchive.achievements.crypt_keeper === true &&
       g.run.souls === ch.loot.souls + ACHIEVEMENTS.crypt_keeper.souls && lastToast(g).includes('Хранитель крипты'),
       `souls=${g.run.souls} toast=${lastToast(g)}`);
-    // смерть после 20-го сундука не должна откатывать награду за достижение
+    // смерть после 26-го сундука не должна откатывать награду за достижение
     const soulsAfter = g.run.souls;
     g.run.hp = 10; g.player.invulnTimer = 0; g.player.dodgeTimer = 0;
     g.damagePlayer(999, { x: 0, z: 0 }, 'test');

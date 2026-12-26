@@ -65,6 +65,27 @@ export class Nav {
     return y;
   }
 
+  // Для рендера проверяем весь силуэт. Сечение пирамиды от камеры до
+  // квадрата вокруг модели должно целиком попасть в каменную стену.
+  // Двери и разрушаемые барьеры сами по себе ничего не отсекают.
+  occluded(ax, az, bx, bz, radius) {
+    const dx = bx-ax, dz = bz-az;
+    const steps = Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / CELL * 2);
+    for (let i=1; i<steps; i++) {
+      const t=i/steps, x=ax+dx*t, z=az+dz*t, r=radius*t;
+      const left=Math.floor((x-r)/CELL), right=Math.floor((x+r)/CELL);
+      const top=Math.floor((z-r)/CELL), bottom=Math.floor((z+r)/CELL);
+      let solid=true;
+      for(let y=top; y<=bottom && solid; y++) {
+        for(let col=left; col<=right; col++) {
+          if(this.isFloorCell(col,y)) { solid=false; break; }
+        }
+      }
+      if(solid) return true;
+    }
+    return false;
+  }
+
   // Линия видимости по прямой (шаг 0.4 м).
   lineOfSight(ax, az, bx, bz) {
     const dx = bx - ax, dz = bz - az;

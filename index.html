@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>HBD</title>
+  <title>HBD III · Последний звон</title>
   <meta name="description" content="HBD — атмосферный хоррор от первого лица в подземелье Вальдхейма." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./styles.css?v=060" />
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.min.js" } }
   </script>
@@ -34,7 +34,7 @@
   <!-- ===================== HUD ===================== -->
   <div id="hud" class="hidden">
     <div id="hud-left" class="panel">
-      <div class="hud-head"><span class="brand">HBD</span><span id="fps-counter">60 FPS</span></div>
+      <div class="hud-head"><span class="brand" id="chapter"></span><span id="fps-counter">60 FPS</span></div>
       <div id="zone-name">ТЕМНИЦА</div>
       <div class="bar-block">
         <div class="bar-label"><span>ЗДОРОВЬЕ <span id="regen-indicator">+ РЕГЕН</span></span><span id="hp-text">100 / 100</span></div>
@@ -46,10 +46,11 @@
       </div>
     </div>
 
+    <div id="mission"><div id="objective"></div><div id="echo"></div></div>
     <div id="hud-right">
       <div id="stats-panel" class="panel">
         <div class="stat" title="Души"><svg class="ico" viewBox="0 0 16 16"><path d="M8 1l4 5-4 9-4-9z"/></svg><span id="souls-count">0</span></div>
-        <div class="stat" title="Сундуки"><svg class="ico" viewBox="0 0 16 16"><path d="M2 6h12v8H2zM2 6l2-3h8l2 3M8 6v3"/></svg><span id="chests-count">0/20</span></div>
+        <div class="stat" title="Сундуки"><svg class="ico" viewBox="0 0 16 16"><path d="M2 6h12v8H2zM2 6l2-3h8l2 3M8 6v3"/></svg><span id="chests-count">0/26</span></div>
         <div class="stat" title="Основные записки"><svg class="ico" viewBox="0 0 16 16"><path d="M4 2h7l2 2v10H4zM6 6h5M6 9h5"/></svg><span id="main-notes-count">0/8</span></div>
       </div>
       <div class="hud-buttons">
@@ -74,7 +75,7 @@
     <div id="hud-hints">
       <span><b>F</b> аптечка <span id="medkit-count">×0</span></span>
       <span><b>Q</b> бросок</span>
-      <span><b>Ctrl</b> тихо</span>
+      <span><b>Tab</b> карта</span>
       <span><b>Esc</b> пауза</span>
     </div>
 
@@ -118,14 +119,15 @@
   <!-- ===================== ГЛАВНОЕ МЕНЮ ===================== -->
   <div id="screen-start" class="overlay hidden">
     <div class="start-inner">
-      <div class="logo">HBD</div>
       <div class="logo-sub">ПОДЗЕМЕЛЬЕ ВАЛЬДХЕЙМА</div>
+      <div class="logo">HBD<span>III</span></div>
+      <div class="chapter-title">Последний звон</div>
       <div id="start-buttons">
         <button id="btn-start" class="btn-primary" type="button">НАЧАТЬ</button>
         <button id="btn-new" class="btn-secondary hidden" type="button">НАЧАТЬ ЗАНОВО</button>
         <button id="btn-settings-start" class="btn-secondary" type="button">НАСТРОЙКИ</button>
       </div>
-      <div class="controls-card panel">
+      <details class="controls-card panel"><summary>УПРАВЛЕНИЕ</summary>
         <div class="controls-grid">
           <div><b>WASD</b> — движение</div>
           <div><b>МЫШЬ</b> — обзор</div>
@@ -139,11 +141,29 @@
           <div><b>1–5</b> — оружие</div>
           <div><b>J</b> — журнал</div>
           <div><b>ESC</b> — пауза</div>
+          <div><b>TAB</b> — карта</div>
+          <div><b>R</b> — Отзвук</div>
         </div>
-      </div>
-      <div class="warning-line">Содержит резкие вспышки света, громкие звуки и сцены психологического хоррора. Скример и вспышки можно отключить в настройках.</div>
-      <div class="credits-line">Сюжет — Иван Игуменов · Команда HBD Development</div>
+      </details>
+      <div class="warning-line">В игре есть громкие звуки, вспышки и скример. Вспышки и скример отключаются в настройках.</div>
+      <div class="credits-line">Основной сюжет — Иван Игуменов · Команда HBD Development</div>
       <div class="version-line"><span id="version-label">v0.3.0</span><span id="test-badge" class="badge hidden">ТЕСТ</span></div>
+    </div>
+  </div>
+
+  <div id="atlas" class="overlay hidden" role="dialog" aria-label="Карта главы">
+    <div class="atlas-inner">
+      <section>
+        <div class="atlas-label">КАРТА ВАЛЬДХЕЙМА</div>
+        <h2 id="atlas-name"></h2>
+        <p id="atlas-task"></p>
+        <ol id="atlas-route"></ol>
+        <button id="btn-map" class="btn-secondary">ВЕРНУТЬСЯ [ TAB ]</button>
+      </section>
+      <section>
+        <canvas id="atlas-map" width="900" height="760"></canvas>
+        <p>◆ Механизм　 · Запись или предмет　 ▪ Сундук　 ✧ Алтарь</p>
+      </section>
     </div>
   </div>
 
@@ -175,6 +195,7 @@
         <label class="set-check"><input id="set-hints" type="checkbox"><span>Контрастные подсказки атак (для доступности)</span></label>
         <label class="set-row"><span>Качество графики</span>
           <select id="set-quality">
+            <option value="auto">Авто · цель 60 FPS</option>
             <option value="low">Низкое</option>
             <option value="medium">Среднее</option>
             <option value="high">Высокое</option>

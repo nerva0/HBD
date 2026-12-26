@@ -238,7 +238,7 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 
 /* ===================== 0.4.0: ключевые иллюстрации и готическое оформление ===================== */
 #screen-start {
-  background: #050404 url('./assets/img/menu_bg.jpg') center 34% / cover no-repeat;
+  background: #050404 url('./assets/img/bells.jpg') center 34% / cover no-repeat;
 }
 #screen-start::before {
   content: ''; position: absolute; inset: 0; pointer-events: none;
@@ -327,47 +327,76 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 #screen-victory.show-stats .victory-panel { background: rgba(11,8,6,.86); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 #screen-victory.show-stats .ending-art-hint { display: none; }
 
-/* ===================== 0.5.0: меню — текст слева, химера справа ===================== */
-#screen-start { background-position: 74% center; justify-content: flex-start; padding-left: clamp(20px, 5vw, 84px); }
-#screen-start::before {
-  background:
-    linear-gradient(90deg, rgba(4,3,3,.94) 0%, rgba(4,3,3,.82) 30%, rgba(4,3,3,.36) 58%, rgba(4,3,3,.08) 100%),
-    linear-gradient(180deg, rgba(0,0,0,.50) 0%, rgba(0,0,0,.05) 42%, rgba(0,0,0,.55) 100%);
+/* Последний звон */
+#screen-start { background-position:65% center; justify-content:flex-start; padding:24px 7vw; }
+#screen-start::before { background:linear-gradient(90deg,#02090df0, #02090d88 32%, transparent 64%),linear-gradient(0deg,#02090d99,transparent 24%); }
+#screen-start .start-inner { margin:auto 0; width:min(390px,44vw); text-align:left; }
+#screen-start .logo-sub { margin:0 0 15px; letter-spacing:.34em; font:11px/1.6 Georgia; letter-spacing:.34em;color:#a6c8cf; }
+#screen-start .logo-sub::before,#screen-start .logo-sub::after { content:none; }
+#screen-start .logo { font:normal clamp(64px,7vw,118px)/1 Georgia; letter-spacing:.095em; padding:0; color:#f5e6ca; text-shadow:0 4px 25px #000;white-space:nowrap; }
+#screen-start .logo span { color:#ce9a5d; font-size:.72em; letter-spacing:-.02em; margin-left:.16em; }
+.chapter-title { display:flex;align-items:center;gap:14px;color:#efbb7f;font-size:clamp(16px,1.65vw,26px);font-variant:small-caps;letter-spacing:.18em;margin-top:8px; }
+.chapter-title::after { content:'';height:1px;flex:1;background:linear-gradient(90deg,#c58948,transparent); }
+#start-buttons { margin:clamp(26px,6vh,72px) 0 0;align-items:stretch;gap:0; }
+#screen-start #start-buttons button, #screen-start summary {
+  display:block;position:relative;text-align:left;min-width:0;width:100%;margin:0;border:0;border-radius:0;
+  padding:15px 0 15px 36px;background:none;color:#b8cbd0;font:13px Georgia;letter-spacing:.22em;
+  cursor:pointer;box-shadow:none;transform:none;transition:color .2s,padding .2s;
 }
-#screen-start .start-inner { margin: 0; text-align: left; max-width: min(540px, 48vw); }
-#screen-start .logo { font-size: clamp(56px, 8.2vw, 108px); letter-spacing: .22em; padding-left: 0; }
-#screen-start .logo-sub { letter-spacing: .28em; }
-#screen-start .logo-sub::before, #screen-start .logo-sub::after { content: none; }
-#start-buttons { align-items: flex-start; margin: 22px 0 14px; }
-#screen-start .btn-primary, #screen-start .btn-secondary { min-width: 250px; }
-#screen-start .controls-card { text-align: left; padding: 12px 16px; }
-@media (max-width: 860px), (max-aspect-ratio: 11/10) {
-  #screen-start { justify-content: center; padding: 18px; background-position: 66% center; }
-  #screen-start::before { background: linear-gradient(180deg, rgba(3,2,2,.80) 0%, rgba(3,2,2,.66) 48%, rgba(3,2,2,.90) 100%); }
-  #screen-start .start-inner { margin: 0 auto; text-align: center; max-width: 620px; }
-  #screen-start .logo { letter-spacing: .28em; }
-  #start-buttons { align-items: center; }
+#screen-start #start-buttons .btn-primary { color:#ffe8bc;font-size:16px;background:linear-gradient(90deg,#99592444,transparent);border-block:1px solid;border-image:linear-gradient(90deg,#b77e45,transparent) 1; }
+#screen-start #start-buttons button::before,#screen-start summary::before { content:'◇';position:absolute;left:8px;color:#da9d60; }
+#screen-start #start-buttons .btn-primary::before,#screen-start details[open] summary::before { content:'◆'; }
+#screen-start #start-buttons button:is(:hover,:focus-visible),#screen-start summary:hover {padding-left:44px;color:white;background:linear-gradient(90deg,#96e2ea24,transparent);}
+#screen-start .controls-card { background:none;border:0;backdrop-filter:none;padding:0;box-shadow:none;margin:0 0 4vh; }
+#screen-start .controls-grid { grid-template-columns:repeat(2,1fr);gap:4px;padding:12px;background:#041017e0;font-size:12px; }
+#screen-start .warning-line,#screen-start .credits-line { margin:7px 0;color:#9daaa9;font:11px/1.5 Georgia;letter-spacing:.02em; }
+#screen-start .version-line { justify-content:flex-start;color:#99b7c1;letter-spacing:.12em; }
+#hud .panel { border:0;border-radius:0;box-shadow:none;background:#031019ad;backdrop-filter:none; }
+#hud-left,#hud #weapon-badge { border-left:2px solid #d6aa72; }
+#hud .bar-track { border:none;height:5px;border-radius:0; }
+#hud #stamina-fill:not(.exhausted) { background:linear-gradient(90deg,#478996,#a1f2eb); }
+#hud .brand,.atlas-label { font:10px Georgia;color:#b1d5dd;letter-spacing:.21em; }
+#hud #zone-name { font:14px Georgia;letter-spacing:.1em;color:#f8dfb4; }
+#fps-counter { color:#aac7c9;font-size:10px; }
+#mission {position:absolute;left:16px;bottom:50px;max-width:39vw;text-shadow:0 2px 6px black,0 0 10px black; }
+#objective {font-size:16px;color:#fff0d6;}
+#objective::before {content:'◇';color:#ffcb86;margin-right:8px;}
+#echo {font-size:12px;color:#94eaff;letter-spacing:.16em;margin-top:8px;}
+#hud-hints {color:#b4c6c9;}
+#hud #minimap-wrap {padding:2px;border:1px solid #98d7e74d;}
+#atlas {background:radial-gradient(ellipse at 70% 50%,#102631f7,#03080dfc);}
+.atlas-inner {width:min(1140px,96vw);display:grid;grid-template-columns:32% 1fr;gap:3%;align-items:center;margin:auto;}
+#atlas-map {width:100%;max-height:76vh;object-fit:contain;}
+#atlas-name {margin:14px 0;font:normal clamp(19px,2vw,30px) Georgia;letter-spacing:.07em;color:#f4d2a2;}
+#atlas p {color:#d0dfdc;line-height:1.55;}
+#atlas section+section {text-align:center;font-size:13px;}
+#atlas-route {margin:4vh 0 4vh 22px;list-style:decimal-leading-zero;color:#889fa8;font:12px/2.5 Georgia;letter-spacing:.1em;}
+#atlas-route li {padding-left:10px;}
+#atlas-route .current {color:#ffd69a;}
+#cinematic {align-items:flex-end;padding-bottom:7vh;background:linear-gradient(0deg,#02070afc 0%,#02070ab8 29%,transparent 60%,#02070a55 100%);box-shadow:inset 0 6vh #010406,inset 0 -6vh #010406;}
+#cinematic-title {font-size:clamp(22px,3vw,38px);color:#ffe6c0;}
+#cinematic-text {color:#fff3dc;text-shadow:0 1px 5px #000;}
+#cinematic-progress {margin:8px auto;}
+@media(max-width:850px) {
+  #screen-start .start-inner {width:min(410px,90vw);}
+  #screen-start::before {background:linear-gradient(90deg,#02090dee,#02090d70);}
+  #atlas-route {font-size:10px;letter-spacing:0;}
+  #btn-map {min-width:0;padding:10px;}
+  #mission {bottom:15px;}
 }
-
-/* 0.5.0 fix: меню остаётся двухколоночным и в узком desktop-окне (777×888), мобильная раскладка — только <640px */
-#screen-start { background-position: 18% center; justify-content: flex-start; padding-left: clamp(18px, 4vw, 72px); }
-#screen-start::before {
-  background:
-    linear-gradient(90deg, rgba(4,3,3,.95) 0%, rgba(4,3,3,.86) 32%, rgba(4,3,3,.38) 52%, rgba(4,3,3,.04) 78%, rgba(4,3,3,.02) 100%),
-    linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.02) 40%, rgba(0,0,0,.42) 100%);
+@media(max-height:650px) {
+  #start-buttons {margin-top:16px;}
+  #screen-start .controls-card {margin-bottom:10px;}
+  #atlas-route {margin-block:12px;line-height:2;}
 }
-#screen-start .start-inner { margin: 0; text-align: left; max-width: min(460px, 46vw); }
-#screen-start .logo { font-size: clamp(48px, 7vw, 96px); letter-spacing: .22em; padding-left: 0; }
-#screen-start .logo-sub { letter-spacing: .24em; font-size: 10.5px; }
-#start-buttons { align-items: flex-start; margin: 18px 0 12px; }
-#screen-start .btn-primary, #screen-start .btn-secondary { min-width: 220px; padding-left: 26px; padding-right: 26px; }
-#screen-start .controls-card { padding: 10px 13px; }
-#screen-start .controls-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; font-size: 11px; line-height: 1.5; }
-#screen-start .warning-line, #screen-start .credits-line { font-size: 10px; }
-@media (max-width: 640px) {
-  #screen-start { justify-content: center; padding: 16px; background-position: 55% center; }
-  #screen-start::before { background: linear-gradient(180deg, rgba(3,2,2,.82) 0%, rgba(3,2,2,.70) 48%, rgba(3,2,2,.92) 100%); }
-  #screen-start .start-inner { margin: 0 auto; text-align: center; max-width: 560px; }
-  #screen-start .logo { letter-spacing: .26em; }
-  #start-buttons { align-items: center; }
+#zone-card {background:none;align-items:flex-end;padding-bottom:19vh;}
+#zone-card-title {font-size:clamp(18px,2.4vw,36px);color:#fff3d4;text-shadow:0 2px 6px black,0 0 14px black;}
+body:not([data-state="playing"]) #zone-card {display:none;}
+@media (max-width:1240px) {
+  #boss-hud {top:14px;width:calc(100vw - 600px);min-width:220px;}
+  #toast {top:26%;}
+}
+@media (max-width:880px) {
+  #boss-hud {top:158px;width:42vw;}
+  #toast {top:33%;}
 }

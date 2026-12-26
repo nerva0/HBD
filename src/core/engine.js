@@ -43,6 +43,7 @@ export class Engine {
 
   setQuality(q) {
     this.quality = q;
+    this.sampleSeconds = this.sampleFrames = this.fastSamples = 0;
     const dpr = window.devicePixelRatio || 1;
     let pr = 1;
     if (q === 'low') pr = Math.min(dpr, 1) * 0.75;
@@ -55,6 +56,24 @@ export class Engine {
     this.shadowLight.visible = high;
     this.shadowLight.castShadow = high;
     this.shadowLight.intensity = high ? 0.42 : 0;
+  }
+
+  // Только в режиме «Авто». Медленный подъём предотвращает скачки между двумя разрешениями.
+  adapt(dt) {
+    if (this.quality !== 'auto' || dt <= 0) return;
+    this.sampleSeconds += dt;
+    this.sampleFrames++;
+    if (this.sampleSeconds < 2) return;
+    const fps = this.sampleFrames / this.sampleSeconds;
+    this.sampleSeconds = this.sampleFrames = 0;
+    this.fastSamples = fps >= 58 ? this.fastSamples + 1 : 0;
+    const old = this.renderer.getPixelRatio();
+    const max = Math.min(window.devicePixelRatio || 1, 1.25);
+    const next = fps < 51 ? Math.max(.65, old - .15) : this.fastSamples >= 3 ? Math.min(max, old + .05) : old;
+    if (next !== old) {
+      this.fastSamples = 0;
+      this.renderer.setPixelRatio(next);
+    }
   }
 
   updateShadowLight(x, y, z) {

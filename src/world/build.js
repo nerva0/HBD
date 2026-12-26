@@ -144,6 +144,7 @@ function makeFloorTexture(pal) {
   return tex;
 }
 
+import { buildBells } from './bells.js';
 export class WorldView {
   constructor(scene, ambientLight) {
     this.scene = scene;
@@ -178,7 +179,7 @@ export class WorldView {
     scene.add(this.hemi);
     this.glowTex = makeGlowTexture();
     this.dustTex = makeDustTexture();
-    this.dust = null; this.dustBase = null;
+    this.dust = null;
     this.glows = [];
     this.glowMesh = null;
     this.beamMats = null;
@@ -468,6 +469,7 @@ export class WorldView {
     this._buildDecor(zone, palKey, pal);
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
+    this.bells = buildBells(this, zone);
     // Тени: пол/потолок/рампы и прозрачные материалы не отбрасывают; стены/опоры/декор/пропсы — да (на качестве «высокое»).
     root.traverse((o) => {
       if (!(o.isMesh || o.isInstancedMesh)) return;
@@ -494,7 +496,7 @@ export class WorldView {
       im.setMatrixAt(i, d.matrix);
     });
     im.instanceMatrix.needsUpdate = true;
-    im.frustumCulled = false;
+    im.computeBoundingSphere();
     if (material && material.isMeshStandardMaterial) { im.castShadow = false; im.receiveShadow = true; }
     this.root.add(im);
     return im;
@@ -1111,7 +1113,7 @@ export class WorldView {
       base[i * 3 + 2] = (Math.random() * 2 - 1) * 12.5;
     }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(base, 3));
     const mat = new THREE.PointsMaterial({
       map: this.dustTex, color: pbr.dust ?? 0xd9c8a8, size: 0.075, transparent: true, opacity: pbr.dustOpacity ?? 0.45,
       depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true,
@@ -1119,10 +1121,20 @@ export class WorldView {
     const points = new THREE.Points(geo, mat);
     points.frustumCulled = false;
     this.root.add(points);
-    this.dust = { points, geo, mat };
-    this.dustBase = base;
-    this.dustPhase = new Float32Array(count);
-    for (let i = 0; i < count; i++) this.dustPhase[i] = Math.random() * 6.28;
+    // Буфер статичен. Шейдер смещает пыль относительно камеры.
+    const clock = { value: 0 };
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.dustTime = clock;
+      shader.vertexShader = 'uniform float dustTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+        vec3 transformed = position;
+        float phase = position.x*17. + position.z*4.;
+        transformed.x += sin(dustTime*.35+phase)*.55 + sin(dustTime*.12+phase*.7)*.8;
+        transformed.z += cos(dustTime*.31+phase)*.55;
+        transformed.xz = mod(transformed.xz+12.5,25.)-12.5;
+        transformed.y = mod(position.y + sin(dustTime*.22+phase*1.7)*.45,5.6)+.06;
+      `);
+    };
+    this.dust = { points, geo, mat, clock };
   }
 
   setStatueActive(id, active) {
@@ -1203,15 +1215,23 @@ export class WorldView {
       for (const l of this.torchLights) l.intensity = 0;
       return;
     }
-    // ближайшие 6 факелов
-    const sorted = this.torchPositions
-      .map((t, i) => ({ i, d: (t.x - px) * (t.x - px) + (t.z - pz) * (t.z - pz) }))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, this.torchLights.length);
+    // Выбор ближайших K без полной сортировки и аллокаций при каждом проходе.
+    if (!force && px === this._lightX && pz === this._lightZ) return;
+    this._lightX = px; this._lightZ = pz;
+    const sorted = this._nearest || (this._nearest = []);
+    sorted.length = 0;
+    for (const t of this.torchPositions) {
+      t.d = (t.x-px)**2 + (t.z-pz)**2;
+      let j = sorted.length;
+      while (j > 0 && sorted[j-1].d > t.d) j--;
+      if (j >= this.torchLights.length) continue;
+      for (let i=Math.min(sorted.length,this.torchLights.length-1); i>j; i--) sorted[i]=sorted[i-1];
+      sorted[j]=t;
+    }
     for (let k = 0; k < this.torchLights.length; k++) {
       const l = this.torchLights[k];
       if (k < sorted.length) {
-        const t = this.torchPositions[sorted[k].i];
+        const t = sorted[k];
         l.position.set(t.x, t.y + 0.12, t.z);
         l.color.setHex(this.palette.torch);
         l.distance = (this.lights && this.lights.torchD) || 15.5;
@@ -1224,24 +1244,13 @@ export class WorldView {
 
   update(dt, time, playerPos, camera, renderer) {
     this._time = time;
+    this.bells?.update(time);
     // мерцание ореолов свечения — в шейдере одного инстансного меша
     if (this.glowMesh) this.glowMesh.mat.uniforms.uTime.value = time;
     // пыль/пепел/ледяная крошка вокруг игрока
-    if (this.dust && playerPos && this.dustBase) {
-      const pos = this.dust.geo.attributes.position.array;
-      const base = this.dustBase, ph = this.dustPhase;
-      const R = 12.5, span = R * 2;
-      for (let i = 0; i < ph.length; i++) {
-        const i3 = i * 3;
-        let x = base[i3] + Math.sin(time * 0.35 + ph[i]) * 0.55 + Math.sin(time * 0.12 + i * 0.7) * 0.8;
-        x = ((x + R) % span + span) % span - R;
-        let z = base[i3 + 2] + Math.cos(time * 0.31 + ph[i]) * 0.55;
-        z = ((z + R) % span + span) % span - R;
-        let y = base[i3 + 1] + Math.sin(time * 0.22 + ph[i] * 1.7) * 0.45;
-        if (y < 0.06) y += 5.4; else if (y > 5.8) y -= 5.4;
-        pos[i3] = playerPos.x + x; pos[i3 + 1] = (playerPos.y || 0) + y; pos[i3 + 2] = playerPos.z + z;
-      }
-      this.dust.geo.attributes.position.needsUpdate = true;
+    if (this.dust && playerPos) {
+      this.dust.clock.value = time;
+      this.dust.points.position.set(playerPos.x,playerPos.y || 0,playerPos.z);
     }
     // пул света
     this._poolTimer -= dt;
@@ -1310,7 +1319,7 @@ export class WorldView {
       const parent = this.dust.points.parent;
       if (parent) parent.remove(this.dust.points);
       this.dust.geo.dispose(); this.dust.mat.dispose();
-      this.dust = null; this.dustBase = null;
+      this.dust = null;
     }
     this.glows = [];
     this.glowMesh = null;
@@ -1324,6 +1333,7 @@ export class WorldView {
         return;
       }
       if (o.isMesh || o.isInstancedMesh) {
+        if (o.isInstancedMesh) o.dispose();
         if (o.geometry) o.geometry.dispose();
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {

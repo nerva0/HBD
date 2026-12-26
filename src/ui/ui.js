@@ -3,6 +3,8 @@ import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMOR
 import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=043';
 import { ZONES } from '../data/zones.js?v=043';
 
+import { ROUTE } from '../data/bells.js';
+import { drawAtlas } from './atlas.js';
 const $ = (id) => document.getElementById(id);
 
 function el(tag, cls, text) {
@@ -37,6 +39,7 @@ export class UI {
     click('btn-confirm-new-yes', async (game) => { this.hideNewConfirm(); if (game) await game.startNewFromMenu(); });
     click('btn-confirm-new-no', () => { this.hideNewConfirm(); });
     click('btn-settings-start', () => this.openSettings('start'));
+    click('btn-map', (game) => game.closeMap());
     click('btn-resume', (game) => game.resume());
     click('btn-settings-pause', () => this.openSettings('pause'));
     click('btn-menu', (game) => game.toMenu());
@@ -140,7 +143,7 @@ export class UI {
 
   // ===================== ЭКРАНЫ =====================
   hideAllOverlays() {
-    for (const id of ['screen-start', 'screen-pause', 'screen-settings', 'screen-death', 'screen-victory', 'modal-journal', 'modal-altar', 'modal-narration', 'modal-confirm-new', 'cinematic']) {
+    for (const id of ['atlas', 'screen-start', 'screen-pause', 'screen-settings', 'screen-death', 'screen-victory', 'modal-journal', 'modal-altar', 'modal-narration', 'modal-confirm-new', 'cinematic']) {
       const e = $(id); if (e) e.classList.add('hidden');
     }
   }
@@ -151,7 +154,7 @@ export class UI {
     const hasSave = !!(info && info.hasSave);
     const btnStart = $('btn-start');
     const btnNew = $('btn-new');
-    btnStart.textContent = hasSave ? 'ПРОДОЛЖИТЬ' : 'НАЧАТЬ';
+    btnStart.textContent = hasSave ? 'ПРОДОЛЖИТЬ' : 'НОВАЯ ИГРА';
     btnNew.classList.toggle('hidden', !hasSave);
     if (info) {
       $('version-label').textContent = info.version || '';
@@ -290,7 +293,7 @@ export class UI {
     const regen = $('regen-indicator'); if (regen) regen.classList.toggle('active', !!h.regenerating);
     const hpFill = $('hp-fill'); if (hpFill) hpFill.classList.toggle('regenerating', !!h.regenerating);
     setW('stamina-fill', h.stamina / h.staminaMax);
-    setText('stamina-text', `${Math.round(h.stamina)}%`);
+    setText('stamina-text', `${Math.round(h.stamina / h.staminaMax * 100)}%`);
     const sf = $('stamina-fill'); if (sf) sf.classList.toggle('exhausted', !!h.exhausted);
     const ss = $('stamina-state'); if (ss) ss.classList.toggle('active', !!h.exhausted);
     setText('souls-count', h.souls);
@@ -302,6 +305,9 @@ export class UI {
     setText('medkit-count', `×${h.medkits}` + (h.wardCharges ? ` · оберег ×${h.wardCharges}` : ''));
     setText('fps-counter', `${h.fps} FPS`);
     setText('zone-name', h.zoneName || '');
+    setText('chapter', 'ГЛАВА 0' + h.chapter + ' / 0' + ROUTE.length);
+    setText('objective', h.objective || '');
+    setText('echo', h.echo == null ? '' : '[ R ]  ОТЗВУК   ' + (h.echo ? h.echo + ' с' : '◆'));
     const zn = $('zone-name'); if (zn) zn.className = h.zoneClass || '';
     const hearing = $('hearing-indicator');
     if (hearing) {
@@ -353,10 +359,11 @@ export class UI {
     t.textContent = title;
     z.classList.remove('hidden');
     requestAnimationFrame(() => z.classList.add('show'));
+    clearTimeout(this._zoneHideTimer);
     clearTimeout(this._zoneTimer);
     this._zoneTimer = setTimeout(() => {
       z.classList.remove('show');
-      setTimeout(() => z.classList.add('hidden'), 750);
+      this._zoneHideTimer = setTimeout(() => z.classList.add('hidden'), 750);
     }, ms);
   }
 
@@ -548,6 +555,11 @@ export class UI {
   hideNarration() { $('modal-narration').classList.add('hidden'); }
 
   // ===================== МИНИКАРТА =====================
+  showMap(game) {
+    $('atlas').classList.remove('hidden');
+    drawAtlas(game);
+  }
+
   drawMinimap(zone, run, player, yaw, bossPos, bossVisible) {
     const cv = $('minimap');
     if (!cv || !zone) return;
@@ -570,12 +582,17 @@ export class UI {
         ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
       }
     }
+    for (const pr of zone.content.props) {
+      if (pr.type !== 'resonator' || run.flags.bells.includes(zone.id+':'+pr.index)) continue;
+      ctx.fillStyle = '#ff99bd';
+      ctx.fillRect((pr.cx+.5)*sx-2,(pr.cy+.5)*sy-2,4,4);
+    }
     // открытые сундуки? показываем неоткрытые
     if (run) {
       for (const ch of run.chestsPos || []) {
         if (!run.flags.chests.includes(ch.id)) {
           ctx.fillStyle = '#e8b84c';
-          ctx.fillRect(ch.cx * sx - 1.5, ch.cy * sy - 1.5, 3.2, 3.2);
+          ctx.fillRect((ch.cx+.5) * sx - 1.5, (ch.cy+.5) * sy - 1.5, 3.2, 3.2);
         }
       }
     }

@@ -6,6 +6,7 @@ on:
       - main
       - preview
       - v2
+      - v3
   workflow_dispatch:
 
 permissions:
@@ -16,9 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Браузерные автотесты (headless Chromium) — только для ветки v2.
+  # Браузерные автотесты (headless Chromium) — для v2 и v3.
   test:
-    if: github.ref_name == 'v2'
+    if: github.ref_name == 'v2' || github.ref_name == 'v3'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -69,7 +70,7 @@ jobs:
             main)
               # Корень: основной сайт. Папки preview/, v2/, v1/ принадлежат другим сборкам.
               find .publish -mindepth 1 -maxdepth 1 \
-                ! -name .git ! -name preview ! -name v2 ! -name v1 \
+                ! -name .git ! -name preview ! -name v2 ! -name v3 ! -name v1 \
                 -exec rm -rf {} +
               copy_site .publish
               # v1 — архивная копия в /v1/: заменяем каталог целиком, без вложенного v1/v1 при повторной сборке.
@@ -80,10 +81,10 @@ jobs:
               mkdir -p .publish/preview
               copy_site .publish/preview
               ;;
-            v2)
-              rm -rf .publish/v2
-              mkdir -p .publish/v2
-              copy_site .publish/v2
+            v2|v3)
+              rm -rf ".publish/$GITHUB_REF_NAME"
+              mkdir -p ".publish/$GITHUB_REF_NAME"
+              copy_site ".publish/$GITHUB_REF_NAME"
               ;;
             *)
               echo "Неизвестная ветка: ${GITHUB_REF_NAME}"
