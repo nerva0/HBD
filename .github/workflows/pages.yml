@@ -36,7 +36,7 @@ jobs:
           copy_site() {
             local dest="$1"
             cp index.html .nojekyll VERSION "$dest"/
-            for item in styles.css src vendor; do
+            for item in styles.css src vendor tests.html tests; do
               if [ -e "$item" ]; then cp -R "$item" "$dest"/; fi
             done
           }
