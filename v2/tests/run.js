@@ -1,11 +1,20 @@
-// Автотесты логики HBD v2. Запуск: /tests.html (или открыть в браузере).
+// Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
+import * as THREE from '../vendor/three/three.module.min.js';
 import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js';
 import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js';
 import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js';
-import { WEAPONS, WEAPON_BY_ID, BOSS, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, CELL, PALETTES } from '../src/data/config.js';
+import {
+  WEAPONS, WEAPON_BY_ID, BOSS, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, CELL, PALETTES,
+  CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE,
+} from '../src/data/config.js';
 import { generateZone } from '../src/world/map.js';
 import { Nav } from '../src/world/nav.js';
 import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js';
+import {
+  hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
+} from '../src/systems/rules.js';
+import { Boss } from '../src/entities/boss.js';
+import { Game } from '../src/systems/game.js';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -29,6 +38,17 @@ check('4 стадии босса в конфиге', [1, 2, 3, 4].every((s) => B
 check('Алтари: 5 улучшений, лимиты', ALTAR_UPGRADES.length === 5 && ALTAR_STOCK === 2 && ALTAR_MAX_PURCHASES === 4);
 check('Палитры для всех зон', ZONES.every((z) => PALETTES[z.palette]));
 check('Названия зон заданы', ZONES.every((z) => z.name && z.zoneTitle));
+check('CHESTS_TOTAL = 20', CHESTS_TOTAL === 20);
+for (const z of ZONES) {
+  if (z.id === 0) check('Темница: обратного выхода нет', !z.backExit);
+  else check(`Зона ${z.id}: обратный выход ведёт в зону ${z.id - 1}`, !!z.backExit && z.backExit.toZone === z.id - 1 && !!z.backExit.label);
+  if (z.id < 4) check(`Зона ${z.id}: прямой выход ведёт в зону ${z.id + 1}`, !!z.exit && z.exit.toZone === z.id + 1);
+  else check('Тронный зал: прямого выхода нет', !z.exit);
+}
+{
+  const meta = generateZone(ZONE_BY_ID[1], makeZoneStreams('meta', 1));
+  check('Выходы помечены dir: forward / back', meta.content.exit && meta.content.exit.dir === 'forward' && meta.content.backExit && meta.content.backExit.dir === 'back');
+}
 
 // ================= ССЫЛКИ НА КОНТЕНТ =================
 section('Ссылки на контент');
@@ -47,7 +67,7 @@ for (const z of ZONES) {
   for (const e of z.enemies) check(`Зона ${z.id}: враг ${e.id} имеет тип`, ['shadow', 'hound', 'guard'].includes(e.type));
   for (const b of z.barriers) check(`Зона ${z.id}: барьер ${b.id} имеет тип`, ['chain', 'cracked', 'seal'].includes(b.type));
 }
-check('Всего сундуков ровно 20', chestsTotal === 20, `сейчас ${chestsTotal}`);
+check('Всего сундуков ровно 20', chestsTotal === 20 && chestsTotal === CHESTS_TOTAL, `сейчас ${chestsTotal}`);
 for (const id of MAIN_NOTE_IDS) check(`Основная записка ${id} имеет находку`, ZONES.some((z) => z.pickups.some((p) => p.kind === 'note' && p.ref === id)));
 for (const id of SECRET_NOTE_IDS) check(`Секрет ${id} доступен (находка или тайник)`, ZONES.some((z) => z.pickups.some((p) => p.ref === id)) || (ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.secret === id));
 for (const id of MEMORY_IDS) check(`Память ${id} доступна (находка или тайник)`, ZONES.some((z) => z.pickups.some((p) => p.ref === id)) || (ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === id));
@@ -77,6 +97,7 @@ for (let i = 0; i < SEEDS; i++) {
     const objects = [];
     objects.push({ tag: 'spawn', o: zone.content.spawn });
     if (zone.content.exit) objects.push({ tag: 'exit', o: zone.content.exit });
+    if (zone.content.backExit) objects.push({ tag: 'backExit', o: zone.content.backExit });
     for (const p of zone.content.pickups) objects.push({ tag: 'pickup:' + p.id, o: p });
     for (const c of zone.content.chests) objects.push({ tag: 'chest:' + c.id, o: c });
     for (const a of zone.content.altars) objects.push({ tag: 'altar:' + a.id, o: a });
@@ -203,6 +224,350 @@ section('Сохранения');
   b.b.push(3);
   check('clone независим', JSON.stringify(b) === '{"a":1,"b":[1,2,3]}');
   check('deploymentName возвращает допустимое значение', ['main', 'preview', 'v2'].includes(deploymentName()));
+}
+
+// ================= ПРАВИЛА: ПЕЧАТЬ, ХИМЕРА, ДОСТИЖЕНИЯ =================
+section('Правила: печать, химера, достижения');
+{
+  for (const stage of [2, 3, 4]) {
+    check(`Стадия ${stage}: dashCooldown задан`, Number.isFinite(BOSS[stage].dashCooldown) && BOSS[stage].dashCooldown > 0, `сейчас ${BOSS[stage].dashCooldown}`);
+    for (const k of ['dashDamage', 'dashWindup', 'dashSpeed', 'dashTime']) {
+      check(`Стадия ${stage}: ${k} задан`, Number.isFinite(BOSS[stage][k]));
+    }
+  }
+  check('BOSS_SENSES: радиусы и сектор заданы', BOSS_SENSES.touchRadius > 0 && BOSS_SENSES.sightRange > BOSS_SENSES.touchRadius && BOSS_SENSES.facingDot > 0);
+  check('Печать обнажена: IV стадия, 25% HP, жив', sealIsExposed(4, true, 'roam', 105, 420) === true);
+  check('Печать скрыта: >25% HP', sealIsExposed(4, true, 'roam', 106, 420) === false);
+  check('Печать скрыта: dying (даже с HP > 0)', sealIsExposed(4, true, 'dying', 50, 420) === false && sealIsExposed(4, true, 'dying', 0, 420) === false);
+  check('Печать скрыта: не IV стадия / не активен / 0 HP', sealIsExposed(3, true, 'roam', 10, 300) === false && sealIsExposed(4, false, 'roam', 10, 420) === false && sealIsExposed(4, true, 'roam', 0, 420) === false);
+
+  const allMain = MAIN_NOTE_IDS.slice();
+  const mkRun = (notes, rewards) => ({ flags: { notes, rewards, chests: [] } });
+  check('Гейт печати: не хватает записок → notes', sealGateState(mkRun(allMain.slice(0, allMain.length - 1), ['repel_3'])) === 'notes');
+  check('Гейт печати: все записки, Зверь не отступал → beast', sealGateState(mkRun(allMain, [])) === 'beast');
+  check('Гейт печати: все записки + repel_3 → open', sealGateState(mkRun(allMain, ['repel_3'])) === 'open');
+
+  const rr = { flags: { rewards: [] } };
+  check('markRepelled: первый раз true, повторно false, флаг один', markRepelled(rr, 2) === true && markRepelled(rr, 2) === false && hasRepelled(rr, 2) === true && rr.flags.rewards.join(',') === 'repel_2');
+  const legacy = { flags: {} };
+  check('markRepelled: создаёт flags.rewards в старом сохранении', markRepelled(legacy, 1) === true && hasRepelled(legacy, 1) === true);
+
+  check('Зрение химеры: видит впереди в радиусе 20 м', bossSeesPlayer(12, true, 0.5) === true);
+  check('Зрение химеры: не видит за спиной на 12 м', bossSeesPlayer(12, true, -0.5) === false);
+  check('Зрение химеры: не видит сквозь стену', bossSeesPlayer(12, false, 0.9) === false);
+  check('Зрение химеры: замечает вплотную даже со спины', bossSeesPlayer(BOSS_SENSES.touchRadius - 0.5, false, -1) === true);
+  check('Зрение химеры: не видит дальше 20 м', bossSeesPlayer(BOSS_SENSES.sightRange + 5, true, 1) === false);
+
+  const ar = defaultArchive();
+  const run19 = { flags: { chests: Array.from({ length: CHESTS_TOTAL - 1 }, (_, i) => 'c' + i) } };
+  check('Достижение: 19 сундуков — ещё не выдано', unlockAchievements(run19, ar).length === 0 && !ar.achievements.crypt_keeper);
+  run19.flags.chests.push('c_last');
+  const got = unlockAchievements(run19, ar);
+  check('Достижение: 20 сундуков — «Хранитель крипты» и души', got.length === 1 && got[0].id === ACHIEVEMENTS.crypt_keeper.id && ar.achievements.crypt_keeper === true && got[0].souls > 0);
+  check('Достижение: повторно не выдаётся', unlockAchievements(run19, ar).length === 0);
+}
+
+// ================= ХИМЕРА (реальный Boss, заглушки контекста) =================
+section('Химера: отступление, печать, рывок, слух');
+{
+  const noop = () => {};
+  const audioStub = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+  const makeBossCtx = (run) => {
+    const calls = { repelled: [], phases: [], retreats: 0, reveals: 0, dyingDone: 0, summons: 0, dmg: [] };
+    const ctx = {
+      nav: { lineOfSight: () => false, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] },
+      player: { x: 0, z: 0, inSafeZone: false },
+      audio: audioStub,
+      fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
+      rng: { ai: new Rng(7), spawns: new Rng(8) },
+      settings: { hints: false }, state: 'playing', run,
+      zone: { bossStart: { x: 60, z: 0 }, floorCells: Array.from({ length: 9 }, (_, i) => ({ x: 2 + (i % 3) * 2, y: 8 + Math.floor(i / 3) * 2 })) },
+      damagePlayer: (a, s, t) => { calls.dmg.push([a, t]); return true; },
+      isNearAltar: () => false, addCameraShake: noop, screamer: noop,
+      revealBoss: () => { calls.reveals++; if (ctx._boss) ctx._boss.revealed = true; },
+      onBossRetreat: () => { calls.retreats++; },
+      onBossRepelled: (s, r) => { calls.repelled.push([s, r]); },
+      onBossPhase: (b, ph) => { calls.phases.push(ph); },
+      onBossDyingDone: () => { calls.dyingDone++; },
+      bossSummon: () => { calls.summons++; },
+    };
+    return { ctx, calls };
+  };
+
+  for (const stage of [1, 2, 3]) {
+    const run = { flags: { rewards: [] } };
+    const { ctx, calls } = makeBossCtx(run);
+    const boss = new Boss(stage); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    let res = null, err = null;
+    try { res = boss.takeDamage(boss.maxHp + 50, 'hammer', ctx); } catch (e) { err = String(e); }
+    check(`Стадия ${stage}: смертельный урон не бросает ошибку`, !err && !!res, err || '');
+    check(`Стадия ${stage}: отступление, флаг rewards и награда один раз`,
+      !err && boss.state === 'retreat' && boss.active === false && res.killed === false &&
+      run.flags.rewards.includes(`repel_${stage}`) && calls.repelled.length === 1 && calls.repelled[0][0] === stage &&
+      calls.repelled[0][1] === (boss.cfg.retreatReward || 0) && calls.retreats === 1,
+      err || JSON.stringify({ state: boss.state, rewards: run.flags.rewards, rep: calls.repelled, retreats: calls.retreats }));
+    boss.spawn(ctx.player, ctx);
+    boss.takeDamage(boss.maxHp + 50, 'hammer', ctx);
+    check(`Стадия ${stage}: повторное отступление без второй награды`, calls.repelled.length === 1 && calls.retreats === 2 && run.flags.rewards.filter((x) => x === `repel_${stage}`).length === 1);
+    boss.dispose();
+  }
+
+  {
+    const run = { flags: { rewards: [] } };
+    const { ctx } = makeBossCtx(run);
+    const boss = new Boss(4); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    boss._lastPhase = 4;
+    boss.takeDamage(boss.maxHp * 0.5, 'hammer', ctx);
+    check('Стадия IV: при 50% HP печать скрыта', boss.isSealExposed() === false);
+    boss.takeDamage(boss.maxHp * 0.25, 'hammer', ctx);
+    check('Стадия IV: при 25% HP печать обнажена', boss.hp > 0 && boss.isSealExposed() === true, `hp=${boss.hp}/${boss.maxHp}`);
+    const res = boss.takeDamage(boss.hp, 'hammer', ctx);
+    check('Стадия IV: смертельный удар переводит в dying', boss.state === 'dying' && boss.hp === 0 && res.killed === true);
+    check('Стадия IV: во время dying печать НЕ обнажена', boss.isSealExposed() === false);
+    boss.update(2.1, ctx);
+    check('Стадия IV: по истечении dying вызывается концовка', boss.done === true && boss.active === false);
+    boss.dispose();
+  }
+
+  for (const stage of [2, 3, 4]) {
+    const run = { flags: { rewards: [] } };
+    const { ctx } = makeBossCtx(run);
+    const boss = new Boss(stage); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    boss.kind = 'dash';
+    let err = null;
+    try { boss._executeWindup(ctx, { x: 6, z: 0 }, 6); } catch (e) { err = String(e); }
+    check(`Стадия ${stage}: рывок ставит конечную перезарядку (не NaN)`, !err && Number.isFinite(boss.dashCd) && boss.dashCd > 0 && boss.state === 'dash', err || `dashCd=${boss.dashCd}`);
+    boss.dispose();
+  }
+
+  {
+    const run = { flags: { rewards: [] } };
+    const { ctx } = makeBossCtx(run);
+    const boss = new Boss(3); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    boss.x = 20; boss.z = 0; boss.yaw = Math.PI / 2; // игрок в (0,0) за спиной
+    boss.seesPlayer = false;
+    boss.hearNoise(12, 0, ctx, 'gun');
+    check('Шум: не видя игрока, зверь идёт на звук', !!boss.investigate && boss.investigate.x === 12 && boss.investigate.z === 0);
+    boss.seesPlayer = true; boss.investigate = null;
+    boss.hearNoise(12, 0, ctx, 'throw');
+    check('Шум: видя игрока, зверь не отвлекается на звук', boss.investigate === null);
+    boss.seesPlayer = false; boss.investigate = null; boss.lastKnown = { x: 5, z: 0 };
+    ctx.player.x = 100; ctx.player.z = 0;
+    const x0 = boss.x;
+    boss.update(0.1, ctx);
+    check('Химера идёт к последнему следу, а не к текущей позиции игрока', boss.x < x0 && boss.x > 5 && boss.moving === true, `x ${x0} -> ${boss.x}`);
+    boss.x = 5.5; boss.z = 0.2; boss.lastKnown = { x: 5, z: 0 };
+    boss.update(0.1, ctx);
+    check('Химера на месте следа переходит к обыску рядом', !!boss.searchPos && Math.hypot(boss.searchPos.x - 5, boss.searchPos.z - 0) <= (BOSS_SENSES.searchRadiusCells + 2) * CELL, `search=${boss.searchPos && JSON.stringify(boss.searchPos)}`);
+    boss.dispose();
+  }
+}
+
+// ================= ИНТЕГРАЦИЯ: РЕАЛЬНАЯ ИГРА (WebGL-рендер не нужен) =================
+section('Интеграция: зоны, возвраты, сохранения, печать, достижения');
+const _storageKeys = ['run', 'archive', 'settings'].map((k) => NS + k);
+const _storageBackup = _storageKeys.map((k) => [k, localStorage.getItem(k)]);
+const _restoreStorage = () => {
+  for (const [k, v] of _storageBackup) {
+    try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ }
+  }
+};
+try {
+  for (const k of _storageKeys) localStorage.removeItem(k);
+  const noop = () => {};
+  const makeTestGame = () => {
+    const engine = {
+      scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(75, 1, 0.05, 100),
+      ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10),
+      render: noop, setQuality: noop,
+    };
+    const input = {
+      enabled: false, keys: new Set(), onAction: null, onMouseDown: null, onWheel: null, onLockLost: null,
+      reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, init: noop,
+      isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; },
+    };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({
+      toasts: [], lastVictory: null,
+      toast(t) { this.toasts.push(t); },
+      showVictory(id, rows) { this.lastVictory = { id, rows }; },
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    return new Game({ engine, input, audio, ui });
+  };
+  const lastToast = (g) => g.ui.toasts[g.ui.toasts.length - 1] || '';
+
+  // ---- 1. «Продолжить» → смерть → возрождение на чекпоинте ----
+  {
+    const g1 = makeTestGame();
+    g1.startNewGame('it-continue');
+    check('Игра: новая игра стартует в темнице', g1.state === 'playing' && g1.zoneId === 0 && g1.run.weapon === null);
+    g1.goToZone(1, { from: 'forward' });
+    check('Игра: переход в склепы ставит чекпоинт', g1.zoneId === 1 && g1.run.zone === 1 && !!g1.lastCheckpoint && g1.lastCheckpoint.zone === 1);
+    const z1 = g1.zone.content.backExit;
+    check('Игра: прибытие в склепы — у обратного портала', Math.hypot(g1.player.x - z1.x, g1.player.z - z1.z) <= 2.2);
+    const g2 = makeTestGame();
+    g2.continueGame();
+    check('Продолжить: зона, позиция и чекпоинт восстановлены', g2.state === 'playing' && g2.zoneId === 1 && !!g2.lastCheckpoint && g2.lastCheckpoint.zone === 1 && Math.hypot(g2.player.x - g1.lastCheckpoint.pos.x, g2.player.z - g1.lastCheckpoint.pos.z) < 0.01);
+    g2.player.invulnTimer = 0; g2.player.dodgeTimer = 0; g2.run.hp = 10;
+    g2.damagePlayer(999, { x: 0, z: 0 }, 'test');
+    check('Продолжить: смерть переводит в экран смерти', g2.state === 'dead');
+    g2.respawn();
+    check('Продолжить: возрождение после перезагрузки — в игре на чекпоинте, а не в меню',
+      g2.state === 'playing' && g2.zoneId === 1 && g2.run.hp > 0 &&
+      Math.hypot(g2.player.x - g2.lastCheckpoint.pos.x, g2.player.z - g2.lastCheckpoint.pos.z) < 0.01,
+      `state=${g2.state} zone=${g2.zoneId}`);
+  }
+
+  // ---- 2. Возвраты между зонами с сохранением состояния ----
+  {
+    const g = makeTestGame();
+    g.startNewGame('it-back');
+    const ch0 = g.zone.content.chests[0];
+    g.currentInteract = { type: 'chest', obj: ch0 };
+    g.tryInteract();
+    check('Сундук: открыт и учтён в забеге', g.run.flags.chests.includes(ch0.id) && g.world.chests.get(ch0.id).open === true);
+
+    g.goToZone(1, { from: 'forward' });
+    const crChest = g.zone.content.chests.find((c) => c.id === 'c_cr_1');
+    g.currentInteract = { type: 'chest', obj: crChest };
+    g.tryInteract();
+    const pM1 = g.zone.content.pickups.find((p) => p.ref === 'm1');
+    g.currentInteract = { type: 'pickup', obj: pM1 };
+    g.tryInteract();
+    check('Записка: подобрана, в журнале забега и в архиве', g.run.flags.notes.includes('m1') && g.run.flags.pickups.includes(pM1.id) && g.archive.notes.m1 === true && g.world.pickups.get(pM1.id).group.visible === false);
+    const enemy = g.enemies.find((e) => e.id === 'e_cr_1');
+    g.onEnemyDied(enemy);
+    check('Враг: убит и записан в deadEnemies', !g.enemies.includes(enemy) && g.run.deadEnemies.includes('e_cr_1'));
+
+    g.goToZone(2, { from: 'forward' });
+    g.removeBarrierById('b_cracked', null);
+    g.goToZone(3, { from: 'forward' });
+    g.goToZone(2, { from: 'back' });
+    const b2 = g.zone.content.barriers.find((b) => b.id === 'b_cracked');
+    check('Возврат в катакомбы: треснувшая стена остаётся сломанной', g.zoneId === 2 && g.run.flags.barriers.includes('b_cracked') && g.world.barriers.get('b_cracked').removed === true && !g.nav.blocked.has(`${b2.cx},${b2.cy}`));
+    const ex2 = g.zone.content.exit;
+    check('Возврат из руин: игрок у подъёма к руинам', Math.hypot(g.player.x - ex2.x, g.player.z - ex2.z) <= 2.2);
+
+    g.goToZone(1, { from: 'back' });
+    const ex1 = g.zone.content.exit;
+    check('Возврат в склепы: игрок у спуска в катакомбы', g.zoneId === 1 && Math.hypot(g.player.x - ex1.x, g.player.z - ex1.z) <= 2.2);
+    check('Возврат в склепы: сундук открыт, записка подобрана', g.run.flags.chests.includes('c_cr_1') && g.world.chests.get('c_cr_1').open === true && g.world.pickups.get(pM1.id).group.visible === false && g.run.flags.notes.includes('m1'));
+    check('Возврат в склепы: убитый враг не возрождается', !g.enemies.some((e) => e.id === 'e_cr_1') && g.run.deadEnemies.includes('e_cr_1'));
+
+    g.goToZone(0, { from: 'back' });
+    check('Возврат в темницу: состояние сундука сохраняется', g.zoneId === 0 && g.run.flags.chests.includes(ch0.id) && g.world.chests.get(ch0.id).open === true);
+  }
+
+  // ---- 3. Гейт печати в руинах: записки + отступивший Зверь ----
+  {
+    const g = makeTestGame();
+    g.startNewGame('it-seal');
+    g.goToZone(3, { from: 'forward' });
+    const gateBarrier = g.zone.content.barriers.find((b) => b.id === 'b_seal');
+    const interactGate = () => { g.currentInteract = { type: 'sealGate', obj: gateBarrier }; g.tryInteract(); };
+    interactGate();
+    check('Печать: без записок не открывается', !g.run.flags.sealOpened && !g.run.flags.barriers.includes('b_seal') && lastToast(g).includes('не хватает памяти'));
+    g.run.flags.notes = MAIN_NOTE_IDS.slice();
+    interactGate();
+    check('Печать: все записки без отступления Зверя не открывают проход', !g.run.flags.sealOpened && !g.run.flags.barriers.includes('b_seal') && lastToast(g).includes('Зверь'));
+    g.run.flags.rewards.push('repel_3');
+    interactGate();
+    check('Печать: 8 записок + отступивший Зверь открывают тронный зал', g.run.flags.sealOpened && g.run.flags.barriers.includes('b_seal') && g.world.barriers.get('b_seal').removed === true);
+    g.goToZone(4, { from: 'forward' });
+    check('Тронный зал: переход открыт, Пятый зверь создан', g.zoneId === 4 && !!g.boss && g.boss.stage === 4);
+    const b4 = g.zone.content.backExit;
+    check('Тронный зал: прибытие у обратного портала', Math.hypot(g.player.x - b4.x, g.player.z - b4.z) <= 2.2);
+  }
+
+  // ---- 4. Финальная печать: 25% HP, dying, обе концовки ----
+  {
+    const g = makeTestGame();
+    g.startNewGame('it-final');
+    g.goToZone(4, { from: 'forward' });
+    g.boss.spawn(g.player, g._bossCtx());
+    g.run.flags.memory = MEMORY_IDS.slice();
+    g.run.flags.secret = SECRET_NOTE_IDS.slice();
+    const sealProp = g.zone.content.props.find((p) => p.type === 'seal');
+    g.player.x = sealProp.x; g.player.z = sealProp.z + 1.5; g.player.yaw = 0;
+    g.currentInteract = null;
+    g.boss.hp = g.boss.maxHp * 0.5;
+    let cur = g.findInteract();
+    check('Финальная печать: при 50% HP недоступна', !cur || cur.type !== 'finalSeal');
+    g.boss.hp = g.boss.maxHp * 0.25;
+    cur = g.findInteract();
+    check('Финальная печать: при 25% HP доступна', !!cur && cur.type === 'finalSeal');
+    g.boss.takeDamage(g.boss.maxHp, 'hammer', g._bossCtx());
+    cur = g.findInteract();
+    check('Финальная печать: во время dying недоступна', (!cur || cur.type !== 'finalSeal') && g.boss.state === 'dying');
+    g.currentInteract = { type: 'finalSeal', obj: sealProp };
+    g.tryInteract();
+    check('Финальная печать: во время dying нельзя получить «Освобождение»', g.state === 'playing' && !g.archive.endings.includes('free'));
+    g.currentInteract = null;
+    g.boss.update(2.1, g._bossCtx());
+    check('Пятый зверь: смерть без печати даёт «Уничтожение»', g.state === 'victory' && g.archive.endings.includes('destroy'));
+  }
+  {
+    const g = makeTestGame();
+    g.startNewGame('it-free');
+    g.goToZone(4, { from: 'forward' });
+    g.boss.spawn(g.player, g._bossCtx());
+    g.run.flags.memory = MEMORY_IDS.slice();
+    g.run.flags.secret = SECRET_NOTE_IDS.slice();
+    const sealProp = g.zone.content.props.find((p) => p.type === 'seal');
+    g.player.x = sealProp.x; g.player.z = sealProp.z + 1.5; g.player.yaw = 0;
+    g.currentInteract = null;
+    g.boss.hp = g.boss.maxHp * 0.2;
+    const cur = g.findInteract();
+    check('Освобождение: доступно при 20% HP и всех материалах', !!cur && cur.type === 'finalSeal' && cur.label.includes('Разорвать'));
+    g.tryInteract();
+    check('Освобождение: концовка free записана в архив', g.state === 'victory' && g.archive.endings.includes('free') && !!g.ui.lastVictory && g.ui.lastVictory.id === 'free');
+  }
+
+  // ---- 5. Достижение за 20 сундуков через игровое взаимодействие ----
+  {
+    const g = makeTestGame();
+    g.startNewGame('it-ach');
+    const allChestIds = ZONES.flatMap((z) => z.chests.map((c) => c.id));
+    const ch = g.zone.content.chests[0];
+    g.run.flags.chests = allChestIds.filter((id) => id !== ch.id);
+    g.run.souls = 0;
+    check('Сундуки: перед последним — 19 из 20, достижения нет', g.run.flags.chests.length === CHESTS_TOTAL - 1 && !g.archive.achievements.crypt_keeper);
+    g.currentInteract = { type: 'chest', obj: ch };
+    g.tryInteract();
+    const storedArchive = JSON.parse(localStorage.getItem(NS + 'archive') || '{}');
+    check('Сундуки: 20-й открывает достижение «Хранитель крипты» и даёт души',
+      g.archive.achievements.crypt_keeper === true && storedArchive.achievements && storedArchive.achievements.crypt_keeper === true &&
+      g.run.souls === ch.loot.souls + ACHIEVEMENTS.crypt_keeper.souls && lastToast(g).includes('Хранитель крипты'),
+      `souls=${g.run.souls} toast=${lastToast(g)}`);
+  }
+
+  // ---- 6. Шум и слух химеры в игре ----
+  {
+    const g = makeTestGame();
+    g.startNewGame('it-noise');
+    g.goToZone(4, { from: 'forward' });
+    g.boss.spawn(g.player, g._bossCtx());
+    g.boss.x = g.player.x; g.boss.z = g.player.z - 10;
+    g.boss.seesPlayer = false; g.boss.investigate = null;
+    g.emitNoise(g.player.x, g.player.z, NOISE.sneak, 'step');
+    check('Шум в игре: тихий шаг с 10 м не слышен', g.boss.investigate === null);
+    g.emitNoise(g.player.x, g.player.z, NOISE.sprint, 'step');
+    check('Шум в игре: бег с 10 м слышен — зверь идёт на звук', !!g.boss.investigate && Math.abs(g.boss.investigate.x - g.player.x) < 0.01 && Math.abs(g.boss.investigate.z - g.player.z) < 0.01);
+    g.boss.investigate = null;
+    g.emitNoise(g.player.x, g.player.z, NOISE.gun, 'gun');
+    check('Шум в игре: выстрел слышен', !!g.boss.investigate);
+    g.boss.investigate = null; g.boss.seesPlayer = true;
+    g.emitNoise(g.player.x, g.player.z, NOISE.gun, 'gun');
+    check('Шум в игре: видя игрока, зверь не отвлекается на выстрел', g.boss.investigate === null);
+  }
+} catch (e) {
+  check('Интеграционные тесты без исключений', false, String((e && e.stack) || e).slice(0, 400));
+} finally {
+  _restoreStorage();
 }
 
 // ================= ИТОГ =================

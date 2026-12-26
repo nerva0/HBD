@@ -1,6 +1,7 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL } from '../data/config.js';
+import { BOSS, CELL, BOSS_SENSES } from '../data/config.js';
+import { sealIsExposed, bossSeesPlayer, markRepelled } from '../systems/rules.js';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -138,16 +139,22 @@ export class Boss {
     this.model.visible = false;
     this.model.userData.eyeMat.color.setHex(0xff2211);
     this.rewardGiven = false;
-    this.investigate = null;
+    this.investigate = null;     // точка шума, куда идёт зверь
     this.investigateTimer = 0;
+    this.lastKnown = null;       // последнее известное место игрока (увидел/услышал/получил удар)
+    this.seesPlayer = false;
+    this.lostTimer = 0;
+    this.searchPos = null;       // точка обыска после потери следа
+    this.searchTimer = 0;
     this._tmp = new THREE.Vector3();
   }
 
-  // Отвлекающий шум (бросок): пока зверь не раскрыт, он идёт на звук.
-  hearDistraction(x, z) {
-    if (!this.active || this.revealed || this.state !== 'roam') return;
+  // Шум (шаги, бег, выстрел, удар, бросок, сундук): если зверь не видит игрока — идёт на звук.
+  hearNoise(x, z, ctx, type) {
+    if (!this.active || this.state === 'retreat' || this.state === 'dying' || this.state === 'done') return;
+    if (this.seesPlayer) return; // видит игрока — шум не отвлекает
     this.investigate = { x, z };
-    this.investigateTimer = 5.0;
+    this.investigateTimer = 5.0 + (type === 'gun' ? 1.5 : 0);
     this.pathTimer = 0;
   }
 
@@ -163,7 +170,7 @@ export class Boss {
 
   get pos() { return { x: this.x, z: this.z }; }
   hpFrac() { return Math.max(0, this.hp / this.maxHp); }
-  isSealExposed() { return this.stage === 4 && this.active && this.hpFrac() <= 0.25; }
+  isSealExposed() { return sealIsExposed(this.stage, this.active, this.state, this.hp, this.maxHp); }
 
   phaseFor(hpFrac) {
     if (this.stage === 4) return hpFrac > 0.66 ? 1 : hpFrac > 0.33 ? 2 : hpFrac > 0.25 ? 3 : 4;
@@ -204,6 +211,10 @@ export class Boss {
       }
     }
     this.x = target.x; this.z = target.z;
+    this.lastKnown = { x: player.x, z: player.z };
+    this.seesPlayer = false; this.lostTimer = 0;
+    this.investigate = null; this.investigateTimer = 0;
+    this.searchPos = null; this.searchTimer = 0;
     this.yaw = Math.atan2(player.x - this.x, player.z - this.z);
     this.model.visible = true;
     this.model.position.set(this.x, 0, this.z);
@@ -221,6 +232,9 @@ export class Boss {
     this.revealWas = this.revealed;
     this.revealed = false;
     this.model.visible = false;
+    this.seesPlayer = false;
+    this.investigate = null; this.investigateTimer = 0;
+    this.searchPos = null;
     this.retreatTimer = this.stage === 4 ? 0 : cfg.retreatTime;
     ctx.audio.bossRetreat(this.pos);
     ctx.onBossRetreat(this);
@@ -230,6 +244,13 @@ export class Boss {
     if (!this.active || this.state === 'dying' || this.state === 'retreat') return { dealt: 0, killed: false };
     this.hp = Math.max(0, this.hp - amount);
     this.hitFlash = 0.1;
+    // удар выдаёт место игрока, даже если зверь его не видел
+    if (ctx.player) {
+      this.lastKnown = { x: ctx.player.x, z: ctx.player.z };
+      this.lostTimer = 0;
+      this.investigate = null; this.investigateTimer = 0;
+      this.searchPos = null; this.pathTimer = 0;
+    }
     ctx.audio.bossHurt(this.pos);
     ctx.fx.burst(new THREE.Vector3(this.x, 2.0, this.z), 0xff4422, 8, 4.2, 0.5);
     if (!this.revealed) ctx.revealBoss(this);
@@ -247,8 +268,7 @@ export class Boss {
     }
     if (this.hp <= 0) {
       if (this.stage === 1 || this.stage === 2 || this.stage === 3) {
-        if (!ctx.run.rewards.includes(`repel_${this.stage}`)) {
-          ctx.run.rewards.push(`repel_${this.stage}`);
+        if (markRepelled(ctx.run, this.stage)) {
           ctx.onBossRepelled(this.stage, this.cfg.retreatReward || 0);
         }
         this.startRetreat(ctx);
@@ -261,12 +281,6 @@ export class Boss {
       return { dealt: amount, killed: this.stage === 4 };
     }
     return { dealt: amount, killed: false };
-  }
-
-  hearNoise(x, z, ctx) {
-    // зверь и так идёт по следу; шум лишь ускоряет поиск
-    if (!this.active || !this.revealed) return;
-    this.pathTimer = 0;
   }
 
   update(dt, ctx) {
@@ -303,10 +317,17 @@ export class Boss {
     const toP = dist > 0.01 ? { x: (player.x - this.x) / dist, z: (player.z - this.z) / dist } : { x: 0, z: 1 };
     const facingDot = fwd.x * toP.x + fwd.z * toP.z;
 
-    if (!this.revealed) {
-      if (dist < 4.5 || (dist < 20 && los && facingDot > 0.2)) {
-        ctx.revealBoss(this);
-      }
+    // восприятие: вплотную или впереди по линии видимости; иначе — только след, шум и обыск
+    const sees = bossSeesPlayer(dist, los, facingDot);
+    this.seesPlayer = sees;
+    if (sees) {
+      if (!this.revealed) ctx.revealBoss(this);
+      this.lastKnown = { x: player.x, z: player.z };
+      this.lostTimer = 0;
+      this.investigate = null; this.investigateTimer = 0;
+      this.searchPos = null;
+    } else {
+      this.lostTimer += dt;
     }
 
     for (const k of ['dashCd', 'slamCd', 'leapCd', 'summonCd', 'swipeCd']) {
@@ -384,20 +405,16 @@ export class Boss {
       return;
     }
 
-    // ---- roam: охота и выбор атаки ----
+    // ---- roam: охота, слух и выбор атаки ----
     const safe = player.inSafeZone;
-    // шаги/рык
-    if (this.moving) {
-      this.stepTimer -= dt;
-      if (this.stepTimer <= 0) { this.stepTimer = 0.52; ctx.audio.bossStep(this.pos); }
-    }
+    // рык
     this.growlTimer -= dt;
     if (this.growlTimer <= 0 && dist < 22) {
       this.growlTimer = 4.5 + Math.random() * 3.5;
       ctx.audio.bossGrowl(this.pos, this.stage >= 3 ? 0.85 : 1);
     }
 
-    const canAttack = !safe && los;
+    const canAttack = !safe && sees;
     if (canAttack) {
       // выбор действия по стадии/фазе
       if (dist < cfg.swipeRange && this.swipeCd <= 0) {
@@ -420,41 +437,77 @@ export class Boss {
       }
     }
 
-    // движение: по следу игрока или на отвлекающий шум (пока не раскрыт)
+    // ---- цель движения: видимый игрок → услышанный шум → последний след → обыск рядом ----
     if (this.investigateTimer > 0) {
       this.investigateTimer -= dt;
-      if (this.investigateTimer <= 0) { this.investigate = null; this.pathTimer = 0; }
+      if (this.investigateTimer <= 0) this.investigate = null;
     }
-    let huntX = player.x, huntZ = player.z;
-    if (this.investigate && !this.revealed) { huntX = this.investigate.x; huntZ = this.investigate.z; }
-    if (this.investigate && !this.revealed && Math.hypot(huntX - this.x, huntZ - this.z) < 1.2) {
-      this.investigate = null; this.investigateTimer = 0; huntX = player.x; huntZ = player.z;
+    let hunt = null;
+    let pace = 0.85;
+    if (sees) {
+      hunt = { x: player.x, z: player.z };
+      pace = 1;
+    } else if (this.investigate) {
+      if (Math.hypot(this.investigate.x - this.x, this.investigate.z - this.z) < 1.2) {
+        // дошёл до источника шума: обследовал место, дальше — последний след или обыск
+        this.lastKnown = { x: this.investigate.x, z: this.investigate.z };
+        this.investigate = null; this.investigateTimer = 0;
+        this.searchPos = null; this.searchTimer = 0;
+      } else {
+        hunt = { x: this.investigate.x, z: this.investigate.z };
+        pace = 0.9;
+      }
     }
+    if (!hunt && !sees) {
+      const lk = this.lastKnown;
+      if (lk && Math.hypot(lk.x - this.x, lk.z - this.z) >= 1.2) {
+        hunt = { x: lk.x, z: lk.z };
+        pace = 0.85;
+      } else {
+        // на месте следа никого — обыскивает окрестности, пока не увидит или не услышит снова
+        pace = 0.7;
+        this.searchTimer -= dt;
+        const reached = !this.searchPos || Math.hypot(this.searchPos.x - this.x, this.searchPos.z - this.z) < 1.0;
+        if (reached || this.searchTimer <= 0) {
+          this.searchPos = this._pickSearchPoint(ctx);
+          this.searchTimer = BOSS_SENSES.searchInterval;
+        }
+        hunt = this.searchPos;
+      }
+    }
+
     if (!safe) {
-      this.pathTimer -= dt;
-      if (this.pathTimer <= 0) {
-        this.pathTimer = 0.45;
-        this.path = ctx.nav.findPath(this.x, this.z, huntX, huntZ);
+      if (hunt) {
+        this.pathTimer -= dt;
+        if (this.pathTimer <= 0) {
+          this.pathTimer = 0.45;
+          this.path = ctx.nav.findPath(this.x, this.z, hunt.x, hunt.z);
+        }
+        let tx = hunt.x, tz = hunt.z;
+        while (this.path.length) {
+          const wp = this.path[0];
+          if (Math.hypot(wp.x - this.x, wp.z - this.z) < 0.7) { this.path.shift(); continue; }
+          tx = wp.x; tz = wp.z; break;
+        }
+        const dx = tx - this.x, dz = tz - this.z;
+        const l = Math.hypot(dx, dz);
+        const stop = sees ? cfg.swipeRange - 0.7 : 0.4;
+        const toHunt = Math.hypot(hunt.x - this.x, hunt.z - this.z);
+        if (l > 0.05 && (!sees ? toHunt > 0.6 : dist > stop)) {
+          const sp = cfg.speed * rageMul * (sees ? 1 : pace);
+          const step = Math.min(l, sp * dt);
+          const nx = this.x + (dx / l) * step, nz = this.z + (dz / l) * step;
+          const r = cfg.radius;
+          if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, 4.0)) this.x = nx;
+          if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, 4.0)) this.z = nz;
+          this.moving = true;
+          const targetYaw = Math.atan2(dx, dz);
+          this.yaw += angDiff(targetYaw, this.yaw) * Math.min(1, dt * 4.5);
+        }
       }
-      let tx = player.x, tz = player.z;
-      while (this.path.length) {
-        const wp = this.path[0];
-        if (Math.hypot(wp.x - this.x, wp.z - this.z) < 0.7) { this.path.shift(); continue; }
-        tx = wp.x; tz = wp.z; break;
-      }
-      const dx = tx - this.x, dz = tz - this.z;
-      const l = Math.hypot(dx, dz);
-      const stop = cfg.swipeRange - 0.7;
-      if (l > 0.05 && dist > stop) {
-        const sp = cfg.speed * rageMul * (this.revealed ? 1 : 0.85);
-        const step = Math.min(l, sp * dt);
-        const nx = this.x + (dx / l) * step, nz = this.z + (dz / l) * step;
-        const r = cfg.radius;
-        if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, 4.0)) this.x = nx;
-        if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, 4.0)) this.z = nz;
-        this.moving = true;
-        const targetYaw = Math.atan2(dx, dz);
-        this.yaw += angDiff(targetYaw, this.yaw) * Math.min(1, dt * 4.5);
+      if (this.moving) {
+        this.stepTimer -= dt;
+        if (this.stepTimer <= 0) { this.stepTimer = 0.5; ctx.audio.bossStep(this.pos); }
       }
     } else {
       // у алтаря зверь ждёт снаружи
@@ -464,6 +517,30 @@ export class Boss {
 
     this._updateVisual(dt, ctx, false);
     this._syncModel();
+  }
+
+  // Точка обыска после потери следа: случайная клетка пола рядом с последним известным местом.
+  _pickSearchPoint(ctx) {
+    const anchor = this.lastKnown || { x: this.x, z: this.z };
+    const rng = ctx.rng && ctx.rng.ai;
+    const cells = ctx.zone && ctx.zone.floorCells;
+    if (rng && cells && cells.length) {
+      const acx = Math.floor(anchor.x / CELL), acz = Math.floor(anchor.z / CELL);
+      const R = BOSS_SENSES.searchRadiusCells;
+      const cands = [];
+      for (let i = 0; i < 48; i++) {
+        const c = cells[Math.floor(rng.float() * cells.length)];
+        if (Math.abs(c.x - acx) > R || Math.abs(c.y - acz) > R) continue;
+        if (ctx.nav.isBlockedCell && ctx.nav.isBlockedCell(c.x, c.y)) continue;
+        const p = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+        if (Math.hypot(p.x - this.x, p.z - this.z) < 1.5) continue;
+        cands.push(p);
+      }
+      if (cands.length) return cands[Math.floor(rng.float() * cands.length)];
+    }
+    const a = rng ? rng.float() * Math.PI * 2 : 0;
+    const d = 3 + (rng ? rng.float() * 5 : 0);
+    return { x: anchor.x + Math.cos(a) * d, z: anchor.z + Math.sin(a) * d };
   }
 
   _beginWindup(kind, time, ctx, player) {

@@ -203,7 +203,7 @@ export function createAltarModel() {
 }
 
 // ================== ПОРТАЛ ВЫХОДА ==================
-export function createExitModel() {
+export function createExitModel(veilColor = 0x9fd8ff, lightColor = 0xa8ddff) {
   const g = new THREE.Group();
   const stone = lam(0x4a443c);
   const gold = lam(0xb98c3a);
@@ -211,11 +211,11 @@ export function createExitModel() {
   box(g, 0.35, 2.7, 0.35, 0.85, 1.35, 0, stone);
   box(g, 2.15, 0.35, 0.42, 0, 2.75, 0, stone);
   box(g, 2.0, 0.12, 0.2, 0, 2.95, 0, gold);
-  const veilMat = basic(0x9fd8ff, { transparent: true, opacity: 0.28, side: THREE.DoubleSide });
+  const veilMat = basic(veilColor, { transparent: true, opacity: 0.28, side: THREE.DoubleSide });
   const veil = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.5), veilMat);
   veil.position.set(0, 1.3, 0);
   g.add(veil);
-  const light = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), basic(0xa8ddff, { transparent: true, opacity: 0.22 }));
+  const light = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), basic(lightColor, { transparent: true, opacity: 0.22 }));
   light.rotation.x = -Math.PI / 2; light.position.y = 0.02;
   g.add(light);
   g.userData = { veil, veilMat };

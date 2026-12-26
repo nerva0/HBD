@@ -75,7 +75,7 @@ export function generateZone(def, streams) {
   }
 
   const content = {
-    spawn: null, exit: null, pickups: [], chests: [], enemies: [], altars: [],
+    spawn: null, exit: null, backExit: null, pickups: [], chests: [], enemies: [], altars: [],
     statues: [], cache: null, props: [], barriers: [], torches: [],
   };
 
@@ -85,10 +85,14 @@ export function generateZone(def, streams) {
     content.spawn = { ...pos(cx, cy), cx, cy };
   }
 
-  // 4. Выход
+  // 4. Выходы: вперёд (к следующей зоне) и назад (к предыдущей, если есть)
   if (def.exit) {
     const [cx, cy] = freeCell(def.exit.room, def.exit.fx, def.exit.fy, 'exit');
-    content.exit = { ...pos(cx, cy), cx, cy, toZone: def.exit.toZone, label: def.exit.label };
+    content.exit = { ...pos(cx, cy), cx, cy, toZone: def.exit.toZone, label: def.exit.label, dir: 'forward' };
+  }
+  if (def.backExit) {
+    const [cx, cy] = freeCell(def.backExit.room, def.backExit.fx, def.backExit.fy, 'backExit');
+    content.backExit = { ...pos(cx, cy), cx, cy, toZone: def.backExit.toZone, label: def.backExit.label, dir: 'back' };
   }
 
   // 5. Находки

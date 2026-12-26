@@ -72,6 +72,7 @@ export const ZONES = [
     statues: [], cache: null, props: [],
     barriers: [],
     exit: { room: 'exit', fx: 0.5, fy: 0.6, toZone: 2, label: 'Спуститься в катакомбы' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 0, label: 'Подняться в темницу' },
   },
 
   // ===================== 2. ЛЕДЯНЫЕ КАТАКОМБЫ =====================
@@ -124,6 +125,7 @@ export const ZONES = [
     statues: [], cache: null, props: [],
     barriers: [{ id: 'b_cracked', type: 'cracked', cell: [21, 35] }],
     exit: { room: 'exit', fx: 0.7, fy: 0.3, toZone: 3, label: 'Подняться к руинам' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 1, label: 'Подняться в старые склепы' },
   },
 
   // ===================== 3. ЗАБРОШЕННЫЕ РУИНЫ =====================
@@ -178,6 +180,7 @@ export const ZONES = [
     props: [],
     barriers: [{ id: 'b_seal', type: 'seal', cell: [42, 10] }],
     exit: { room: 'stairs', fx: 0.5, fy: 0.5, toZone: 4, label: 'Войти в тронный зал' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 2, label: 'Спуститься в ледяные катакомбы' },
   },
 
   // ===================== 4. ТРОННЫЙ ЗАЛ =====================
@@ -204,6 +207,7 @@ export const ZONES = [
     ],
     barriers: [],
     exit: null,
+    backExit: { room: 'throne', fx: 0.5, fy: 0.97, toZone: 3, label: 'Выйти в заброшенные руины' },
     bossStart: [12, 7],
   },
 ];
