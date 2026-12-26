@@ -5,25 +5,34 @@ import {
   ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
-} from '../data/config.js';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js';
-import { sealGateState, unlockAchievements } from './rules.js';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js';
-import { makeZoneStreams, Rng } from '../core/rng.js';
+} from '../data/config.js?v=040';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=040';
+import { sealGateState, unlockAchievements } from './rules.js?v=040';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=040';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=040';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
   defaultArchive, clone, deploymentName,
-} from '../core/save.js';
-import { generateZone } from '../world/map.js';
-import { Nav } from '../world/nav.js';
-import { WorldView } from '../world/build.js';
-import { createWeaponModel } from '../world/models.js';
-import { Enemy } from '../entities/enemies.js';
-import { Boss } from '../entities/boss.js';
-import { FX } from './fx.js';
+} from '../core/save.js?v=040';
+import { generateZone } from '../world/map.js?v=040';
+import { Nav } from '../world/nav.js?v=040';
+import { WorldView } from '../world/build.js?v=040';
+import { createWeaponModel } from '../world/models.js?v=040';
+import { assets } from '../world/assets.js?v=040';
+import { Enemy } from '../entities/enemies.js?v=040';
+import { Boss } from '../entities/boss.js?v=040';
+import { FX } from './fx.js?v=040';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
+// Положение GLB-оружия в руках (камера): подобобрано под масштаб моделей Blender.
+const GLB_VM = {
+  file:   { pos: [0.34, -0.36, -0.60], rot: [0.24, -0.30, 0.30], scale: 0.78 },
+  hammer: { pos: [0.42, -0.62, -0.86], rot: [0.36, -0.40, 0.26], scale: 0.60 },
+  sword:  { pos: [0.46, -0.70, -0.92], rot: [0.70, -0.50, 0.38], scale: 0.52 },
+  katana: { pos: [0.46, -0.66, -0.90], rot: [0.74, -0.52, 0.42], scale: 0.50 },
+  gun:    { pos: [0.30, -0.30, -0.46], rot: [0.04, -0.10, 0.00], scale: 0.62 },
+};
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class Game {
@@ -56,6 +65,8 @@ export class Game {
     this._subTimeouts = [];
     this._lastT = 0;
     this._ctx = null;
+    this.assetsReady = false;
+    this.assetsProgress = 0;
   }
 
   boot() {
@@ -85,6 +96,11 @@ export class Game {
     }
     document.body.dataset.state = 'menu';
     this.refreshStartMenu();
+    // Предзагрузка ассетов 0.4.0 (PBR-текстуры и GLB) в фоне; клики меню дожидаются её.
+    assets.load((p) => { this.assetsProgress = p; }).then(() => {
+      this.assetsReady = true;
+      window.dispatchEvent(new CustomEvent('hbd-assets-ready'));
+    }).catch(() => { this.assetsReady = true; });
     this._lastT = performance.now();
     const loop = (t) => {
       requestAnimationFrame(loop);
@@ -165,6 +181,21 @@ export class Game {
   startOrContinue() {
     this.audio.init();
     if (loadRun()) this.continueGame(); else this.startNewGame();
+  }
+
+  async ensureAssets() {
+    if (this.assetsReady) return;
+    try { await assets.load((p) => { this.assetsProgress = p; }); } catch (e) { /* работаем на процедурном фолбэке */ }
+    this.assetsReady = true;
+  }
+  async startOrContinueFromMenu() {
+    await this.ensureAssets();
+    this.startOrContinue();
+  }
+  async startNewFromMenu() {
+    await this.ensureAssets();
+    this.audio.init();
+    this.startNewGame();
   }
 
   startNewGame(seedArg) {
@@ -362,14 +393,24 @@ export class Game {
     this.run.weapon = id && WEAPON_BY_ID[id] ? id : null;
     if (this.viewmodel) {
       this.camera.remove(this.viewmodel);
-      disposeObject(this.viewmodel);
+      if (!this.viewmodel.userData || !this.viewmodel.userData.sharedAssets) disposeObject(this.viewmodel);
       this.viewmodel = null;
     }
     if (this.run.weapon) {
-      const m = createWeaponModel(this.run.weapon, true);
-      m.scale.setScalar(0.95);
-      m.position.set(0.36, -0.4, -0.62);
-      m.rotation.set(0.2, -0.24, 0.14);
+      // GLB-оружие из Blender, если ассеты загружены; иначе — процедурный фолбэк.
+      let m = assets.hasModel('weapons') ? assets.weapon(this.run.weapon) : null;
+      const isGlb = !!m;
+      if (!m) m = createWeaponModel(this.run.weapon, true);
+      const vm = isGlb ? GLB_VM[this.run.weapon] : null;
+      if (vm) {
+        m.scale.setScalar(vm.scale);
+        m.position.set(vm.pos[0], vm.pos[1], vm.pos[2]);
+        m.rotation.set(vm.rot[0], vm.rot[1], vm.rot[2]);
+      } else {
+        m.scale.setScalar(0.95);
+        m.position.set(0.36, -0.4, -0.62);
+        m.rotation.set(0.2, -0.24, 0.14);
+      }
       this.camera.add(m);
       this.viewmodel = m;
     }
@@ -1359,16 +1400,20 @@ export class Game {
 
     if (this.viewmodel) {
       const w = this.run.weapon ? WEAPON_BY_ID[this.run.weapon] : null;
+      const vm = (this.viewmodel.userData && this.viewmodel.userData.sharedAssets && GLB_VM[this.run.weapon]) || null;
+      const base = vm
+        ? { rx: vm.rot[0], ry: vm.rot[1], rz: vm.rot[2], px: vm.pos[0], py: vm.pos[1], pz: vm.pos[2] }
+        : { rx: 0.2, ry: -0.24, rz: 0.14, px: 0.36, py: -0.4, pz: -0.62 };
       const bobY = Math.sin(p.headBob) * 0.016;
       const bobX = Math.cos(p.headBob * 0.5) * 0.012;
-      let rx = 0.2, ry = -0.24, rz = 0.14, px = 0.36 + bobX, py = -0.4 + bobY, pz = -0.62;
+      let rx = base.rx, ry = base.ry, rz = base.rz, px = base.px + bobX, py = base.py + bobY, pz = base.pz;
       if (p.swingTimer > 0 && w) {
         const k = clamp(1 - p.swingTimer / (p.swingDur || 0.4), 0, 1);
         const arc = Math.sin(k * Math.PI);
-        if (w.kind === 'ranged') { pz = -0.62 + arc * 0.16; rx = 0.2 + arc * 0.22; py = -0.4 + bobY + arc * 0.05; }
-        else { rx = 0.2 - arc * 1.15; rz = 0.14 + arc * 0.55; pz = -0.62 - arc * 0.2; py = -0.4 + bobY + arc * 0.04; }
+        if (w.kind === 'ranged') { pz = base.pz + arc * 0.14; rx = base.rx + arc * 0.24; py = base.py + bobY + arc * 0.05; }
+        else { rx = base.rx - arc * 1.15; rz = base.rz + arc * (vm ? 0.72 : 0.55); pz = base.pz - arc * 0.2; py = base.py + bobY + arc * 0.05; }
       } else if (w && w.id === 'file') {
-        rx = 0.3; rz = 0.3; px = 0.34 + bobX; py = -0.43 + bobY;
+        rx = base.rx + 0.08; rz = base.rz + 0.12; px = base.px + bobX; py = base.py + bobY;
       }
       this.viewmodel.position.set(px, py, pz);
       this.viewmodel.rotation.set(rx, ry, rz);

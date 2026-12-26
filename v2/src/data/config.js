@@ -2,14 +2,14 @@
 
 // Свет по зонам: интенсивности для физически корректного рендера Three.js 0.188.
 export const ZONE_LIGHTS = {
-  dungeon: { lanternI: 30, lanternD: 20, torchI: 21, torchD: 15.5 },
-  crypts: { lanternI: 30, lanternD: 20, torchI: 21, torchD: 15.5 },
-  catacombs: { lanternI: 30, lanternD: 20, torchI: 21, torchD: 15.5 },
-  ruins: { lanternI: 29, lanternD: 19, torchI: 20, torchD: 15 },
-  throne: { lanternI: 48, lanternD: 32, torchI: 42, torchD: 30 },
+  dungeon: { lanternI: 17, lanternD: 17, torchI: 64, torchD: 22 },
+  crypts: { lanternI: 17, lanternD: 17, torchI: 64, torchD: 22 },
+  catacombs: { lanternI: 17, lanternD: 17, torchI: 68, torchD: 23 },
+  ruins: { lanternI: 16, lanternD: 17, torchI: 62, torchD: 22 },
+  throne: { lanternI: 21, lanternD: 19, torchI: 78, torchD: 34 },
 };
 
-export const APP_VERSION = '0.3.3';
+export const APP_VERSION = '0.4.0';
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
@@ -227,6 +227,7 @@ export const PALETTES = {
     wall: { base: '#3b342d', a: '#6c5d4d', b: '#52473c', moss: 'rgba(90,120,70,0.32)' },
     floor: { base: '#2e2822', a: '#4c4136', b: '#3c332b' },
     ceiling: 0x554b41,
+    pbr: { wallSet: 'wall', wallTint: 0x92877a, floorTint: 0x7c7166, ceilTint: 0x4a4139, wallRough: 0.95, floorRough: 0.94, dust: 0xdccaa6, dustOpacity: 0.42, hemiSky: 0x7d6d59, hemiGround: 0x1b1410, hemiInt: 0.42 },
   },
   crypts: {
     key: 'crypts',
@@ -235,6 +236,7 @@ export const PALETTES = {
     wall: { base: '#41372d', a: '#74634f', b: '#594b3c', moss: 'rgba(95,120,65,0.34)' },
     floor: { base: '#322920', a: '#514436', b: '#3f3429' },
     ceiling: 0x5c4f42,
+    pbr: { wallSet: 'wall', wallTint: 0xb59d7e, floorTint: 0x8f7a63, ceilTint: 0x4c3d2e, wallRough: 0.9, floorRough: 0.86, dust: 0xe8cfa0, dustOpacity: 0.46, hemiSky: 0x8f7455, hemiGround: 0x201710, hemiInt: 0.46 },
   },
   catacombs: {
     key: 'catacombs',
@@ -243,6 +245,7 @@ export const PALETTES = {
     wall: { base: '#2c3c4b', a: '#526e84', b: '#3d5569', moss: 'rgba(170,225,255,0.3)' },
     floor: { base: '#243442', a: '#415a70', b: '#314759' },
     ceiling: 0x4c657d,
+    pbr: { wallSet: 'wall', wallTint: 0x7fa8c8, floorTint: 0x769bb5, ceilTint: 0x314a5f, wallRough: 0.78, floorRough: 0.46, floorMetal: 0.05, normal: 1.15, dust: 0xc9ecff, dustOpacity: 0.5, hemiSky: 0x5a8db2, hemiGround: 0x0d1720, hemiInt: 0.5 },
   },
   ruins: {
     key: 'ruins',
@@ -251,6 +254,7 @@ export const PALETTES = {
     wall: { base: '#363d35', a: '#5f695b', b: '#4a5247', moss: 'rgba(95,125,70,0.42)' },
     floor: { base: '#2d322b', a: '#485044', b: '#383f35' },
     ceiling: 0x566150,
+    pbr: { wallSet: 'ruins', wallTint: 0x93a181, floorTint: 0x6f7c62, ceilTint: 0x3c4738, wallRough: 0.95, floorRough: 0.9, normal: 1.1, dust: 0xd6e0b8, dustOpacity: 0.44, hemiSky: 0x7d9672, hemiGround: 0x12180f, hemiInt: 0.48 },
   },
   throne: {
     key: 'throne',
@@ -259,5 +263,6 @@ export const PALETTES = {
     wall: { base: '#3e2e28', a: '#6d4f43', b: '#543d34', moss: 'rgba(140,85,50,0.28)' },
     floor: { base: '#312521', a: '#503c33', b: '#3f2e28' },
     ceiling: 0x5e493d,
+    pbr: { wallSet: 'wall', wallTint: 0x96665b, floorTint: 0x7d6252, ceilTint: 0x412a22, wallRough: 0.82, floorRough: 0.72, dust: 0xe6bd90, dustOpacity: 0.5, hemiSky: 0xa87a5a, hemiGround: 0x1f100c, hemiInt: 0.55 },
   },
 };

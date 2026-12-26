@@ -1,10 +1,9 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js';
-import {
-  sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
-  altarBlocked, altarAvoidCells,
-} from '../systems/rules.js';
+import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js?v=040';
+import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
+  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=040';
+import { assets } from '../world/assets.js?v=040';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -138,9 +137,39 @@ export class Boss {
     this.moving = false;
     this.phase = 1;
     this._lastPhase = 1;
-    this.model = buildBossModel();
-    this.model.visible = false;
-    this.model.userData.eyeMat.color.setHex(0xff2211);
+    this.usingGltf = false;
+    this.mixer = null; this.clips = {}; this.activeClip = null; this.gltfMats = {};
+    this.lastStrike = null;
+    const glb = assets.hasModel('chimera') ? assets.cloneModel('chimera') : null;
+    if (glb) {
+      // GLB-химера 0.4.0 со скелетными анимациями (Blender). Материалы клонируем для свечения фаз.
+      this.usingGltf = true;
+      this.model = buildBossModel();
+      this.model.visible = false;
+      this.model.userData = {};
+      this.model.clear();
+      glb.scene.scale.setScalar(0.82);
+      glb.scene.traverse((o) => {
+        if (!o.isMesh) return;
+        const arr = Array.isArray(o.material) ? o.material : [o.material];
+        const cloned = arr.map((m) => { const c = m.clone(); this.gltfMats[m.name] = c; return c; });
+        o.material = Array.isArray(o.material) ? cloned : cloned[0];
+        o.frustumCulled = false;
+      });
+      this.model.add(glb.scene);
+      this.mixer = new THREE.AnimationMixer(glb.scene);
+      for (const clip of glb.animations) {
+        const act = this.mixer.clipAction(clip);
+        const loop = ['Idle', 'Walk', 'Run', 'Dash'].includes(clip.name);
+        act.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+        if (!loop) act.clampWhenFinished = true;
+        this.clips[clip.name] = act;
+      }
+    } else {
+      this.model = buildBossModel();
+      this.model.visible = false;
+      this.model.userData.eyeMat.color.setHex(0xff2211);
+    }
     this.rewardGiven = false;
     this.investigate = null;     // точка шума, куда идёт зверь
     this.investigateTimer = 0;
@@ -172,6 +201,10 @@ export class Boss {
   dispose() {
     const p = this.model.parent;
     if (p) p.remove(this.model);
+    if (this.usingGltf) {
+      if (this.mixer) { this.mixer.stopAllAction(); try { this.mixer.uncacheRoot(this.mixer.getRoot()); } catch (e) { /* ignore */ } }
+      return; // геометрия/скелет общие с исходным GLB — не освобождаем
+    }
     this.model.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
@@ -644,6 +677,7 @@ export class Boss {
   _beginWindup(kind, time, ctx, player) {
     const cfg = this.cfg;
     this.state = 'windup'; this.kind = kind; this.timer = time;
+    this.lastStrike = null;
     this.hitDone = false;
     // цель для прыжка/рывка
     if (kind === 'leap') {
@@ -672,6 +706,7 @@ export class Boss {
   _executeWindup(ctx, player, dist) {
     const cfg = this.cfg;
     const kind = this.kind;
+    this.lastStrike = kind === 'swipe' || kind === 'slam' ? kind : null;
     const rage = this.stage === 4 && this.phase >= 4;
     const cdMul = rage ? cfg.rageCooldownMul : 1;
     if (kind === 'swipe') {
@@ -714,7 +749,54 @@ export class Boss {
     this.model.rotation.y = this.yaw;
   }
 
+  _playClip(name, ts = 1) {
+    if (!this.mixer) return;
+    const act = this.clips[name];
+    if (!act) return;
+    if (this.activeClip === name) {
+      if (act.timeScale !== ts) act.timeScale = ts;
+      return;
+    }
+    const prev = this.activeClip ? this.clips[this.activeClip] : null;
+    if (prev) prev.fadeOut(0.14);
+    act.reset();
+    act.timeScale = ts;
+    act.setEffectiveWeight(1);
+    act.fadeIn(0.12);
+    act.play();
+    this.activeClip = name;
+  }
+
   _updateVisual(dt, ctx, telegraph) {
+    if (this.usingGltf) {
+      this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);
+      let clip = 'Idle', ts = 1;
+      const st = this.state;
+      if (st === 'dying') clip = 'Dying';
+      else if (st === 'windup') { clip = 'Roar'; ts = this.kind === 'swipe' ? 2.1 : this.kind === 'slam' ? 1.7 : 1.9; }
+      else if (st === 'dash') { clip = 'Dash'; ts = 1.3; }
+      else if (st === 'leap') { clip = 'Leap'; ts = 1.0; }
+      else if (st === 'recover') {
+        if (this.lastStrike === 'slam') { clip = 'Slam'; ts = 1.25; }
+        else if (this.lastStrike === 'swipe') { clip = 'Swipe'; ts = 1.35; }
+      } else if (st === 'roam' && this.moving) {
+        clip = this.seesPlayer ? 'Run' : 'Walk';
+        ts = this.seesPlayer ? 1.15 : 0.95;
+      }
+      this._playClip(clip, ts);
+      this.mixer.update(dt);
+      // свечение фаз: глаза и раскалённые трещины (без смены геометрии)
+      const rage = this.stage === 4 && this.phase >= 4;
+      const pulse = 0.86 + 0.14 * Math.sin(this.animT * (rage ? 9 : 3.4));
+      const eyeM = this.gltfMats['ChimeraEye'];
+      const emberM = this.gltfMats['ChimeraEmber'];
+      if (eyeM) {
+        eyeM.emissiveIntensity = (rage ? 6.8 : 2.6 + this.phase * 0.55) * pulse * (this.hitFlash > 0 ? 1.35 : 1);
+        eyeM.color.setHex(rage ? 0xff2a08 : 0xff5a1a);
+      }
+      if (emberM) emberM.emissiveIntensity = (rage ? 2.8 : 0.9 + this.phase * 0.32) * pulse;
+      return;
+    }
     this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);
     const ud = this.model.userData;
     const gait = this.moving ? 0.55 : 0.05;

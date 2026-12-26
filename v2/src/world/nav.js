@@ -1,5 +1,5 @@
 // Навигация и коллизии по сетке. Клетка 3 м; все проверки в мировых координатах.
-import { CELL } from '../data/config.js';
+import { CELL } from '../data/config.js?v=040';
 
 export class Nav {
   constructor(zone) {
