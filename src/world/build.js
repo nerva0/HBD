@@ -1,12 +1,12 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=043';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=062';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
   createPickupModel, createCacheModel, createThroneModel, createSealModel,
-} from './models.js?v=043';
-import { assets } from './assets.js?v=043';
-import { Rng, hashSeed } from '../core/rng.js?v=043';
+} from './models.js?v=062';
+import { assets } from './assets.js?v=062';
+import { Rng, hashSeed } from '../core/rng.js?v=062';
 
 // Общие материалы сцены: переживают смену зоны, чтобы не перекомпилировать WebGL-программы каждый переход.
 const _stdCache = new Map();
@@ -144,7 +144,10 @@ function makeFloorTexture(pal) {
   return tex;
 }
 
-import { buildBells } from './bells.js';
+import { stoneSurface, finish } from './materials.js?v=062';
+import { buildGallery } from './gothic.js?v=062';
+import { Solids } from './solids.js?v=062';
+import { buildBells } from './bells.js?v=062';
 export class WorldView {
   constructor(scene, ambientLight) {
     this.scene = scene;
@@ -203,6 +206,13 @@ export class WorldView {
   buildZone(zone, palKey) {
     this.disposeZone();
     this.zone = zone;
+    this.solids = new Solids(zone);
+    for(const c of zone.content.chests) this.solids.add(c.x,c.z,1,.74);
+    for(const s of zone.content.statues) this.solids.add(s.x,s.z,1.12,1.12,true);
+    for(const p of zone.content.props) {
+      if(p.type==='resonator') this.solids.add(p.x,p.z,1.48,1.48,true);
+      if(p.type==='throne') this.solids.add(p.x,p.z,1.8,1.45,true);
+    }
     this.setSceneMood(palKey);
     const pal = this.palette;
     this.lights = ZONE_LIGHTS[this.palette.key] || ZONE_LIGHTS.crypts;
@@ -226,6 +236,8 @@ export class WorldView {
         normalScale: new THREE.Vector2(pbrCfg.normal ?? 1.0, pbrCfg.normal ?? 1.0),
       });
       ceilMat = sharedStd(`ceil:${pal.key}`, { map: wset.color, color: pbrCfg.ceilTint ?? 0x4a3c32, roughness: 1.0 });
+      if (wallSet === 'wall') stoneSurface(wallMat, assets.textures.ashlar?.color, false);
+      stoneSurface(floorMat, assets.textures.paving?.color, true);
       this._texDispose = [];
     } else {
       const wallTex = makeStoneTexture(pal.wall);
@@ -285,7 +297,7 @@ export class WorldView {
         const off = -CELL / 2 + (k + 0.5) * st;
         const px = alongX ? cx + off : cx, pz = alongX ? cz : cz + off;
         const top = heightAtWorld(zone, px, pz) + slope * (alongX ? 1 : 1) * (st / 2) * Math.sign(slope || 1);
-        const hgt = Math.max(0.25, top + 0.34 - baseY);
+        const hgt = Math.max(0.25, top - baseY);
         const m = new THREE.Matrix4().compose(
           new THREE.Vector3(px, baseY + hgt / 2, pz),
           new THREE.Quaternion(),
@@ -467,6 +479,7 @@ export class WorldView {
     }
     this._buildArchitecture(zone, palKey, pal);
     this._buildDecor(zone, palKey, pal);
+    this.galleryTime=buildGallery(this,zone);
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
     this.bells = buildBells(this, zone);
@@ -709,6 +722,7 @@ export class WorldView {
         const g = new THREE.Group();
         const gy = heightAtWorld(zone, sp.wx, sp.wz);
         g.position.set(sp.wx, gy, sp.wz);
+        this.solids.add(sp.wx,sp.wz,1.32,1.32,true);
         const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.62, 1.9, 10, 1, true), glassMat);
         glass.position.y = 1.15;
         const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.26, 10), ironMat);
@@ -759,6 +773,8 @@ export class WorldView {
         const r = zone.roomById[rid]; if (!r) continue;
         const gy = roomY(r);
         for (let y = r.y + 1; y < r.y + r.h - 1; y += 2) {
+          if(zone.grid[y*zone.w+r.x+r.w]===1) continue;
+          this.solids.add((r.x+r.w-.12)*CELL,(y+.67)*CELL,.07,2,true);
           for (let i = 0; i < 5; i++) {
             iron.push({ x: (r.x + r.w - 0.12) * CELL, y: gy + 1.5, z: (y + 0.35 + i * 0.16) * CELL, sx: 0.05, sy: 2.8, sz: 0.05 });
           }
@@ -785,14 +801,18 @@ export class WorldView {
       }
     }
 
-    this._inst(cube, colMat, cols, false);
+    for (const b of bases) this.solids.add(b.x,b.z,b.sx,b.sz,true);
+    for (const b of wood) if (b.sx>1.8 && b.sz>.65) this.solids.add(b.x,b.z,b.sx,b.sz);
+    for (const b of iron) if (b.sx===1.35) this.solids.add(b.x,b.z,b.sx,.14,true);
+    const dressed = finish('wall',0x9b9591,.08,.91);
+    this._inst(cube, dressed, cols, false);
     this._inst(cube, ribMat, ribs, false);
     this._inst(cube, colMat, ridge, false);
     this._inst(cube, ribMat, bases, false);
     this._inst(cube, goldMat, caps, false);
     this._inst(cube, darkMat, dark, false);
-    this._inst(cube, ironMat, iron, false);
-    this._inst(cube, woodMat, wood, false);
+    this._inst(cube, finish('metal',0x967965,.45,.69), iron, false);
+    this._inst(cube, finish('wood',0x996c49,.08,.78), wood, false);
     this._inst(cube, goldMat, gold, false);
   }
 
@@ -880,6 +900,8 @@ export class WorldView {
           chT.push({ x: s.wx, y: WALL_H - L / 2, z: s.wz, sy: L });
         }
       }
+      for(const b of bT) this.solids.add(b.x,b.z,.65,.65);
+      for(const b of cT) this.solids.add(b.x,b.z,b.sx,b.sz);
       this._inst(barrelGeo, matWood, bT);
       this._inst(hoopGeo, matIron, bH);
       this._inst(cube, matWoodDark, cT);
@@ -918,6 +940,7 @@ export class WorldView {
           addGlow(px, 0.42, pz, 0.9, 0xffb85a, 0.35);
         }
       }
+      for(const b of lid) this.solids.add(b.x,b.z,b.ry?b.sz:b.sx,b.ry?b.sx:b.sz);
       this._inst(cube, matStone, body);
       this._inst(cube, matStoneDark, lid);
       this._inst(cube, matStone, eff);
@@ -952,6 +975,7 @@ export class WorldView {
           icos.push({ x: px, y: 0.26, z: pz, ry: rng.float() * 6, sx: 0.35, sy: 0.32, sz: 0.35 });
         }
       }
+      for(const b of spikes) if(b.rx!==Math.PI) this.solids.add(b.x,b.z,b.sx*1.6,b.sz*1.6,b.sy>1.4);
       this._inst(spikeGeo, matIce, spikes);
       this._inst(spikeGeo, matIceDeep, spikesDeep);
       this._inst(octa, matIce, crys);
@@ -987,6 +1011,7 @@ export class WorldView {
         }
       }
       this._inst(ico, matStoneDark, rT);
+      for(const b of cT) if(b.sy>.5) this.solids.add(b.x,b.z,.68,.68,b.sy>1.4);
       this._inst(cyl8, matStone, cT);
       this._inst(rootGeo, matWoodDark, rootT);
       this._inst(ico, matMoss, mT);
@@ -1026,6 +1051,7 @@ export class WorldView {
       this._inst(cube, matCloth, ban);
       this._inst(cube, matGold, banTrim);
       this._inst(cube, matGold, banEmblem);
+      for(const b of stands) this.solids.add(b.x,b.z,.57,.57);
       this._inst(cyl6, matIron, stands);
       this._inst(bowlGeo, matIron, braz);
       this._inst(ico, matFire, fire);
@@ -1164,7 +1190,7 @@ export class WorldView {
     const c = this.chests.get(id);
     if (!c) return;
     c.open = open;
-    if (instant) { c.anim = open ? 1 : 0; c.lidPivot.rotation.x = -c.anim * 1.9; }
+    if (instant) { c.anim = open ? 1 : 0; c.lidPivot.rotation.x = -(1 - Math.pow(1-c.anim, 3) * Math.cos(c.anim*6)) * 1.9; }
   }
 
   setPickupVisible(id, visible) {
@@ -1245,6 +1271,7 @@ export class WorldView {
   update(dt, time, playerPos, camera, renderer) {
     this._time = time;
     this.bells?.update(time);
+    if(this.galleryTime)this.galleryTime.value=time;
     // мерцание ореолов свечения — в шейдере одного инстансного меша
     if (this.glowMesh) this.glowMesh.mat.uniforms.uTime.value = time;
     // пыль/пепел/ледяная крошка вокруг игрока
@@ -1278,13 +1305,13 @@ export class WorldView {
     for (const [, c] of this.chests) {
       if (c.open && c.anim < 1) {
         c.anim = Math.min(1, c.anim + dt * 3.2);
-        c.lidPivot.rotation.x = -c.anim * 1.9;
+        c.lidPivot.rotation.x = -(1 - Math.pow(1-c.anim, 3) * Math.cos(c.anim*6)) * 1.9;
       }
     }
     // порталы
     for (const g of this.exitGroups) {
       const ud = g.userData;
-      ud.veilMat.opacity = 0.22 + Math.sin(time * 2.2) * 0.08;
+      ud.veilMat.uniforms.clock.value = time;
     }
     // алтари
     for (const [, a] of this.altars) {

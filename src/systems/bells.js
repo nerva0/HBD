@@ -1,4 +1,4 @@
-import { CHAPTERS, WARDEN, ECHO } from '../data/bells.js';
+import { CHAPTERS, WARDEN, ECHO } from '../data/bells.js?v=062';
 
 export function complete(run, id) {
   const spec = CHAPTERS[id];

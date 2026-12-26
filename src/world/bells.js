@@ -1,6 +1,7 @@
 import * as T from '../../vendor/three/three.module.min.js';
-import { CELL } from '../data/config.js?v=043';
-import { CHAPTERS, WARDEN } from '../data/bells.js';
+import { finish } from './materials.js?v=062';
+import { CELL } from '../data/config.js?v=062';
+import { CHAPTERS, WARDEN } from '../data/bells.js?v=062';
 
 function mesh(root, geo, mat, x, y, z) {
   const m = new T.Mesh(geo, mat);
@@ -22,6 +23,19 @@ function bell(root, metal, trim) {
   for (const [r,y] of [[.98,.08],[.79,.335],[.616,1.2]]) {
     mesh(root,new T.TorusGeometry(r,.018,6,48),trim,0,y,0).rotation.x = Math.PI/2;
   }
+  // Литой пояс из ромбов и заклёпок движется вместе с чашей.
+  const belt = new T.InstancedMesh(new T.OctahedronGeometry(1),trim,72);
+  const pose = new T.Object3D();
+  for(let i=0;i<72;i++){
+    const a=i*Math.PI/12, gem=i<24, upper=i>=48;
+    const r=gem?.645:upper?.60:.736;
+    pose.position.set(Math.sin(a)*r,gem?.8:upper?1.09:.485,Math.cos(a)*r);
+    pose.rotation.set(-.15,a,0);
+    pose.scale.set(gem?.072:.03,gem?.195:.042,gem?.06:.036);
+    pose.updateMatrix();
+    belt.setMatrixAt(i,pose.matrix);
+  }
+  root.add(belt);
   mesh(root,new T.CylinderGeometry(.038,.05,1.55,10),metal,0,.62,0);
   mesh(root,new T.SphereGeometry(.15,14,10),trim,0,-.12,0);
 }
@@ -88,7 +102,8 @@ export function buildBells(world, zone) {
     root.add(pivot);
     const [cx,cz] = zone.def.landmark;
     pivot.position.set((cx+.5)*CELL,0,(cz+.5)*CELL);
-    const metal = new T.MeshStandardMaterial({color:0x71412b, metalness:.78,roughness:.48,side:T.DoubleSide});
+    const metal = finish('metal',0xd39b69,.55,.49).clone();
+    metal.side=T.DoubleSide;
     const trim = new T.MeshBasicMaterial({color:0xffcb78});
     const glow = new T.MeshBasicMaterial({color:spec.color});
     surface(pivot,hall,zone.id,spec.color,clock);

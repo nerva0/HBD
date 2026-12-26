@@ -259,7 +259,7 @@ def build_shadow():
 # =====================================================================
 # СТРАЖ (мёртвая королевская гвардия)
 # =====================================================================
-def build_guard():
+def build_guard(warden=False):
     reset()
     armor = mat("GuardArmor", (0.075, 0.082, 0.092), 0.46, metal=0.65)
     trim = mat("GuardTrim", (0.16, 0.11, 0.04), 0.46, metal=0.72)
@@ -272,6 +272,11 @@ def build_guard():
     leather = mat("GuardLeather", (0.045, 0.03, 0.022), 0.85)
     wood = mat("GuardWood", (0.075, 0.042, 0.026), 0.8)
 
+    if warden:
+        trim = mat("OldGold", (.56,.26,.054), .32, metal=.62)
+        cloth = mat("Midnight", (.046,.009,.083), .79)
+        armor = mat("Obsidian", (.046,.038,.071), .38, metal=.46)
+        eye = mat("Star", (.6,.35,.08), .35, emit=(1,.45,.06), emit_strength=4)
     b = Builder("GuardMesh")
     # ноги (левая/правая — кости legL/legR)
     for sx, side in ((1, "L"), (-1, "R")):
@@ -354,6 +359,32 @@ def build_guard():
     # пара мелких деталей: цепь на поясе
     for i in range(3):
         b.torus(f"beltChain{i}", (0.18 + i * 0.075, -0.19 - i * 0.012, 0.93 - i * 0.055), 0.042, 0.013, rust, "body", rot=(0, 90 if i % 2 else 0, 20), maj_seg=6, min_seg=4)
+    # Сегментированные наплечники, забрало и чеканный щит.
+    for sign in (-1, 1):
+        for j in range(3):
+            b.ico("Lame", (sign*(.39+j*.015),-.025,1.43-j*.065), (.146,.184,.078), armor, "torso", 2)
+            b.seg("Flute", (sign*(.29+j*.01),-.165,1.45-j*.063), (sign*.49,-.13,1.41-j*.063), .012,.008,trim,"torso",6)
+            b.seg("Jaw", (sign*(.022+j*.037),-.195,1.76), (sign*(.022+j*.031),-.168,1.63+j*.015), .013,.01,steel,"head",5)
+        b.seg("Brow", (0,-.214,1.826), (sign*.153,-.132,1.868),.017,.009,trim,"head",6)
+        for j in range(4):
+            b.seg("CuirassFlute", (sign*.032,-.191,1.14+j*.055), (sign*.224,-.113,1.27+j*.055),.012,.006,trim,"torso",5)
+    b.torus("Dial",(-.44,-.451,1.16),.205,.014,trim,"armL_lower",rot=(90,0,0),maj_seg=24,min_seg=5)
+    for i in range(12):
+        a=i*math.pi/6
+        b.spike("Hour",(-.44+math.sin(a)*.201,-.454,1.16+math.cos(a)*.201),(-.44+math.sin(a)*.113,-.454,1.16+math.cos(a)*.113),.024,steel,"armL_lower")
+    if warden:
+        for i in range(9):
+            a=i*math.tau/9
+            x,y=.144*math.sin(a),.144*math.cos(a)
+            b.spike("Crown",(x,y,1.905),(x*1.52,y*1.52,2.19+.078*math.cos(a*3)),.052,trim,"head",6)
+        b.torus("Diadem",(0,0,1.918),.15,.023,trim,"head",maj_seg=18,min_seg=6)
+        for sign in (-1,1):
+            for i in range(5):
+                x=sign*(.30+i*.046)
+                b.spike("Wing",(x,.028,1.49),(x+sign*.22,.12,2.01-i*.086),.073,trim if i%2 else armor,"torso",6)
+        b.ico("ClockGem",(-.44,-.478,1.16),(.055,.041,.055),eye,"armL_lower",2)
+        for i in range(5):
+            b.ico("BladeSigil",(.46,-.399-i*.027,1.23+i*.124),(.016,.017,.041),eye,"armR_lower",1)
     mesh = b.finalize()
     bones = [
         ("root", (0, 0, 0), (0, 0, 0.3), None, False),
@@ -401,9 +432,11 @@ def build_guard():
         },
     }
     make_actions(arm, actions)
-    export_glb([arm, mesh], os.path.join(OUTDIR, "guard.glb"))
+    export_glb([arm, mesh], os.path.join(OUTDIR, "warden.glb" if warden else "guard.glb"))
     print("GUARD tris:", sum(len(p.vertices) - 2 for p in mesh.data.polygons))
 
-build_hound()
-build_shadow()
+if "--knights" not in sys.argv:
+    build_hound()
+    build_shadow()
 build_guard()
+build_guard(True)

@@ -1,19 +1,20 @@
 // Загрузчик ассетов HBD 0.4.0: PBR-текстуры (ambientCG CC0, обработаны) и GLB-модели Blender.
 // Все пути локальные (./assets/...), без CDN и сборщика.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=043';
-import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=043';
+import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js';
 
 const BASE = new URL('../../assets/', import.meta.url);
 
 const TEXTURE_SETS = {
+  ashlar: ['color'], paving: ['color'],
   wall: ['color', 'normal', 'rough'],
   floor: ['color', 'normal', 'rough'],
   ruins: ['color', 'normal', 'rough'],
   wood: ['color', 'normal', 'rough'],
   metal: ['color', 'normal', 'rough', 'metalness'],
 };
-const MODEL_NAMES = ['chimera', 'shadow', 'hound', 'guard', 'weapons'];
+const MODEL_NAMES = ['chimera', 'shadow', 'hound', 'guard', 'warden', 'weapons'];
 const WEAPON_ROOTS = { file: 'File', hammer: 'Hammer', sword: 'Sword', katana: 'Katana', gun: 'Gun' };
 
 class AssetLib {
@@ -72,7 +73,7 @@ class AssetLib {
 
     const loadModel = async (name) => {
       try {
-        const url = new URL(`models/${name}.glb`, BASE).href;
+        const url = new URL(`models/${name}.glb?v=062`, BASE).href;
         const g = await gltfLoader.loadAsync(url);
         this.gltfs[name] = g;
       } catch (e) {

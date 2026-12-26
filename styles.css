@@ -400,3 +400,6 @@ body:not([data-state="playing"]) #zone-card {display:none;}
   #boss-hud {top:158px;width:42vw;}
   #toast {top:33%;}
 }
+#atlas-map {cursor:crosshair;max-height:none;display:block;margin:auto;width:min(100%,81vh);}
+#atlas-info {padding:10px 0;color:#ffda8b!important;font-size:15px;}
+#hud #minimap-wrap {border-color:#b99757a1;}

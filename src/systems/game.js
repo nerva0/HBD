@@ -5,31 +5,32 @@ import {
   ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
-} from '../data/config.js?v=043';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=043';
-import { sealGateState, unlockAchievements } from './rules.js?v=043';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=043';
-import { makeZoneStreams, Rng } from '../core/rng.js?v=043';
+} from '../data/config.js?v=062';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=062';
+import { sealGateState, unlockAchievements } from './rules.js?v=062';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=062';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=062';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
   defaultArchive, clone, deploymentName, freshRun as makeFreshRun, SAVE_VERSION,
-} from '../core/save.js?v=043';
-import { Progress } from './progress.js?v=043';
-import { generateZone } from '../world/map.js?v=043';
-import { Nav } from '../world/nav.js?v=043';
-import { WorldView } from '../world/build.js?v=043';
-import { createWeaponModel } from '../world/models.js?v=043';
-import { createViewModel } from '../world/viewmodel.js?v=043';
-import { makeBlobShadow } from '../world/shadows.js?v=043';
-import { assets } from '../world/assets.js?v=043';
-import { Enemy } from '../entities/enemies.js?v=043';
-import { Boss } from '../entities/boss.js?v=043';
-import { FX } from './fx.js?v=043';
-import { RandomEvents } from './events.js?v=043';
-import { SCENES } from '../data/scenes.js?v=043';
+} from '../core/save.js?v=062';
+import { Progress } from './progress.js?v=062';
+import { generateZone } from '../world/map.js?v=062';
+import { Nav } from '../world/nav.js?v=062';
+import { WorldView } from '../world/build.js?v=062';
+import { createWeaponModel } from '../world/models.js?v=062';
+import { MOTION } from '../data/motion.js?v=062';
+import { createViewModel, animateWeapon } from '../world/viewmodel.js?v=062';
+import { makeBlobShadow } from '../world/shadows.js?v=062';
+import { assets } from '../world/assets.js?v=062';
+import { Enemy } from '../entities/enemies.js?v=062';
+import { Boss } from '../entities/boss.js?v=062';
+import { FX } from './fx.js?v=062';
+import { RandomEvents } from './events.js?v=062';
+import { SCENES } from '../data/scenes.js?v=062';
 
-import { CHAPTERS, WARDEN, ROUTE } from '../data/bells.js';
-import { activate, castEcho, complete, makeWarden, objective, updateBells } from './bells.js';
+import { CHAPTERS, WARDEN, ROUTE } from '../data/bells.js?v=062';
+import { activate, castEcho, complete, makeWarden, objective, updateBells } from './bells.js?v=062';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -367,6 +368,8 @@ export class Game {
     this.fx.clear();
 
     this.world.buildZone(this.zone, def.palette);
+    this.nav.solids = this.world.solids;
+    this.marker = null;
     this.world.root.visible = true;
     this.fx.root.visible = true;
     this.world.applyRunVisuals(this.run);
@@ -404,7 +407,7 @@ export class Game {
     p.x = pos.x; p.z = pos.z;
     p.y = this.nav.heightAt(p.x, p.z);
     p.yaw = yaw != null ? yaw : this.defaultArrivalYaw(zoneId, p.x, p.z);
-    p.pitch = 0;
+    p.pitch = 0; p.stride = 0; p.sway = 0;
     this.deaths = Math.max(0, Math.floor(Number(this.run.deaths) || 0));
     this.run.deaths = this.deaths;
     if (!Array.isArray(this.run.flags.discovered)) this.run.flags.discovered = [];
@@ -527,6 +530,8 @@ export class Game {
 
   // ===================== ОРУЖИЕ =====================
   equipWeapon(id, silent = false) {
+    this.player.pendingStrike = null;
+    this.player.swingTimer = 0;
     this.run.weapon = id && WEAPON_BY_ID[id] ? id : null;
     if (this.viewmodel) {
       this.camera.remove(this.viewmodel);
@@ -1142,11 +1147,11 @@ export class Game {
       if ((run.ammo || 0) <= 0) { this.audio.empty(); this.ui.toast('Патронов нет.', 1100); p.attackCooldown = 0.3; return; }
       run.ammo -= 1;
       p.attackCooldown = w.cooldown;
-      p.swingTimer = 0.22; p.swingDur = 0.22;
+      p.swingTimer = p.swingDur = MOTION.gun.duration;
       this.audio.gunshot(0);
       this.addCameraShake(0.24, 0.16);
       this.emitNoise(px, pz, NOISE.gun, 'gun');
-      const muzzle = new THREE.Vector3(px + fx * 1.0, EYE_H - 0.18, pz + fz * 1.0);
+      const muzzle = new THREE.Vector3(px + fx * 1.0, p.y + EYE_H - 0.18, pz + fz * 1.0);
       this.fx.burst(muzzle, 0xffd27a, 5, 4.5, 0.18);
       // хитскан: ближайшая цель в узком конусе
       let best = null;
@@ -1180,10 +1185,17 @@ export class Game {
     p.staminaDelay = 0.6;
     if (run.stamina <= 0) run.exhausted = true;
     p.attackCooldown = w.cooldown;
-    p.swingTimer = Math.min(w.cooldown, 0.5); p.swingDur = Math.min(w.cooldown, 0.5);
+    p.swingTimer = p.swingDur = MOTION[w.id].duration;
+    p.pendingStrike = w;
     this.audio.swing(w.id, 0);
     this.emitNoise(px, pz, w.noise, 'swing');
 
+  }
+
+  resolveMelee(w) {
+    if(this.playerInSafeZone()) return;
+    const run=this.run, p=this.player, px=p.x, pz=p.z;
+    const fx=-Math.sin(p.yaw), fz=-Math.cos(p.yaw), dmg=w.damage*this.damageMul();
     const halfAngle = (w.arc * Math.PI / 180) / 2;
     let hitAny = false;
     for (const e of [...this.enemies]) {
@@ -1194,6 +1206,10 @@ export class Game {
       if (dot < Math.cos(halfAngle + (dist < 1.2 ? 0.7 : 0))) continue;
       if (!this.nav.lineOfSight(px, pz, e.x, e.z)) continue;
       const res = e.takeDamage(dmg, w.id, this._enemyCtx());
+      if (res.dealt>0) {
+        e.recoil=.2;
+        this.fx.burst(new THREE.Vector3(e.x,e.groundY+1.12,e.z),res.blocked?0xffba57:0xffe6bc,res.blocked?11:6,2.7,.26);
+      }
       if (res.dealt > 0) {
         hitAny = true;
         this.audio.hit(w.id === 'hammer', 0);
@@ -1276,7 +1292,7 @@ export class Game {
       const gy = this.nav && typeof this.nav.heightAt === 'function' ? this.nav.heightAt(p.x, p.z) : 0;
       p.mesh.position.set(p.x, gy + 1.25, p.z);
       let remove = false;
-      if (p.life <= 0 || this.nav.isWallAt(p.x, p.z, 0.14)) {
+      if (p.life <= 0 || this.nav.isWallAt(p.x, p.z, 0.14, true)) {
         this.fx.burst(new THREE.Vector3(p.x, gy + 1.2, p.z), 0x9fe6a8, 6, 2.6, 0.35);
         remove = true;
       } else if (Math.hypot(p.x - pl.x, p.z - pl.z) < 0.68) {
@@ -1315,6 +1331,10 @@ export class Game {
     if (best.kind === 'enemy') {
       const e = best.obj;
       const res = e.takeDamage(dmg, w.id, this._enemyCtx());
+      if (res.dealt>0) {
+        e.recoil=.2;
+        this.fx.burst(new THREE.Vector3(e.x,e.groundY+1.12,e.z),res.blocked?0xffba57:0xffe6bc,res.blocked?11:6,2.7,.26);
+      }
       if (res.dealt > 0) {
         this.audio.hit(false, 0);
         if (w.bleed && !res.blocked && e.alive) { e.bleed = w.bleed; e.bleedTimer = w.bleedTime; }
@@ -1377,7 +1397,7 @@ export class Game {
     if (idx >= 0) this.enemies.splice(idx, 1);
     if (!this.run.deadEnemies.includes(enemy.id)) this.run.deadEnemies.push(enemy.id);
     this.run.souls += enemy.cfg.souls;
-    this.fx.burst(new THREE.Vector3(enemy.x, 0.9, enemy.z), 0xa47bff, 9, 3.2, 0.55);
+    this.fx.burst(new THREE.Vector3(enemy.x, enemy.groundY + 0.9, enemy.z), 0xa47bff, 9, 3.2, 0.55);
     if (enemy === this.warden) {
       this.warden = null;
       this.world.bells.warning.visible = false;
@@ -1639,6 +1659,12 @@ export class Game {
     if (p.throwCooldown > 0) p.throwCooldown -= dt;
     if (p.staminaDelay > 0) p.staminaDelay -= dt;
     if (p.swingTimer > 0) p.swingTimer -= dt;
+    if (p.pendingStrike && p.swingTimer <= p.swingDur*(1-MOTION[p.pendingStrike.id].contact)) {
+      const strike=p.pendingStrike;
+      p.pendingStrike=null;
+      this.resolveMelee(strike);
+    }
+    p.sway=(p.sway||0)*Math.exp(-dt*11);
     if (p.hitFlash > 0) p.hitFlash -= dt;
 
     // движение
@@ -1654,6 +1680,7 @@ export class Game {
     const sneak = keys.has('ControlLeft') || keys.has('ControlRight');
     const wantSprint = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && moving && !sneak && p.dodgeTimer <= 0;
     const running = wantSprint && !run.exhausted && run.stamina > 0;
+    p.stride=(p.stride||0)+((moving ? running ? 1.4 : sneak ? .32 : .78 : 0)-(p.stride||0))*(1-Math.exp(-dt*10));
     let stepX = 0, stepZ = 0, movingNow = false;
 
     if (p.dodgeTimer > 0) {
@@ -1677,9 +1704,7 @@ export class Game {
       }
     }
     if (stepX || stepZ) {
-      const nx = p.x + stepX, nz = p.z + stepZ;
-      if (!this.nav.isWallAt(nx, p.z, PLAYER_RADIUS)) p.x = nx;
-      if (!this.nav.isWallAt(p.x, nz, PLAYER_RADIUS)) p.z = nz;
+      this.nav.slide(p,stepX,stepZ,PLAYER_RADIUS);
     }
     p.y = this.nav.heightAt(p.x, p.z);
     // Секретная комната/проход: открываем на миникарте при входе
@@ -1724,6 +1749,7 @@ export class Game {
     const ectx = this._enemyCtx();
     for (const e of [...this.enemies]) {
       if (this.state !== 'playing') break;
+      if (e.recoil>0) e.recoil-=dt;
       e.update(dt, ectx);
     }
     if (this.state === 'playing' && this.boss) {
@@ -1748,6 +1774,7 @@ export class Game {
     const look = input.consumeLook ? input.consumeLook() : null;
     if (look && (look.dx || look.dy)) {
       const sens = this.settings.sensitivity || 1;
+      p.sway=clamp((p.sway||0)+look.dx*.00035,-.067,.067);
       p.yaw -= look.dx * 0.0022 * sens;
       const inv = this.settings.invertY ? -1 : 1;
       p.pitch = clamp(p.pitch - look.dy * 0.0020 * sens * inv, -1.05, 1.05);
@@ -1789,6 +1816,8 @@ export class Game {
       e.model.position.x = ex;
       e.model.position.z = ez;
       e.model.position.y = lerp(e.prevY ?? 0, e.groundY ?? 0, a);
+      if (e.recoil>0) e.model.rotation.z = .17*Math.sin(e.recoil*Math.PI/.2);
+      else e.model.rotation.z = 0;
       if (e === this.warden) {
         const c = this.world.bells.crown;
         c.visible = e.model.visible;
@@ -1848,28 +1877,7 @@ export class Game {
 
     if (this.viewmodel) {
       this.viewmodel.visible = !this.cinematic;
-      const w = this.run.weapon ? WEAPON_BY_ID[this.run.weapon] : null;
-      const pose = this.viewmodel.userData && this.viewmodel.userData.pose;
-      const base = pose
-        ? { rx: pose.rot[0], ry: pose.rot[1], rz: pose.rot[2], px: pose.pos[0], py: pose.pos[1], pz: pose.pos[2] }
-        : { rx: 0.2, ry: -0.24, rz: 0.14, px: 0.36, py: -0.4, pz: -0.62 };
-      const bobY = Math.sin(hb) * 0.016;
-      const bobX = Math.cos(hb * 0.5) * 0.012;
-      let rx2 = base.rx, ry = base.ry, rz2 = base.rz, px = base.px + bobX, py = base.py + bobY, pz = base.pz;
-      const swinging = p.swingTimer > 0 && !!w;
-      if (swinging) {
-        const k = clamp(1 - p.swingTimer / (p.swingDur || 0.4), 0, 1);
-        const arc = Math.sin(k * Math.PI);
-        if (w.kind === 'ranged') { pz = base.pz + arc * 0.14; rx2 = base.rx + arc * 0.24; py = base.py + bobY + arc * 0.05; }
-        else { rx2 = base.rx - arc * 1.15; rz2 = base.rz + arc * 0.72; pz = base.pz - arc * 0.2; py = base.py + bobY + arc * 0.05; }
-      } else if (w && w.id === 'file') {
-        rx2 = base.rx + 0.08; rz2 = base.rz + 0.12; px = base.px + bobX; py = base.py + bobY;
-      }
-      this.viewmodel.position.set(px, py, pz);
-      this.viewmodel.rotation.set(rx2, ry, rz2);
-      if (this.viewmodel.userData && this.viewmodel.userData.animate) {
-        this.viewmodel.userData.animate(this.animTime, hb, swinging);
-      }
+      animateWeapon(this.viewmodel,p,this.animTime,dt,hb,this.chainProgress>0,this.echoTime);
     }
   }
 

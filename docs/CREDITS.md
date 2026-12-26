@@ -1,4 +1,9 @@
-# Credits / лицензии ассетов HBD 0.4.1
+# Credits / лицензии ассетов HBD
+
+## v3
+
+Текстуры кладки ashlar_color.jpg и плит paving_color.jpg созданы с ImageGen. Обновлённые модели guard.glb, warden.glb и weapons.glb сгенерированы скриптами проекта в tools/blender. Декор залов, геометрия рук и эффекты выполнены в Three.js.
+
 
 ## PBR-текстуры (CC0 1.0 Universal)
 

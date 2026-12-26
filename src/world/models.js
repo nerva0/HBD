@@ -1,6 +1,7 @@
 // Процедурные 3D-модели: оружие, статуи духов, сундуки, алтари, барьеры, порталы, трон, печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=043';
+import { finish } from './materials.js?v=062';
+import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js';
 
 // Общие материалы пропсов (переживают смену зоны вместе с WebGL-программами).
 const _matCache = new Map();
@@ -29,7 +30,7 @@ function uniqBasic(color, extra = {}) { return new THREE.MeshBasicMaterial({ col
 
 // Слияние статических мешей группы по материалам: меньше draw calls, геометрий и загрузок на GPU.
 // keep — объекты/поддеревья, которые должны остаться отдельными (анимация, скрытие, смена opacity).
-function bakeStatic(root, keep = []) {
+export function bakeStatic(root, keep = []) {
   const skip = new Set(keep);
   root.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -134,8 +135,8 @@ export function createWeaponModel(id, unlit = false) {
 // ================== СУНДУК ==================
 export function createChestModel(woodColor = 0x52311a, ironColor = 0xd4a442) {
   const group = new THREE.Group();
-  const wood = lam(woodColor);
-  const iron = lam(ironColor);
+  const wood = finish('wood',0xdb9f6b,.04,.74);
+  const iron = finish('metal',0xe8be7d,.53,.44);
   const glow = basic(0xffd27a);
   box(group, 0.92, 0.5, 0.66, 0, 0.25, 0, wood);
   box(group, 0.96, 0.07, 0.7, 0, 0.38, 0, iron);
@@ -144,6 +145,17 @@ export function createChestModel(woodColor = 0x52311a, ironColor = 0xd4a442) {
   lidPivot.position.set(0, 0.5, -0.33);
   box(lidPivot, 0.96, 0.2, 0.7, 0, 0.1, 0.33, wood);
   box(lidPivot, 1.0, 0.06, 0.74, 0, 0.2, 0.33, iron);
+  for(const s of [-1,1]) {
+    const x=s*.367;
+    box(group,.064,.49,.705,x,.25,0,iron);
+    box(lidPivot,.065,.222,.718,x,.105,.33,iron);
+    for(let i=0;i<3;i++) sphere(group,.021,x,.09+i*.145,.355,iron);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(.102,.014,5,14),iron);
+    handle.position.set(s*.48,.26,0);
+    handle.rotation.y=Math.PI/2;
+    group.add(handle);
+  }
+  for(let i=0;i<6;i++) box(lidPivot,.925,.038,.12,0,.224+.069*Math.sin(Math.PI*(i+.5)/6),.04+i*.115,wood,Math.cos(Math.PI*(i+.5)/6)*-.31);
   bakeStatic(lidPivot);
   group.add(lidPivot);
   box(group, 0.2, 0.12, 0.04, 0, 0.42, 0.36, glow); // замок-огонёк
@@ -271,19 +283,42 @@ export function createAltarModel() {
 // ================== ПОРТАЛ ВЫХОДА ==================
 export function createExitModel(veilColor = 0x9fd8ff, lightColor = 0xa8ddff) {
   const g = new THREE.Group();
-  const stone = lam(0x4a443c);
-  const gold = lam(0xb98c3a);
-  box(g, 0.35, 2.7, 0.35, -0.85, 1.35, 0, stone);
-  box(g, 0.35, 2.7, 0.35, 0.85, 1.35, 0, stone);
-  box(g, 2.15, 0.35, 0.42, 0, 2.75, 0, stone);
-  box(g, 2.0, 0.12, 0.2, 0, 2.95, 0, gold);
-  const veilMat = uniqBasic(veilColor, { transparent: true, opacity: 0.28, side: THREE.DoubleSide });
-  const veil = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.5), veilMat);
-  veil.position.set(0, 1.3, 0);
+  const stone = finish('wall',0x98969b,.06,.88);
+  const gold = finish('metal',0xc9a159,.44,.56);
+  for(const side of [-1,1]) {
+    const x=.94*side;
+    cyl(g,.17,.22,1.86,x,.93,0,stone,0,0,10);
+    for(const y of [.12,.29,1.59,1.78]) cyl(g,.235,.25,.102,x,y,0,gold,0,0,10);
+    box(g,.56,.14,.53,x,1.9,0,stone);
+  }
+  for(let i=0;i<15;i++) {
+    const a=(i+.5)*Math.PI/15;
+    box(g,.212,i===7?.47:.335,.42,.974*Math.cos(a),1.92+.974*Math.sin(a),0,i===7?gold:stone,0,0,a-Math.PI/2);
+  }
+  const veilMat = new THREE.ShaderMaterial({
+    transparent:true, side:THREE.DoubleSide,depthWrite:false,forceSinglePass:true,
+    uniforms:{clock:{value:0},tint:{value:new THREE.Color(veilColor)}},
+    vertexShader:`varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec2 v;uniform float clock;uniform vec3 tint;
+    void main(){
+      vec2 p=vec2((v.x-.5)*2.,(v.y-.70)*3.4);
+      float d=length(vec2(p.x,max(p.y,0.)));
+      if(d>1.) discard;
+      float w=sin(p.x*14.+clock+sin(p.y*3.-clock*1.8))*.5+.5;
+      float flow=pow(w,3.)*(.6+.4*sin(p.y+clock));
+      float a=pow(d,8.)+.3*flow+.21;
+      gl_FragColor=vec4(tint*(.48+a)+.15*flow,min(a,.93));
+    }`,
+  });
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(1.64,2.77),veilMat);
+  veil.position.y=1.39;
   g.add(veil);
-  const light = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), basic(lightColor, { transparent: true, opacity: 0.22 }));
-  light.rotation.x = -Math.PI / 2; light.position.y = 0.02;
-  g.add(light);
+  for(const r of [.88,1.14]) {
+    const mark=new THREE.Mesh(new THREE.TorusGeometry(r,.018,5,44),basic(lightColor));
+    mark.rotation.x=-Math.PI/2;
+    mark.position.y=.035;
+    g.add(mark);
+  }
   bakeStatic(g, [veil]);
   g.userData = { veil, veilMat };
   return g;
@@ -293,7 +328,16 @@ export function createExitModel(veilColor = 0x9fd8ff, lightColor = 0xa8ddff) {
 export function createBarrierModel(type) {
   const g = new THREE.Group();
   if (type === 'chain') {
-    const iron = lam(0x4d4a45);
+    const iron = finish('metal',0x927c63,.59,.56);
+    for (let i=-5;i<=5;i++) {
+      const link = new THREE.Mesh(new THREE.TorusGeometry(.112,.029,6,14),iron);
+      link.scale.x=1.38;
+      link.rotation.x=i%2?.94:.14;
+      link.position.set(.208*i,1.14+.014*i*i,.10);
+      g.add(link);
+    }
+    box(g,.22,.245,.17,0,1.04,.17,finish('metal',0xffb354,.44,.51));
+    box(g,.034,.091,.022,0,1.044,.264,lam(0x0d0a08));
     const rust = lam(0x6e4a2c);
     for (let i = -3; i <= 3; i++) {
       box(g, 0.07, 2.9, 0.07, i * 0.36, 1.45, 0, i % 2 ? rust : iron);
@@ -381,7 +425,11 @@ export function createPickupModel(kind, ref) {
     w.position.y = 1.0;
     w.rotation.set(0.25, 0.6, -0.35);
     g.add(w);
-    cyl(g, 0.22, 0.28, 0.8, 0, 0.4, 0, lam(0x40382e), 0, 0, 8);
+    const slate=lam(0x40382e), bronze=finish('metal',0xd1a561,.42,.49);
+    for(const [y,h,r1,r2,m] of [[.06,.12,.34,.41,slate],[.15,.06,.29,.34,bronze],
+      [.43,.50,.21,.27,slate],[.70,.04,.29,.22,bronze],[.76,.08,.36,.29,slate]]){
+      cyl(g,r1,r2,h,0,y,0,m,0,0,8);
+    }
     const ringM = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.025, 6, 20), basic(0xffd27a, { transparent: true, opacity: 0.8 }));
     ringM.rotation.x = -Math.PI / 2; ringM.position.y = 0.83; g.add(ringM);
     bakeStatic(g);

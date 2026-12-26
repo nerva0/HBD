@@ -1,5 +1,5 @@
 // Навигация и коллизии по сетке. Клетка 3 м; все проверки в мировых координатах.
-import { CELL } from '../data/config.js?v=043';
+import { CELL } from '../data/config.js?v=062';
 
 export class Nav {
   constructor(zone) {
@@ -35,12 +35,22 @@ export class Nav {
   }
 
   // Стена/препятствие в точке с радиусом r (проверка 4 углов квадрата).
-  isWallAt(x, z, r = 0.42) {
+  isWallAt(x, z, r = 0.42, highOnly = false) {
     const a = this.isBlockedCell(Math.floor((x - r) / CELL), Math.floor((z - r) / CELL));
     const b = this.isBlockedCell(Math.floor((x + r) / CELL), Math.floor((z - r) / CELL));
     const c = this.isBlockedCell(Math.floor((x - r) / CELL), Math.floor((z + r) / CELL));
     const d = this.isBlockedCell(Math.floor((x + r) / CELL), Math.floor((z + r) / CELL));
-    return a || b || c || d;
+    return a || b || c || d || !!this.solids?.hit(x,z,r,highOnly);
+  }
+
+  // Дробим длинное перемещение и скользим вдоль свободной оси.
+  slide(body,dx,dz,r) {
+    const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/(r*.6)));
+    for(let i=0;i<n;i++){
+      const x=body.x+dx/n, z=body.z+dz/n;
+      if(!this.isWallAt(x,body.z,r)) body.x=x;
+      if(!this.isWallAt(body.x,z,r)) body.z=z;
+    }
   }
 
   cellCenter(cx, cy) {
@@ -95,7 +105,7 @@ export class Nav {
       const t = i / steps;
       const cx = Math.floor((ax + dx * t) / CELL);
       const cy = Math.floor((az + dz * t) / CELL);
-      if (this.isBlockedCell(cx, cy)) return false;
+      if (this.isBlockedCell(cx, cy) || this.solids?.hit(ax+dx*t,az+dz*t,.04,true)) return false;
     }
     return true;
   }
@@ -104,7 +114,7 @@ export class Nav {
     const w = this.w, h = this.h;
     let cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
     cx = Math.max(0, Math.min(w - 1, cx)); cy = Math.max(0, Math.min(h - 1, cy));
-    const ok = (ax, ay) => ax >= 0 && ay >= 0 && ax < w && ay < h && this.isFloorCell(ax, ay) && !(this.blocked && this.blocked.has(`${ax},${ay}`));
+    const ok = (ax, ay) => ax >= 0 && ay >= 0 && ax < w && ay < h && this.isFloorCell(ax, ay) && !this.solids?.hit((ax+.5)*CELL,(ay+.5)*CELL,.42) && !(this.blocked && this.blocked.has(`${ax},${ay}`));
     if (Number.isFinite(cx) && Number.isFinite(cy) && ok(cx, cy)) return { cx, cy, ...this.cellCenter(cx, cy) };
     let best = null, bd = Infinity;
     for (let r = 1; r <= maxR && !best; r++) {
@@ -148,7 +158,11 @@ export class Nav {
     if (!this.isFloorCell(gx, gy)) { const n = this.nearestFloorCell(gx, gy); if (!n) return []; [gx, gy] = n; }
     const start = sy * w + sx, goal = gy * w + gx;
     if (start === goal) return [];
-    const avoided = (cx, cy) => !!(avoid && avoid.has(`${cx},${cy}`));
+    const avoided = (cx, cy) => {
+      if(!avoid && !this.solids) return false;
+      const key = cx + ',' + cy;
+      return avoid?.has(key) || this.solids?.routes.has(key);
+    };
     if (this.isBlockedCell(gx, gy) || avoided(gx, gy)) return [];
     const stamp = ++this._stamp;
     const seen = this._seen, parent = this._parent, queue = this._queue;
