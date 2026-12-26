@@ -1,0 +1,569 @@
+// Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
+import * as THREE from '../../vendor/three/three.module.min.js';
+import { BOSS, CELL } from '../data/config.js';
+
+function angDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+export function buildBossModel() {
+  const root = new THREE.Group();
+  const fur = new THREE.MeshLambertMaterial({ color: 0x452b1c });
+  const horse = new THREE.MeshLambertMaterial({ color: 0x6b3a22 });
+  const dog = new THREE.MeshLambertMaterial({ color: 0x8a5b32 });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x1a120d });
+  const hoof = new THREE.MeshLambertMaterial({ color: 0x161413 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2211 });
+  const fangMat = new THREE.MeshBasicMaterial({ color: 0xf5efe0 });
+  const hitMats = [fur, horse, dog];
+
+  const box = (w, h, d, x, y, z, m, rx = 0, ry = 0, rz = 0) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); root.add(mesh); return mesh;
+  };
+  const cone = (r, h, x, y, z, m, rx = 0, rz = 0) => {
+    const mesh = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), m);
+    mesh.position.set(x, y, z); mesh.rotation.set(rx, 0, rz); root.add(mesh); return mesh;
+  };
+
+  // туловище
+  box(1.55, 1.35, 2.1, 0, 1.75, 0, fur);
+  box(1.7, 0.5, 1.1, 0, 2.35, -0.25, fur, 0.12);
+  box(1.35, 0.9, 0.7, 0, 1.55, 0.95, horse, -0.15);
+
+  // задние лапы (медведь)
+  const legs = [];
+  for (const lx of [-0.55, 0.55]) {
+    const lg = new THREE.Group();
+    lg.position.set(lx, 1.2, -0.72);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.2, 0.48), fur);
+    m.position.y = -0.6; lg.add(m);
+    const paw = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.6), fur);
+    paw.position.set(0, -1.14, 0.12); lg.add(paw);
+    for (const cx of [-0.14, 0, 0.14]) {
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.2, 4), fangMat);
+      claw.rotation.x = Math.PI / 2; claw.position.set(cx, -1.16, 0.48); lg.add(claw);
+    }
+    root.add(lg); legs.push(lg);
+  }
+  // передние ноги (конь)
+  for (const lx of [-0.5, 0.5]) {
+    const lg = new THREE.Group();
+    lg.position.set(lx, 1.4, 0.78);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.38, 0.28), horse);
+    m.position.y = -0.69; lg.add(m);
+    const hf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.36), hoof);
+    hf.position.set(0, -1.32, 0.03); lg.add(hf);
+    root.add(lg); legs.push(lg);
+  }
+
+  // шея
+  const neck = new THREE.Group();
+  neck.position.set(0, 2.35, 0.95);
+  neck.rotation.x = 0.5;
+  const nm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.4, 0.78), horse);
+  nm.position.y = 0.65; neck.add(nm);
+  for (let i = 0; i < 4; i++) {
+    const tf = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.5), dark);
+    tf.position.set(0, 0.26 + i * 0.3, -0.42); neck.add(tf);
+  }
+  // голова (собака)
+  const head = new THREE.Group();
+  head.position.set(0, 1.4, 0.1);
+  head.rotation.x = -0.42;
+  const hm = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.6, 0.84), horse);
+  head.add(hm);
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.92), dog);
+  snout.position.set(0, -0.1, 0.66); head.add(snout);
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.14), dark);
+  nose.position.set(0, -0.04, 1.15); head.add(nose);
+  for (const ex of [-0.24, 0.24]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.46, 4), dog);
+    ear.position.set(ex, 0.48, -0.14); ear.rotation.z = ex < 0 ? 0.25 : -0.25; head.add(ear);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.1, 0.12), eyeMat);
+    eye.position.set(ex * 0.86, 0.16, 0.4); head.add(eye);
+  }
+  for (const fx of [-0.14, 0.14]) {
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 4), fangMat);
+    fang.rotation.x = Math.PI; fang.position.set(fx, -0.33, 0.92); head.add(fang);
+  }
+  neck.add(head);
+  root.add(neck);
+  // хвост
+  const tail = new THREE.Group();
+  tail.position.set(0, 2.05, -1.05);
+  const tm = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.25, 5), dog);
+  tm.rotation.x = -Math.PI * 0.62; tm.position.set(0, 0.42, -0.42); tail.add(tm);
+  root.add(tail);
+
+  root.scale.setScalar(0.8);
+  root.userData = { legs, tail, neck, head, hitMats, eyeMat };
+  return root;
+}
+
+export class Boss {
+  constructor(stage) {
+    this.stage = stage;
+    this.cfg = BOSS[stage] || BOSS[1];
+    this.maxHp = this.cfg.hp;
+    this.hp = this.cfg.hp;
+    this.active = false;
+    this.revealed = false;
+    this.state = 'inactive'; // inactive | roam | windup | dash | leap | recover | retreat | dying | done
+    this.done = false;
+    this.x = 0; this.z = 0; this.y = 0; this.yaw = 0;
+    this.kind = null;
+    this.timer = 0;
+    this.spawnTimer = this.cfg.delay;
+    this.retreatTimer = 0;
+    this.path = [];
+    this.pathTimer = 0;
+    this.stepTimer = 0;
+    this.growlTimer = 2.5;
+    this.flashTimer = 0;
+    this.hitFlash = 0;
+    this.dashCd = 0; this.slamCd = 0; this.leapCd = 0; this.summonCd = 0;
+    this.swipeCd = 0;
+    this.hitDone = false;
+    this.dashDir = { x: 0, z: 1 };
+    this.leapFrom = { x: 0, z: 0 }; this.leapTo = { x: 0, z: 0 }; this.leapT = 0;
+    this.animT = Math.random() * 10;
+    this.moving = false;
+    this.phase = 1;
+    this._lastPhase = 1;
+    this.model = buildBossModel();
+    this.model.visible = false;
+    this.model.userData.eyeMat.color.setHex(0xff2211);
+    this.rewardGiven = false;
+    this.investigate = null;
+    this.investigateTimer = 0;
+    this._tmp = new THREE.Vector3();
+  }
+
+  // Отвлекающий шум (бросок): пока зверь не раскрыт, он идёт на звук.
+  hearDistraction(x, z) {
+    if (!this.active || this.revealed || this.state !== 'roam') return;
+    this.investigate = { x, z };
+    this.investigateTimer = 5.0;
+    this.pathTimer = 0;
+  }
+
+  mount(scene) { if (!this.model.parent) scene.add(this.model); }
+  dispose() {
+    const p = this.model.parent;
+    if (p) p.remove(this.model);
+    this.model.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+
+  get pos() { return { x: this.x, z: this.z }; }
+  hpFrac() { return Math.max(0, this.hp / this.maxHp); }
+  isSealExposed() { return this.stage === 4 && this.active && this.hpFrac() <= 0.25; }
+
+  phaseFor(hpFrac) {
+    if (this.stage === 4) return hpFrac > 0.66 ? 1 : hpFrac > 0.33 ? 2 : hpFrac > 0.25 ? 3 : 4;
+    if (this.stage === 3) return hpFrac > 0.66 ? 1 : hpFrac > 0.33 ? 2 : 3;
+    return 1;
+  }
+
+  spawn(player, ctx) {
+    const cfg = this.cfg;
+    this.active = true; this.done = false;
+    this.hp = this.maxHp; this.phase = 1; this._lastPhase = 1;
+    this.revealed = false; this.state = 'roam'; this.kind = null;
+    this.timer = 0; this.y = 0;
+    this.dashCd = 2.5; this.slamCd = 3; this.leapCd = 3.5; this.summonCd = 8; this.swipeCd = 1.0;
+    this.path = []; this.pathTimer = 0; this.stepTimer = 0; this.growlTimer = 2.5 + Math.random() * 2;
+    this.hitFlash = 0; this.moving = false;
+
+    let target = null;
+    if (ctx.zone.bossStart) {
+      target = { x: ctx.zone.bossStart.x, z: ctx.zone.bossStart.z };
+    } else {
+      // ищем клетку в 8–16 клетках от игрока вне прямой видимости
+      const cells = ctx.zone.floorCells;
+      const cands = [];
+      for (let i = 0; i < 120; i++) {
+        const c = cells[Math.floor(ctx.rng.spawns.float() * cells.length)];
+        const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
+        const d = Math.hypot(wx - player.x, wz - player.z);
+        if (d < 8 * CELL || d > 16 * CELL) continue;
+        if (ctx.nav.lineOfSight(player.x, player.z, wx, wz)) continue;
+        cands.push({ x: wx, z: wz });
+        if (cands.length >= 6) break;
+      }
+      target = cands.length ? cands[Math.floor(ctx.rng.spawns.float() * cands.length)] : null;
+      if (!target) {
+        const c = cells[Math.floor(ctx.rng.spawns.float() * cells.length)];
+        target = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+      }
+    }
+    this.x = target.x; this.z = target.z;
+    this.yaw = Math.atan2(player.x - this.x, player.z - this.z);
+    this.model.visible = true;
+    this.model.position.set(this.x, 0, this.z);
+    this.model.rotation.y = this.yaw;
+    if (this.stage === 4) {
+      ctx.audio.bossAwaken(this.pos);
+      ctx.screamer('final');
+    }
+  }
+
+  startRetreat(ctx) {
+    const cfg = this.cfg;
+    this.active = false;
+    this.state = 'retreat';
+    this.revealWas = this.revealed;
+    this.revealed = false;
+    this.model.visible = false;
+    this.retreatTimer = this.stage === 4 ? 0 : cfg.retreatTime;
+    ctx.audio.bossRetreat(this.pos);
+    ctx.onBossRetreat(this);
+  }
+
+  takeDamage(amount, weaponId, ctx) {
+    if (!this.active || this.state === 'dying' || this.state === 'retreat') return { dealt: 0, killed: false };
+    this.hp = Math.max(0, this.hp - amount);
+    this.hitFlash = 0.1;
+    ctx.audio.bossHurt(this.pos);
+    ctx.fx.burst(new THREE.Vector3(this.x, 2.0, this.z), 0xff4422, 8, 4.2, 0.5);
+    if (!this.revealed) ctx.revealBoss(this);
+    // смена фазы
+    const ph = this.phaseFor(this.hpFrac());
+    if (ph !== this._lastPhase) {
+      this._lastPhase = ph;
+      this.phase = ph;
+      ctx.onBossPhase(this, ph);
+      if (this.stage >= 3) {
+        this.state = 'recover'; this.timer = 0.5; this.kind = null;
+        ctx.audio.bossRoar(this.pos);
+        ctx.fx.shockwave(this.pos, 0xff5a2e, 4.2, 0.5);
+      }
+    }
+    if (this.hp <= 0) {
+      if (this.stage === 1 || this.stage === 2 || this.stage === 3) {
+        if (!ctx.run.rewards.includes(`repel_${this.stage}`)) {
+          ctx.run.rewards.push(`repel_${this.stage}`);
+          ctx.onBossRepelled(this.stage, this.cfg.retreatReward || 0);
+        }
+        this.startRetreat(ctx);
+      } else {
+        // финальный зверь — гибель (концовка «Уничтожение»)
+        this.state = 'dying'; this.timer = 2.0; this.model.visible = true;
+        ctx.audio.bossDie(this.pos);
+        ctx.fx.shockwave(this.pos, 0xff5a2e, 5.5, 0.9);
+      }
+      return { dealt: amount, killed: this.stage === 4 };
+    }
+    return { dealt: amount, killed: false };
+  }
+
+  hearNoise(x, z, ctx) {
+    // зверь и так идёт по следу; шум лишь ускоряет поиск
+    if (!this.active || !this.revealed) return;
+    this.pathTimer = 0;
+  }
+
+  update(dt, ctx) {
+    if (this.done) return;
+    const cfg = this.cfg;
+    const player = ctx.player;
+
+    // ---- ожидание/возврат ----
+    if (!this.active) {
+      if (this.state === 'dying') return;
+      if (this.state === 'retreat') {
+        this.retreatTimer -= dt;
+        if (this.retreatTimer <= 0) this.spawn(player, ctx);
+        return;
+      }
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0 && ctx.state === 'playing') this.spawn(player, ctx);
+      return;
+    }
+    if (this.state === 'dying') {
+      this.timer -= dt;
+      this.yaw += dt * 0.4;
+      this.model.rotation.y = this.yaw;
+      if (this.hitFlash > 0) this.hitFlash -= dt;
+      this._updateVisual(dt, ctx, false);
+      if (this.timer <= 0) { this.active = false; this.done = true; this.model.visible = false; ctx.onBossDyingDone(); }
+      return;
+    }
+
+    // ---- базовые вычисления ----
+    const dist = Math.hypot(player.x - this.x, player.z - this.z);
+    const los = ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
+    const fwd = { x: Math.sin(this.yaw), z: Math.cos(this.yaw) };
+    const toP = dist > 0.01 ? { x: (player.x - this.x) / dist, z: (player.z - this.z) / dist } : { x: 0, z: 1 };
+    const facingDot = fwd.x * toP.x + fwd.z * toP.z;
+
+    if (!this.revealed) {
+      if (dist < 4.5 || (dist < 20 && los && facingDot > 0.2)) {
+        ctx.revealBoss(this);
+      }
+    }
+
+    for (const k of ['dashCd', 'slamCd', 'leapCd', 'summonCd', 'swipeCd']) {
+      if (this[k] > 0) this[k] -= dt;
+    }
+    if (this.hitFlash > 0) this.hitFlash -= dt;
+
+    const rage = this.stage === 4 && this.phase >= 4;
+    const rageMul = rage ? cfg.rageSpeedMul : 1;
+    const cdMul = rage ? cfg.rageCooldownMul : 1;
+    this.moving = false;
+
+    // ---- состояния ----
+    if (this.state === 'windup') {
+      this.timer -= dt;
+      // доворачиваемся к игроку на замахе (кроме слама/прыжка — там цель зафиксирована)
+      if (this.kind === 'swipe' || this.kind === 'dash') {
+        const targetYaw = Math.atan2(player.x - this.x, player.z - this.z);
+        const d = angDiff(targetYaw, this.yaw);
+        if (this.kind === 'swipe') this.yaw += d * Math.min(1, dt * 4);
+      }
+      if (this.timer <= 0) this._executeWindup(ctx, player, dist);
+      this._updateVisual(dt, ctx, true);
+      this._syncModel();
+      return;
+    }
+
+    if (this.state === 'dash') {
+      this.timer -= dt;
+      const sp = cfg.dashSpeed * (rage ? 1.08 : 1);
+      const step = sp * dt;
+      const nx = this.x + this.dashDir.x * step, nz = this.z + this.dashDir.z * step;
+      const r = cfg.radius;
+      if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, 4.2)) this.x = nx;
+      if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, 4.2)) this.z = nz;
+      this.moving = true; this.stepTimer -= dt;
+      if (this.stepTimer <= 0) { this.stepTimer = 0.16; ctx.audio.bossStep(this.pos); }
+      if (!this.hitDone && Math.hypot(player.x - this.x, player.z - this.z) < 1.9) {
+        this.hitDone = true;
+        ctx.damagePlayer(cfg.dashDamage, this.pos, 'boss');
+      }
+      if (this.timer <= 0) { this.state = 'recover'; this.timer = 0.8; this.kind = null; }
+      this._updateVisual(dt, ctx, false);
+      this._syncModel();
+      return;
+    }
+
+    if (this.state === 'leap') {
+      this.timer -= dt;
+      const k = 1 - Math.max(0, this.timer) / cfg.leapTime;
+      this.x = this.leapFrom.x + (this.leapTo.x - this.leapFrom.x) * Math.min(1, k);
+      this.z = this.leapFrom.z + (this.leapTo.z - this.leapFrom.z) * Math.min(1, k);
+      this.y = Math.sin(Math.min(1, k) * Math.PI) * 0.42;
+      this.moving = true;
+      if (this.timer <= 0) {
+        this.y = 0;
+        ctx.audio.bossSlam(this.pos);
+        ctx.addCameraShake(0.28, 0.25);
+        ctx.fx.shockwave(this.pos, 0xff7a3a, cfg.leapRadius, 0.35);
+        if (Math.hypot(player.x - this.x, player.z - this.z) < cfg.leapRadius && ctx.nav.lineOfSight(this.x, this.z, player.x, player.z)) {
+          ctx.damagePlayer(cfg.leapDamage, this.pos, 'boss');
+        }
+        this.state = 'recover'; this.timer = 0.85; this.kind = null;
+      }
+      this._updateVisual(dt, ctx, false);
+      this._syncModel();
+      return;
+    }
+
+    if (this.state === 'recover') {
+      this.timer -= dt;
+      if (this.timer <= 0) { this.state = 'roam'; this.kind = null; }
+      this._updateVisual(dt, ctx, false);
+      this._syncModel();
+      return;
+    }
+
+    // ---- roam: охота и выбор атаки ----
+    const safe = player.inSafeZone;
+    // шаги/рык
+    if (this.moving) {
+      this.stepTimer -= dt;
+      if (this.stepTimer <= 0) { this.stepTimer = 0.52; ctx.audio.bossStep(this.pos); }
+    }
+    this.growlTimer -= dt;
+    if (this.growlTimer <= 0 && dist < 22) {
+      this.growlTimer = 4.5 + Math.random() * 3.5;
+      ctx.audio.bossGrowl(this.pos, this.stage >= 3 ? 0.85 : 1);
+    }
+
+    const canAttack = !safe && los;
+    if (canAttack) {
+      // выбор действия по стадии/фазе
+      if (dist < cfg.swipeRange && this.swipeCd <= 0) {
+        this._beginWindup('swipe', cfg.swipeWindup, ctx, player); return;
+      }
+      if (this.stage >= 2 && this.dashCd <= 0 && dist > 3.2 && dist < 13) {
+        if (!(this.stage >= 3 && this.phase === 2 && this.slamCd <= 0 && dist < 5.5)) {
+          this._beginWindup('dash', cfg.dashWindup, ctx, player); return;
+        }
+      }
+      if (this.stage >= 3 && this.phase >= 2 && this.slamCd <= 0 && dist < 5.6) {
+        this._beginWindup('slam', cfg.slamWindup, ctx, player); return;
+      }
+      if (this.stage >= 3 && this.phase >= 3 && this.leapCd <= 0 && dist >= 4.5 && dist < 11.5) {
+        this._beginWindup('leap', cfg.leapWindup, ctx, player); return;
+      }
+      if (this.stage >= 3 && this.phase >= 3 && this.summonCd <= 0) {
+        this.summonCd = (this.stage === 4 ? 11 : 13) * cdMul;
+        ctx.bossSummon(this);
+      }
+    }
+
+    // движение: по следу игрока или на отвлекающий шум (пока не раскрыт)
+    if (this.investigateTimer > 0) {
+      this.investigateTimer -= dt;
+      if (this.investigateTimer <= 0) { this.investigate = null; this.pathTimer = 0; }
+    }
+    let huntX = player.x, huntZ = player.z;
+    if (this.investigate && !this.revealed) { huntX = this.investigate.x; huntZ = this.investigate.z; }
+    if (this.investigate && !this.revealed && Math.hypot(huntX - this.x, huntZ - this.z) < 1.2) {
+      this.investigate = null; this.investigateTimer = 0; huntX = player.x; huntZ = player.z;
+    }
+    if (!safe) {
+      this.pathTimer -= dt;
+      if (this.pathTimer <= 0) {
+        this.pathTimer = 0.45;
+        this.path = ctx.nav.findPath(this.x, this.z, huntX, huntZ);
+      }
+      let tx = player.x, tz = player.z;
+      while (this.path.length) {
+        const wp = this.path[0];
+        if (Math.hypot(wp.x - this.x, wp.z - this.z) < 0.7) { this.path.shift(); continue; }
+        tx = wp.x; tz = wp.z; break;
+      }
+      const dx = tx - this.x, dz = tz - this.z;
+      const l = Math.hypot(dx, dz);
+      const stop = cfg.swipeRange - 0.7;
+      if (l > 0.05 && dist > stop) {
+        const sp = cfg.speed * rageMul * (this.revealed ? 1 : 0.85);
+        const step = Math.min(l, sp * dt);
+        const nx = this.x + (dx / l) * step, nz = this.z + (dz / l) * step;
+        const r = cfg.radius;
+        if (!ctx.nav.isWallAt(nx, this.z, r) && !ctx.isNearAltar(nx, this.z, 4.0)) this.x = nx;
+        if (!ctx.nav.isWallAt(this.x, nz, r) && !ctx.isNearAltar(this.x, nz, 4.0)) this.z = nz;
+        this.moving = true;
+        const targetYaw = Math.atan2(dx, dz);
+        this.yaw += angDiff(targetYaw, this.yaw) * Math.min(1, dt * 4.5);
+      }
+    } else {
+      // у алтаря зверь ждёт снаружи
+      const targetYaw = Math.atan2(player.x - this.x, player.z - this.z);
+      this.yaw += angDiff(targetYaw, this.yaw) * Math.min(1, dt * 3);
+    }
+
+    this._updateVisual(dt, ctx, false);
+    this._syncModel();
+  }
+
+  _beginWindup(kind, time, ctx, player) {
+    const cfg = this.cfg;
+    this.state = 'windup'; this.kind = kind; this.timer = time;
+    this.hitDone = false;
+    // цель для прыжка/рывка
+    if (kind === 'leap') {
+      let tx = player.x, tz = player.z;
+      const lim = cfg.leapSpeed * cfg.leapTime * 0.85;
+      const d = Math.hypot(tx - this.x, tz - this.z);
+      if (d > lim) { tx = this.x + (tx - this.x) / d * lim; tz = this.z + (tz - this.z) / d * lim; }
+      if (ctx.nav.isWallAt(tx, tz, 0.6) || ctx.isNearAltar(tx, tz, 4.5)) { tx = this.x; tz = this.z; }
+      this.leapFrom = { x: this.x, z: this.z };
+      this.leapTo = { x: tx, z: tz };
+    }
+    const snd = kind === 'dash' || kind === 'leap' ? 'roar' : kind === 'slam' ? 'growl' : 'growl';
+    if (snd === 'roar') ctx.audio.bossRoar(this.pos); else ctx.audio.bossGrowl(this.pos, 1.15);
+    if (ctx.settings.hints) {
+      if (kind === 'slam') ctx.fx.hintCircle(this.pos, cfg.slamRadius, time, 0xff3a22);
+      if (kind === 'leap') ctx.fx.hintCircle(this.leapTo, cfg.leapRadius, cfg.leapWindup + 0.5, 0xff7a3a);
+      if (kind === 'dash') {
+        const dx = player.x - this.x, dz = player.z - this.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const len = cfg.dashSpeed * cfg.dashTime;
+        ctx.fx.hintLine(this.pos, { x: this.x + dx / l * (l + len), z: this.z + dz / l * (l + len) }, 1.8, time + 0.5, 0xff3a22);
+      }
+    }
+  }
+
+  _executeWindup(ctx, player, dist) {
+    const cfg = this.cfg;
+    const kind = this.kind;
+    const rage = this.stage === 4 && this.phase >= 4;
+    const cdMul = rage ? cfg.rageCooldownMul : 1;
+    if (kind === 'swipe') {
+      this.swipeCd = cfg.swipeCooldown * cdMul;
+      const los = ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
+      const d = Math.hypot(player.x - this.x, player.z - this.z);
+      if (d < cfg.swipeRange + 0.9 && los) {
+        ctx.damagePlayer(cfg.swipeDamage, this.pos, 'boss');
+      }
+      ctx.audio.bossGrowl(this.pos, 1.3);
+      this.state = 'recover'; this.timer = 0.45; this.kind = null;
+    } else if (kind === 'dash') {
+      this.dashCd = cfg.dashCooldown * cdMul;
+      const dx = player.x - this.x, dz = player.z - this.z;
+      const l = Math.hypot(dx, dz) || 1;
+      this.dashDir = { x: dx / l, z: dz / l };
+      this.yaw = Math.atan2(this.dashDir.x, this.dashDir.z);
+      this.state = 'dash'; this.timer = cfg.dashTime; this.hitDone = false; this.stepTimer = 0.1;
+      ctx.audio.bossDash(this.pos);
+    } else if (kind === 'slam') {
+      this.slamCd = (this.stage === 4 ? 4.6 : 5.2) * cdMul;
+      ctx.audio.bossSlam(this.pos);
+      ctx.addCameraShake(0.4, 0.35);
+      ctx.fx.shockwave(this.pos, 0xff5a2e, cfg.slamRadius, 0.5);
+      ctx.fx.burst(new THREE.Vector3(this.x, 0.3, this.z), 0xd8b070, 14, 5, 0.6);
+      if (Math.hypot(player.x - this.x, player.z - this.z) < cfg.slamRadius && ctx.nav.lineOfSight(this.x, this.z, player.x, player.z)) {
+        ctx.damagePlayer(cfg.slamDamage, this.pos, 'boss');
+        ctx.addCameraShake(0.5, 0.4);
+      }
+      this.state = 'recover'; this.timer = 0.95; this.kind = null;
+    } else if (kind === 'leap') {
+      this.leapCd = (this.stage === 4 ? 5.5 : 6.5) * cdMul;
+      this.state = 'leap'; this.timer = cfg.leapTime;
+      ctx.audio.bossDash(this.pos);
+    }
+  }
+
+  _syncModel() {
+    this.model.position.set(this.x, this.y, this.z);
+    this.model.rotation.y = this.yaw;
+  }
+
+  _updateVisual(dt, ctx, telegraph) {
+    this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);
+    const ud = this.model.userData;
+    const gait = this.moving ? 0.55 : 0.05;
+    ud.legs[0].rotation.x = Math.sin(this.animT) * gait;
+    ud.legs[1].rotation.x = Math.sin(this.animT + Math.PI) * gait;
+    ud.legs[2].rotation.x = Math.sin(this.animT + 0.6) * gait;
+    ud.legs[3].rotation.x = Math.sin(this.animT + Math.PI + 0.6) * gait;
+    ud.tail.rotation.y = Math.sin(this.animT * 1.8) * 0.55;
+    ud.head.rotation.x = -0.42 + Math.sin(this.animT * 0.7) * 0.05;
+    // телеграф/вспышка: свечение глаз и шкуры
+    const glow = telegraph || this.hitFlash > 0;
+    if (glow) {
+      const c = this.hitFlash > 0 ? 0xff5533 : (this.kind === 'dash' || this.kind === 'leap' ? 0xff3300 : 0xbb2200);
+      for (const m of ud.hitMats) m.emissive.setHex(c);
+      ud.eyeMat.color.setHex(0xffaa44);
+    } else {
+      for (const m of ud.hitMats) m.emissive.setHex(this.stage === 4 && this.phase >= 4 ? 0x2a0805 : 0x000000);
+      ud.eyeMat.color.setHex(this.stage === 4 && this.phase >= 4 ? 0xff5533 : 0xff2211);
+    }
+    // наклон вперёд при рывке/прыжке/замахе
+    let lean = 0;
+    if (this.state === 'dash') lean = 0.22;
+    else if (this.state === 'windup') lean = this.kind === 'dash' || this.kind === 'leap' ? -0.16 : 0.12;
+    else if (this.state === 'leap') lean = 0.18;
+    this.model.rotation.x = lean;
+  }
+}

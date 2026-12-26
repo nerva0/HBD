@@ -1,0 +1,1416 @@
+// Ядро игры: состояния, зоны, взаимодействия, бой, сохранения, финалы.
+import * as THREE from '../../vendor/three/three.module.min.js';
+import {
+  APP_VERSION, CELL, EYE_H, PLAYER, PLAYER_RADIUS, WEAPON_BY_ID, NOISE, PALETTES,
+  ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
+  SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
+} from '../data/config.js';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js';
+import { makeZoneStreams, Rng } from '../core/rng.js';
+import {
+  loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
+  defaultArchive, clone, deploymentName,
+} from '../core/save.js';
+import { generateZone } from '../world/map.js';
+import { Nav } from '../world/nav.js';
+import { WorldView } from '../world/build.js';
+import { createWeaponModel } from '../world/models.js';
+import { Enemy } from '../entities/enemies.js';
+import { Boss } from '../entities/boss.js';
+import { FX } from './fx.js';
+
+const STEP = 1 / 60;
+const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export class Game {
+  constructor({ engine, input, audio, ui }) {
+    this.engine = engine;
+    this.input = input;
+    this.audio = audio;
+    this.ui = ui;
+    this.scene = engine.scene;
+    this.camera = engine.camera;
+    this.world = new WorldView(this.scene, engine.ambient);
+    this.fx = new FX(this.scene);
+    this.settings = loadSettings();
+    this.archive = loadArchive();
+    this.state = 'menu';
+    this.zone = null; this.zoneDef = null; this.zoneId = -1; this.nav = null;
+    this.enemies = []; this.boss = null; this.viewmodel = null;
+    this.player = { x: 0, z: 0, yaw: 0, pitch: 0, dodgeTimer: 0, dodgeCooldown: 0, dodgeDir: { x: 0, z: -1 }, attackCooldown: 0, swingTimer: 0, swingDur: 0.4, invulnTimer: 0, staminaDelay: 0, healCooldown: 0, throwCooldown: 0, headBob: 0, stepTimer: 0, shakeTime: 0, shakeIntensity: 0, hitFlash: 0 };
+    this.chainProgress = 0;
+    this.currentInteract = null;
+    this.altarId = null;
+    this.regenerating = false;
+    this.deaths = 0;
+    this.run = null; this.lastCheckpoint = null; this.hasSave = false;
+    this.animTime = 0; this.acc = 0; this.hudTimer = 0; this.minimapTimer = 0;
+    this.fps = 60; this.fpsFrames = 0; this.fpsAccum = 0;
+    this._stepCount = 0;
+    this.autoPause = true;
+    this.isTouch = false;
+    this._subTimeouts = [];
+    this._lastT = 0;
+    this._ctx = null;
+  }
+
+  boot() {
+    this.ui.attach(this);
+    this.audio.applySettings(this.settings);
+    this.engine.setQuality(this.settings.quality || 'medium');
+
+    // отладочные параметры URL
+    const qs = new URLSearchParams(location.search);
+    if (qs.has('test')) this.autoPause = false;
+    if (qs.has('debug')) document.body.classList.add('debug');
+
+    this.isTouch = (('ontouchstart' in window) || navigator.maxTouchPoints > 0) && window.matchMedia('(pointer: coarse)').matches;
+    window.__HBD__ = this;
+
+    // обработчики ввода
+    this.input.onAction = (code) => this.onKey(code);
+    this.input.onMouseDown = (button) => { if (this.state === 'playing' && button === 0) this.playerAttack(); };
+    this.input.onWheel = (dir) => { if (this.state === 'playing') this.switchWeapon(dir > 0 ? 1 : -1); };
+    this.input.onLockLost = () => { if (this.state === 'playing') this.pause(true); };
+    window.addEventListener('blur', () => { if (this.state === 'playing' && this.autoPause) this.pause(true); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'playing' && this.autoPause) this.pause(true); });
+
+    if (this.isTouch) {
+      document.getElementById('mobile-stub').classList.remove('hidden');
+      return;
+    }
+    document.body.dataset.state = 'menu';
+    this.refreshStartMenu();
+    this._lastT = performance.now();
+    const loop = (t) => {
+      requestAnimationFrame(loop);
+      let dt = (t - this._lastT) / 1000;
+      this._lastT = t;
+      if (dt > 0.1) dt = 0.1;
+      if (dt < 0) dt = 0;
+      try {
+        this.update(dt);
+      } catch (e) {
+        console.error('[HBD] update error', e);
+        this.ui.showFatalError('Ошибка игры: ' + (e && e.message ? e.message : e));
+        throw e;
+      }
+    };
+    requestAnimationFrame(loop);
+  }
+
+  isTestBuild() {
+    return deploymentName() !== 'main' || location.hostname === 'localhost' || location.protocol === 'file:';
+  }
+
+  refreshStartMenu() {
+    this.hasSave = !!loadRun();
+    this.ui.showStart({ hasSave: this.hasSave, version: APP_VERSION, isTest: this.isTestBuild(), musicOn: this.settings.musicEnabled });
+    document.body.dataset.state = 'menu';
+  }
+
+  // ===================== НАСТРОЙКИ И МУЗЫКА =====================
+  applySettings(patch) {
+    this.settings = { ...this.settings, ...patch };
+    if (typeof this.settings.sensitivity !== 'number') this.settings.sensitivity = 1;
+    this.settings.sensitivity = clamp(this.settings.sensitivity, 0.3, 2.5);
+    saveSettings(this.settings);
+    this.audio.applySettings(this.settings);
+    if (patch.quality) this.engine.setQuality(patch.quality);
+    if ('musicEnabled' in patch) this.ui.updateMusicLabel(this.settings.musicEnabled);
+  }
+
+  toggleMusic() {
+    this.audio.init();
+    const on = !this.settings.musicEnabled;
+    this.applySettings({ musicEnabled: on });
+    this.ui.updateMusicLabel(on);
+    this.ui.toast(on ? 'Музыка включена' : 'Музыка выключена', 1100);
+  }
+
+  resetAllProgress() {
+    clearAllProgress();
+    this.archive = defaultArchive();
+    saveArchive(this.archive);
+    this.run = null; this.lastCheckpoint = null; this.hasSave = false;
+    this.state = 'menu'; document.body.dataset.state = 'menu';
+    this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.ui.hideAllOverlays(); this.ui.setHudVisible(false);
+    this.refreshStartMenu();
+  }
+
+  // ===================== НОВАЯ ИГРА / ПРОДОЛЖЕНИЕ =====================
+  freshRun(seed) {
+    return {
+      seed: String(seed), zone: 0, time: 0,
+      hp: PLAYER.hp, maxHp: PLAYER.hp, stamina: PLAYER.stamina, staminaMax: PLAYER.stamina,
+      exhausted: false, timeSinceDamage: 99,
+      souls: 0, weapon: null, owned: [], ammo: 0, medkits: 1,
+      upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 },
+      altarsUsed: {},
+      flags: {
+        notes: [], secret: [], memory: [], pickups: [], chests: [], barriers: [], statues: [],
+        puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [],
+        screamer1: false, screamerFinal: false,
+      },
+      deadEnemies: [],
+      pos: { x: 0, z: 0 }, yaw: 0,
+    };
+  }
+
+  startOrContinue() {
+    this.audio.init();
+    if (loadRun()) this.continueGame(); else this.startNewGame();
+  }
+
+  startNewGame(seedArg) {
+    this.audio.init();
+    const urlSeed = new URLSearchParams(location.search).get('seed');
+    const seed = String(seedArg || urlSeed || Math.floor(Math.random() * 1e9));
+    this.run = this.freshRun(seed);
+    this.deaths = 0;
+    this.enterZone(0, {});
+    this.saveCheckpoint();
+    this.beginPlay();
+  }
+
+  continueGame() {
+    const saved = loadRun();
+    if (!saved) { this.startNewGame(); return; }
+    this.audio.init();
+    this.run = clone(saved);
+    this.deaths = 0;
+    const zoneId = this.run.zone;
+    this.enterZone(zoneId, { atPos: this.run.pos, yaw: this.run.yaw });
+    this.beginPlay();
+  }
+
+  beginPlay() {
+    this.state = 'playing';
+    document.body.dataset.state = 'playing';
+    this.ui.hideAllOverlays();
+    this.ui.setHudVisible(true);
+    this.input.enabled = true;
+    this.input.reset();
+    this.input.requestLock();
+    this.audio.setMode('calm');
+    this.acc = 0;
+    this.hudTimer = 0; this.minimapTimer = 0;
+    this.updateHudNow();
+  }
+
+  toMenu() {
+    this.state = 'menu';
+    document.body.dataset.state = 'menu';
+    this.input.enabled = false;
+    this.input.exitLock();
+    this.input.reset();
+    this.audio.setMode('calm');
+    this.ui.setHudVisible(false);
+    this.refreshStartMenu();
+    this.ui.hideAllOverlays();
+    document.getElementById('screen-start').classList.remove('hidden');
+  }
+
+  pause(fromLock = false) {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    document.body.dataset.state = 'paused';
+    this.input.enabled = false;
+    this.input.reset();
+    this.ui.setHudVisible(false);
+    if (!fromLock) this.input.exitLock();
+    this.ui.showPause();
+  }
+
+  resume() {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    document.body.dataset.state = 'playing';
+    this.ui.hideAllOverlays();
+    this.ui.setHudVisible(true);
+    this.input.enabled = true;
+    this.input.reset();
+    this.input.requestLock();
+  }
+
+  backToPauseFromSettings() {
+    this.ui.showPause();
+  }
+
+  // ===================== ЗОНЫ =====================
+  applyBarriersNav() {
+    const blocked = [];
+    for (const b of this.zone.content.barriers) {
+      if (!this.run.flags.barriers.includes(b.id)) blocked.push(`${b.cx},${b.cy}`);
+    }
+    this.nav.setBlocked(blocked);
+  }
+
+  enterZone(zoneId, opts = {}) {
+    const def = ZONE_BY_ID[zoneId];
+    if (!def) return;
+    this.zoneId = zoneId; this.zoneDef = def; this.run.zone = zoneId;
+    this.streams = makeZoneStreams(this.run.seed, zoneId);
+    this.zone = generateZone(def, this.streams);
+    this.nav = new Nav(this.zone);
+    this.applyBarriersNav();
+
+    // очистка старых сущностей
+    for (const e of this.enemies) e.dispose();
+    this.enemies = [];
+    if (this.boss) { this.boss.dispose(); this.boss = null; }
+    this.fx.clear();
+
+    this.world.buildZone(this.zone, def.palette);
+    this.world.applyRunVisuals(this.run);
+    this.fx.clear();
+
+    // игрок
+    const spawn = this.zone.content.spawn;
+    const pos = opts.atPos || { x: spawn.x, z: spawn.z };
+    const p = this.player;
+    p.x = pos.x; p.z = pos.z;
+    p.yaw = opts.yaw != null ? opts.yaw : (zoneId === 4 ? 0 : -Math.PI / 2);
+    p.pitch = 0;
+    p.dodgeTimer = 0; p.dodgeCooldown = 0; p.attackCooldown = 0; p.swingTimer = 0;
+    p.invulnTimer = 0; p.staminaDelay = 0; p.healCooldown = 0; p.throwCooldown = 0;
+    p.headBob = 0; p.stepTimer = 0; p.shakeTime = 0; p.shakeIntensity = 0; p.hitFlash = 0;
+    this.chainProgress = 0; this.currentInteract = null;
+
+    // оружие во viewmodel
+    this.equipWeapon(this.run.weapon || null, true);
+
+    // враги
+    for (const sp of this.zone.content.enemies) {
+      if (this.run.deadEnemies.includes(sp.id)) continue;
+      const e = new Enemy(sp, sp.type);
+      this.scene.add(e.model);
+      this.enemies.push(e);
+    }
+    // босс
+    if (def.bossStage > 0) {
+      this.boss = new Boss(def.bossStage);
+      this.boss.mount(this.scene);
+    }
+    const pal = PALETTES[def.palette];
+    const zl = ZONE_LIGHTS[def.palette] || ZONE_LIGHTS.crypts;
+    this.engine.playerLight.color.setHex(pal.lantern);
+    this.engine.playerLight.intensity = zl.lanternI;
+    this.engine.playerLight.distance = zl.lanternD;
+    this.zoneClass = def.palette === 'catacombs' ? 'cold' : def.palette === 'ruins' ? 'ruins' : '';
+    this.audio.setMode('calm');
+    this.audio.setListener(p.x, p.z, p.yaw);
+    this.ui.zoneCard(def.zoneTitle);
+    this.hudTimer = 0; this.minimapTimer = 0;
+    this.acc = 0;
+  }
+
+  saveCheckpoint() {
+    if (!this.run) return;
+    this.run.pos = { x: this.player.x, z: this.player.z };
+    this.run.yaw = this.player.yaw;
+    this.lastCheckpoint = clone(this.run);
+    saveRun(this.lastCheckpoint);
+    this.hasSave = true;
+  }
+
+  goToZone(nextZone) {
+    this.run.zone = nextZone;
+    this.run.pos = null;
+    this.enterZone(nextZone, {});
+    this.saveCheckpoint();
+    this.audio.zoneTransition();
+    this.audio.setMode('calm');
+    this.hudTimer = 0; this.minimapTimer = 0;
+  }
+
+  // ===================== ОРУЖИЕ =====================
+  equipWeapon(id, silent = false) {
+    this.run.weapon = id && WEAPON_BY_ID[id] ? id : null;
+    if (this.viewmodel) {
+      this.camera.remove(this.viewmodel);
+      disposeObject(this.viewmodel);
+      this.viewmodel = null;
+    }
+    if (this.run.weapon) {
+      const m = createWeaponModel(this.run.weapon, true);
+      m.scale.setScalar(0.95);
+      m.position.set(0.36, -0.4, -0.62);
+      m.rotation.set(0.2, -0.24, 0.14);
+      this.camera.add(m);
+      this.viewmodel = m;
+    }
+    if (!silent) this.audio.pickup(0);
+    this.hudTimer = 0;
+  }
+
+  switchWeapon(dir) {
+    const owned = WEAPON_SLOTS.filter((id) => this.run.owned.includes(id));
+    if (owned.length <= 1) return;
+    let idx = owned.indexOf(this.run.weapon);
+    idx = (idx + dir + owned.length) % owned.length;
+    this.equipWeapon(owned[idx]);
+    this.player.attackCooldown = Math.max(this.player.attackCooldown, 0.2);
+  }
+
+  selectSlot(slot) {
+    const id = WEAPON_SLOTS[slot - 1];
+    if (!id || !this.run.owned.includes(id) || this.run.weapon === id) return;
+    this.equipWeapon(id);
+    this.player.attackCooldown = Math.max(this.player.attackCooldown, 0.2);
+  }
+
+  damageMul() { return 1 + (this.run.upgrades.damage ? 0.2 : 0); }
+  medkitCap() { return 2 + (this.run.upgrades.medkit ? 1 : 0); }
+  hasAllMain() { return MAIN_NOTE_IDS.every((id) => this.run.flags.notes.includes(id)); }
+  knowsRelease() { return MEMORY_IDS.every((id) => this.run.flags.memory.includes(id)) && SECRET_NOTE_IDS.every((id) => this.run.flags.secret.includes(id)); }
+  mainCount() { return MAIN_NOTE_IDS.filter((id) => this.run.flags.notes.includes(id)).length; }
+
+  // ===================== ВВОД =====================
+  onKey(code) {
+    if (this.state === 'playing') {
+      if (code === 'Escape') { this.pause(false); return; }
+      if (code === 'KeyJ') { this.openJournal(); return; }
+      if (code === 'KeyE') { this.tryInteract(); return; }
+      if (code === 'KeyM') { this.toggleMusic(); return; }
+      if (code === 'KeyF') { this.useMedkit(); return; }
+      if (code === 'KeyQ') { this.throwStone(); return; }
+      if (code === 'Space') { this.performDodge(); return; }
+      if (code.startsWith('Digit')) { const n = Number(code.slice(5)); if (n >= 1 && n <= 5) this.selectSlot(n); return; }
+    } else if (this.state === 'journal') {
+      if (code === 'Escape' || code === 'KeyJ') this.closeJournal();
+    } else if (this.state === 'altar') {
+      if (code === 'Escape') this.closeAltar();
+    } else if (this.state === 'narration') {
+      if (code === 'Escape' || code === 'Enter' || code === 'Space') this.closeNarration();
+    } else if (this.state === 'paused') {
+      if (code === 'Escape') {
+        const st = document.getElementById('screen-settings');
+        if (st && !st.classList.contains('hidden')) this.ui.closeSettings(this);
+        else this.resume();
+      }
+    }
+  }
+
+  // ===================== ВЗАИМОДЕЙСТВИЯ =====================
+  playerInSafeZone() {
+    if (!this.zone) return false;
+    return this.isNearAltar(this.player.x, this.player.z, 0);
+  }
+  isNearAltar(x, z, extra = 0) {
+    if (!this.zone) return false;
+    for (const a of this.zone.content.altars) {
+      if (Math.hypot(a.x - x, a.z - z) < ALTAR_SAFE_RADIUS + extra) return true;
+    }
+    return false;
+  }
+  isInTorchLight(x, z) {
+    if (!this.zone) return false;
+    for (const t of this.zone.content.torches) {
+      if (Math.hypot(t.x - x, t.z - z) < 3.6) return true;
+    }
+    return false;
+  }
+
+  findInteract() {
+    const p = this.player, run = this.run, zone = this.zone;
+    if (!zone) return null;
+    const cands = [];
+    const add = (type, obj, d, label, limit = 2.4) => { if (d <= limit && label) cands.push({ type, obj, d, label }); };
+
+    for (const pk of zone.content.pickups) {
+      if (run.flags.pickups.includes(pk.id)) continue;
+      const d = Math.hypot(pk.x - p.x, pk.z - p.z);
+      let label = null;
+      if (pk.kind === 'weapon') label = `[ E ] Взять оружие: ${WEAPON_BY_ID[pk.ref].name}`;
+      else if (pk.kind === 'memory') label = `[ E ] Обрывок памяти: ${MEMORY[pk.ref].title}`;
+      else if (pk.kind === 'secret') label = `[ E ] Секретный документ: ${NOTES[pk.ref].title}`;
+      else label = `[ E ] Прочесть записку: ${NOTES[pk.ref].title}`;
+      add('pickup', pk, d, label, 2.3);
+    }
+    for (const ch of zone.content.chests) {
+      if (run.flags.chests.includes(ch.id)) continue;
+      add('chest', ch, Math.hypot(ch.x - p.x, ch.z - p.z), '[ E ] Открыть сундук', 2.3);
+    }
+    for (const a of zone.content.altars) {
+      add('altar', a, Math.hypot(a.x - p.x, a.z - p.z), '[ E ] Алтарь душ', 2.9);
+    }
+    if (this.zoneId === 3 && zone.content.cache) {
+      for (const s of zone.content.statues || []) {
+        if (run.flags.statues.includes(s.spirit)) continue;
+        add('statue', s, Math.hypot(s.x - p.x, s.z - p.z), `[ E ] Активировать статую: ${s.name} (${s.attr})`, 2.6);
+      }
+    }
+    if (zone.content.cache) {
+      const c = zone.content.cache;
+      if (!run.flags.cacheOpened) {
+        const d = Math.hypot(c.x - p.x, c.z - p.z);
+        if (d <= 2.6) {
+          if (run.flags.puzzleSolved) add('cache', c, d, '[ E ] Открыть Тайник короля', 2.6);
+          else cands.push({ type: 'info', d, label: 'Тайник запечатан. Четыре души должны вспомнить порядок.' });
+        }
+      }
+    }
+    if (zone.content.exit) {
+      const ex = zone.content.exit;
+      add('exit', ex, Math.hypot(ex.x - p.x, ex.z - p.z), `[ E ] ${ex.label}`, 2.6);
+    }
+    for (const b of zone.content.barriers) {
+      if (run.flags.barriers.includes(b.id)) continue;
+      const d = Math.hypot(b.x - p.x, b.z - p.z);
+      if (b.type === 'chain' && d <= 2.7) {
+        if (!run.owned.includes('file')) cands.push({ type: 'info', d, label: 'Ржавая цепь. Нужен напильник.' });
+        else if (run.weapon !== 'file') cands.push({ type: 'info', d, label: 'Ржавая цепь. Возьми напильник [1] и удерживай [ E ].' });
+        else cands.push({ type: 'chainHold', obj: b, d, label: `Удерживай [ E ] — перепилить цепь · ${Math.round(Math.min(1, this.chainProgress / 1.2) * 100)}%` });
+      } else if (b.type === 'cracked' && d <= 2.8) {
+        cands.push({ type: 'info', d: d + 0.4, label: 'Треснувшая стена. Ломается молотом.' });
+      } else if (b.type === 'seal' && d <= 2.9) {
+        add('sealGate', b, d, '[ E ] Прикоснуться к печати', 2.9);
+      }
+    }
+    // финальная печать
+    if (this.boss && this.boss.stage === 4 && this.boss.active && this.boss.isSealExposed()) {
+      const sealProp = zone.content.props.find((pr) => pr.type === 'seal');
+      if (sealProp) {
+        const d = Math.hypot(sealProp.x - p.x, sealProp.z - p.z);
+        if (d <= 3.6) {
+          add('finalSeal', sealProp, d, this.knowsRelease() ? '[ E ] Разорвать печать' : '[ E ] Прикоснуться к печати', 3.6);
+        }
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => a.d - b.d);
+    return cands[0];
+  }
+
+  updateInteraction(dt) {
+    const cur = this.findInteract();
+    this.currentInteract = cur;
+    // перепиливание цепи
+    const hold = cur && cur.type === 'chainHold' ? cur : null;
+    if (hold && this.input.isDown('KeyE')) {
+      this.chainProgress += dt;
+      if (!this._cutSfx || this.animTime - this._cutSfx > 0.16) {
+        this._cutSfx = this.animTime;
+        this.audio.cut(0);
+      }
+      if (this.chainProgress >= 1.2) {
+        this.removeBarrierById(hold.obj.id, 'Цепь перепилена.');
+        this.chainProgress = 0;
+        this.currentInteract = null;
+        this.ui.setPrompt(null);
+        return;
+      }
+    } else if (this.chainProgress > 0) {
+      this.chainProgress = Math.max(0, this.chainProgress - dt * 1.6);
+    }
+    if (cur) {
+      const label = cur.label;
+      this.ui.setPrompt(label.includes('[ E ]') ? label.replace('[ E ]', '<b>[ E ]</b>') : label);
+    } else {
+      this.ui.setPrompt(null);
+    }
+  }
+
+  removeBarrierById(id, toastText) {
+    if (this.run.flags.barriers.includes(id)) return;
+    this.run.flags.barriers.push(id);
+    this.applyBarriersNav();
+    this.world.removeBarrier(id);
+    const b = this.zone.content.barriers.find((x) => x.id === id);
+    if (b) {
+      this.fx.burst(new THREE.Vector3(b.x, 1.4, b.z), 0xd8c8a0, 12, 4.2, 0.5);
+    }
+    if (toastText) this.ui.toast(toastText, 1800);
+    this.hudTimer = 0;
+  }
+
+  tryInteract() {
+    const cur = this.currentInteract || this.findInteract();
+    if (!cur) return;
+    const run = this.run;
+    switch (cur.type) {
+      case 'pickup': {
+        const pk = cur.obj;
+        if (run.flags.pickups.includes(pk.id)) return;
+        if (pk.kind === 'weapon') {
+          const w = WEAPON_BY_ID[pk.ref];
+          run.flags.pickups.push(pk.id);
+          this.world.setPickupVisible(pk.id, false);
+          if (!run.owned.includes(pk.ref)) run.owned.push(pk.ref);
+          if (pk.ref === 'gun') run.ammo = (run.ammo || 0) + 6;
+          this.equipWeapon(pk.ref, true);
+          this.audio.pickup(0);
+          this.ui.toast(`Получено оружие: ${w.name}`, 2200);
+          this.saveCheckpoint();
+        } else if (pk.kind === 'memory') {
+          const mem = MEMORY[pk.ref];
+          run.flags.pickups.push(pk.id);
+          run.flags.memory.push(pk.ref);
+          this.archive.memory[pk.ref] = true;
+          saveArchive(this.archive);
+          this.world.setPickupVisible(pk.id, false);
+          this.audio.memory();
+          this.saveCheckpoint();
+          this.openNarration(mem.title, mem.text);
+        } else if (pk.kind === 'secret') {
+          const nt = NOTES[pk.ref];
+          run.flags.pickups.push(pk.id);
+          run.flags.secret.push(pk.ref);
+          this.archive.secret[pk.ref] = true;
+          saveArchive(this.archive);
+          this.world.setPickupVisible(pk.id, false);
+          this.audio.note(0);
+          this.ui.toast(`Секретный документ: ${nt.title}`, 2400);
+          this.saveCheckpoint();
+        } else {
+          const nt = NOTES[pk.ref];
+          run.flags.pickups.push(pk.id);
+          run.flags.notes.push(pk.ref);
+          this.archive.notes[pk.ref] = true;
+          saveArchive(this.archive);
+          this.world.setPickupVisible(pk.id, false);
+          this.audio.note(0);
+          this.ui.toast(`Записка: ${nt.title}`, 2300);
+          if (nt.cat === 'main') this.saveCheckpoint();
+        }
+        this.hudTimer = 0;
+        break;
+      }
+      case 'chest': {
+        const ch = cur.obj;
+        if (run.flags.chests.includes(ch.id)) return;
+        run.flags.chests.push(ch.id);
+        this.world.setChestOpen(ch.id, true);
+        const loot = ch.loot;
+        run.souls += loot.souls;
+        let msg = `+${loot.souls} душ`;
+        if (loot.item === 'medkit') {
+          if (run.medkits < this.medkitCap()) { run.medkits++; msg += ' · аптечка'; }
+          else { run.souls += 10; msg += ' · +10 душ (аптечка не помещается)'; }
+        } else if (loot.item === 'ammo') {
+          run.ammo = Math.min(60, (run.ammo || 0) + loot.amount);
+          msg += ` · патроны ×${loot.amount}`;
+        }
+        this.audio.chest(0);
+        this.fx.burst(new THREE.Vector3(ch.x, 0.9, ch.z), 0xffd27a, 9, 3.4, 0.55);
+        this.ui.toast(msg, 2000);
+        this.hudTimer = 0;
+        break;
+      }
+      case 'altar':
+        this.openAltar(cur.obj.id);
+        break;
+      case 'statue':
+        this.handleStatue(cur.obj);
+        break;
+      case 'cache': {
+        if (!run.flags.puzzleSolved || run.flags.cacheOpened) return;
+        run.flags.cacheOpened = true;
+        this.world.setCacheState('opened');
+        this.archive.memory.mem_crown = true;
+        this.archive.secret.s2 = true;
+        saveArchive(this.archive);
+        if (!run.flags.memory.includes('mem_crown')) run.flags.memory.push('mem_crown');
+        if (!run.flags.secret.includes('s2')) run.flags.secret.push('s2');
+        this.audio.memory();
+        this.saveCheckpoint();
+        this.openNarration(MEMORY.mem_crown.title, `${MEMORY.mem_crown.text}\n\nВ тайнике также лежал свиток «${NOTES.s2.title}» — он добавлен в журнал.`);
+        break;
+      }
+      case 'exit': {
+        const ex = cur.obj;
+        this.goToZone(ex.toZone);
+        break;
+      }
+      case 'sealGate': {
+        if (this.hasAllMain()) {
+          run.flags.sealOpened = true;
+          this.removeBarrierById(cur.obj.id, null);
+          this.audio.seal(0);
+          this.ui.toast('Печать поддаётся. Ты помнишь, кто ты.', 2800);
+          this.saveCheckpoint();
+        } else {
+          const have = this.mainCount();
+          this.audio.empty();
+          this.ui.toast(`Печать не поддаётся: не хватает памяти (${have}/${MAIN_NOTE_IDS.length}).`, 2600);
+        }
+        break;
+      }
+      case 'finalSeal': {
+        if (this.knowsRelease()) {
+          this.audio.seal(0);
+          this.endGame('free');
+        } else {
+          this.audio.empty();
+          this.ui.toast(MEMORY_LOCKED_LINE, 2800);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  handleStatue(statue) {
+    const run = this.run;
+    const spirit = statue.spirit;
+    if (run.flags.statues.includes(spirit)) return;
+    const expected = STATUE_ORDER[run.flags.statues.length];
+    if (spirit !== expected) {
+      run.flags.statues = [];
+      for (const s of this.zone.content.statues) this.world.setStatueActive(s.id, false);
+      this.audio.block(0);
+      this.ui.toast('Статуи замирают. Порядок неверный.', 2000);
+      return;
+    }
+    run.flags.statues.push(spirit);
+    this.world.setStatueActive(statue.id, true);
+    this.audio.pickup(0);
+    this.ui.toast(`Статуя отзывается: ${statue.name} — ${statue.attr}.`, 1700);
+    if (run.flags.statues.length >= STATUE_ORDER.length && !run.flags.puzzleSolved) {
+      run.flags.puzzleSolved = true;
+      this.world.setCacheState('unlocked');
+      this.audio.seal(0);
+      this.ui.toast('Тайник короля открыт.', 2600);
+      this.saveCheckpoint();
+    }
+  }
+
+  // ===================== ЖУРНАЛ / АЛТАРЬ / ВОСПОМИНАНИЕ =====================
+  openJournal() {
+    if (this.state !== 'playing') return;
+    this.state = 'journal'; document.body.dataset.state = 'journal';
+    this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.ui.setHudVisible(false);
+    this.ui.showJournal(this.archive, this.run);
+  }
+  closeJournal() {
+    if (this.state !== 'journal') return;
+    this.ui.hideJournal();
+    this.state = 'playing'; document.body.dataset.state = 'playing';
+    this.ui.setHudVisible(true);
+    this.input.enabled = true; this.input.reset(); this.input.requestLock();
+    this.hudTimer = 0;
+  }
+
+  openAltar(id) {
+    this.altarId = id;
+    this.state = 'altar'; document.body.dataset.state = 'altar';
+    this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.ui.setHudVisible(false);
+    this.audio.altar();
+    this.refreshAltarUI();
+  }
+  refreshAltarUI() {
+    const run = this.run;
+    const stockUsed = run.altarsUsed[this.altarId] || 0;
+    const a = this.zone.content.altars.find((x) => x.id === this.altarId);
+    this.ui.showAltar({
+      title: a ? a.name.toUpperCase() : 'АЛТАРЬ ДУШ',
+      souls: run.souls, stockUsed, total: run.upgrades.total,
+      upgrades: ALTAR_UPGRADES.map((up) => ({ id: up.id, name: up.name, desc: up.desc, cost: up.cost, owned: !!run.upgrades[up.id] })),
+    });
+  }
+  buyUpgrade(id) {
+    const up = ALTAR_UPGRADES.find((u) => u.id === id);
+    if (!up) return;
+    const run = this.run;
+    const stockUsed = run.altarsUsed[this.altarId] || 0;
+    if (run.upgrades[id]) return;
+    if (stockUsed >= ALTAR_STOCK || run.upgrades.total >= ALTAR_MAX_PURCHASES || run.souls < up.cost) return;
+    run.souls -= up.cost;
+    run.upgrades[id] = true;
+    run.upgrades.total += 1;
+    run.altarsUsed[this.altarId] = stockUsed + 1;
+    if (id === 'hp') { run.maxHp += 25; run.hp = Math.min(run.maxHp, run.hp + 25); }
+    else if (id === 'stamina') { run.staminaMax += 20; run.stamina = Math.min(run.staminaMax, run.stamina + 20); }
+    else if (id === 'medkit') { run.medkits = Math.min(this.medkitCap(), run.medkits + 1); }
+    this.audio.altar();
+    this.ui.toast(`Куплено: ${up.name}`, 1700);
+    this.saveCheckpoint();
+    this.refreshAltarUI();
+    this.hudTimer = 0;
+  }
+  closeAltar() {
+    if (this.state !== 'altar') return;
+    this.ui.hideAltar();
+    this.state = 'playing'; document.body.dataset.state = 'playing';
+    this.ui.setHudVisible(true);
+    this.input.enabled = true; this.input.reset(); this.input.requestLock();
+    this.hudTimer = 0;
+  }
+
+  openNarration(title, text) {
+    this.state = 'narration'; document.body.dataset.state = 'narration';
+    this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.ui.setHudVisible(false);
+    this.ui.showNarration(title, text);
+  }
+  closeNarration() {
+    if (this.state !== 'narration') return;
+    this.ui.hideNarration();
+    this.state = 'playing'; document.body.dataset.state = 'playing';
+    this.ui.setHudVisible(true);
+    this.input.enabled = true; this.input.reset(); this.input.requestLock();
+    this.hudTimer = 0;
+  }
+
+  // ===================== ДЕЙСТВИЯ ИГРОКА =====================
+  performDodge() {
+    const p = this.player, run = this.run;
+    if (p.dodgeCooldown > 0 || run.exhausted || run.stamina < PLAYER.dodgeCost) return;
+    run.stamina = Math.max(0, run.stamina - PLAYER.dodgeCost);
+    if (run.stamina <= 0) run.exhausted = true;
+    p.staminaDelay = 0.6;
+    p.dodgeTimer = PLAYER.dodgeTime;
+    p.dodgeCooldown = PLAYER.dodgeCooldown;
+    const keys = this.input.keys;
+    const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
+    let dx = 0, dz = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) { dx += fx; dz += fz; }
+    if (keys.has('KeyS') || keys.has('ArrowDown')) { dx -= fx; dz -= fz; }
+    if (keys.has('KeyD') || keys.has('ArrowRight')) { dx += rx; dz += rz; }
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) { dx -= rx; dz -= rz; }
+    if (!dx && !dz) { dx = fx; dz = fz; }
+    const l = Math.hypot(dx, dz) || 1;
+    p.dodgeDir = { x: dx / l, z: dz / l };
+    this.audio.dodge();
+    this.emitNoise(p.x, p.z, NOISE.dodge, 'dodge');
+    this.hudTimer = 0;
+  }
+
+  useMedkit() {
+    const p = this.player, run = this.run;
+    if (p.healCooldown > 0) return;
+    if (run.medkits <= 0) { this.ui.toast('Нет аптечек.', 1100); return; }
+    if (run.hp >= run.maxHp) { this.ui.toast('Здоровье в порядке.', 1100); return; }
+    run.medkits -= 1;
+    run.hp = Math.min(run.maxHp, run.hp + PLAYER.medkitHeal);
+    p.healCooldown = PLAYER.medkitTime;
+    this.audio.heal();
+    this.ui.toast(`+${PLAYER.medkitHeal} HP`, 1200);
+    this.hudTimer = 0;
+  }
+
+  throwStone() {
+    const p = this.player;
+    if (p.throwCooldown > 0) return;
+    p.throwCooldown = PLAYER.throwCooldown;
+    const dx = -Math.sin(p.yaw), dz = -Math.cos(p.yaw);
+    const start = new THREE.Vector3(p.x + dx * 0.5, EYE_H - 0.15, p.z + dz * 0.5);
+    let lx = p.x + dx, lz = p.z + dz;
+    for (let t = 1; t <= PLAYER.throwRange; t += 0.5) {
+      const x = p.x + dx * t, z = p.z + dz * t;
+      if (this.nav.isWallAt(x, z, 0.2)) break;
+      lx = x; lz = z;
+    }
+    const land = new THREE.Vector3(lx, 0.28, lz);
+    this.audio.throwStone();
+    this.fx.throwRock(start, land, 0.55, (x, z) => {
+      this.audio.stoneLand(0, 0.8);
+      this.fx.burst(new THREE.Vector3(x, 0.3, z), 0xbfb49a, 6, 2.4, 0.4);
+      this.emitNoise(x, z, NOISE.throwLand, 'throw');
+    });
+  }
+
+  playerAttack() {
+    if (this.state !== 'playing') return;
+    const p = this.player, run = this.run;
+    if (this.playerInSafeZone()) { this.ui.toast('У алтаря оружие не поднимается.', 1200); return; }
+    if (!run.weapon) { this.ui.toast('Нет оружия.', 1000); return; }
+    if (p.attackCooldown > 0) return;
+    const w = WEAPON_BY_ID[run.weapon];
+    const dmg = w.damage * this.damageMul();
+    const px = p.x, pz = p.z;
+    const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+
+    if (w.kind === 'ranged') {
+      if ((run.ammo || 0) <= 0) { this.audio.empty(); this.ui.toast('Патронов нет.', 1100); p.attackCooldown = 0.3; return; }
+      run.ammo -= 1;
+      p.attackCooldown = w.cooldown;
+      p.swingTimer = 0.22; p.swingDur = 0.22;
+      this.audio.gunshot(0);
+      this.addCameraShake(0.24, 0.16);
+      this.emitNoise(px, pz, NOISE.gun, 'gun');
+      const muzzle = new THREE.Vector3(px + fx * 1.0, EYE_H - 0.18, pz + fz * 1.0);
+      this.fx.burst(muzzle, 0xffd27a, 5, 4.5, 0.18);
+      // хитскан: ближайшая цель в узком конусе
+      let best = null;
+      const cosArc = Math.cos((w.arc * Math.PI / 180) / 2);
+      for (const e of [...this.enemies]) {
+        if (!e.alive) continue;
+        const dx = e.x - px, dz = e.z - pz; const dist = Math.hypot(dx, dz);
+        if (dist > w.range + e.cfg.radius) continue;
+        const dot = dist < 0.6 ? 1 : (dx * fx + dz * fz) / dist;
+        if (dot < cosArc) continue;
+        if (!this.nav.lineOfSight(px, pz, e.x, e.z)) continue;
+        if (!best || dist < best.dist) best = { kind: 'enemy', obj: e, dist };
+      }
+      if (this.boss && this.boss.active && this.boss.state !== 'retreat' && this.boss.state !== 'dying') {
+        const dx = this.boss.x - px, dz = this.boss.z - pz; const dist = Math.hypot(dx, dz);
+        if (dist <= w.range + 1.0) {
+          const dot = dist < 0.8 ? 1 : (dx * fx + dz * fz) / dist;
+          if (dot >= cosArc && this.nav.lineOfSight(px, pz, this.boss.x, this.boss.z)) {
+            if (!best || dist < best.dist) best = { kind: 'boss', obj: this.boss, dist };
+          }
+        }
+      }
+      if (best) this._hitTarget(best, dmg, w);
+      this.hudTimer = 0;
+      return;
+    }
+
+    // ближний бой
+    if (run.exhausted || run.stamina < w.stamina) { this.ui.toast('Не хватает выносливости.', 900); return; }
+    run.stamina = Math.max(0, run.stamina - w.stamina);
+    p.staminaDelay = 0.6;
+    if (run.stamina <= 0) run.exhausted = true;
+    p.attackCooldown = w.cooldown;
+    p.swingTimer = Math.min(w.cooldown, 0.5); p.swingDur = Math.min(w.cooldown, 0.5);
+    this.audio.swing(w.id, 0);
+    this.emitNoise(px, pz, w.noise, 'swing');
+
+    const halfAngle = (w.arc * Math.PI / 180) / 2;
+    let hitAny = false;
+    for (const e of [...this.enemies]) {
+      if (!e.alive) continue;
+      const dx = e.x - px, dz = e.z - pz; const dist = Math.hypot(dx, dz);
+      if (dist > w.range + e.cfg.radius) continue;
+      const dot = dist < 0.6 ? 1 : (dx * fx + dz * fz) / dist;
+      if (dot < Math.cos(halfAngle + (dist < 1.2 ? 0.7 : 0))) continue;
+      if (!this.nav.lineOfSight(px, pz, e.x, e.z)) continue;
+      const res = e.takeDamage(dmg, w.id, this._enemyCtx());
+      if (res.dealt > 0) {
+        hitAny = true;
+        this.audio.hit(w.id === 'hammer', 0);
+        if (w.bleed && !res.blocked && e.alive) { e.bleed = w.bleed; e.bleedTimer = w.bleedTime; }
+        if (w.stun && res.dealt > 0) e.stagger = Math.max(e.stagger, e.type === 'guard' ? 1.5 : w.stun);
+        this.addCameraShake(0.12, 0.12);
+      }
+    }
+    if (this.boss && this.boss.active && this.boss.state !== 'retreat' && this.boss.state !== 'dying') {
+      const dx = this.boss.x - px, dz = this.boss.z - pz; const dist = Math.hypot(dx, dz);
+      if (dist <= w.range + 0.85) {
+        const dot = dist < 0.8 ? 1 : (dx * fx + dz * fz) / dist;
+        if (dot >= Math.cos(Math.min(Math.PI, halfAngle + 0.35)) && this.nav.lineOfSight(px, pz, this.boss.x, this.boss.z)) {
+          const res = this.boss.takeDamage(dmg, w.id, this._bossCtx());
+          if (res.dealt > 0) {
+            hitAny = true;
+            this.audio.hit(w.id === 'hammer', 0);
+            this.addCameraShake(0.14, 0.14);
+          }
+        }
+      }
+    }
+    // треснувшие преграды
+    if (w.breaksCracked) {
+      for (const b of this.zone.content.barriers) {
+        if (b.type !== 'cracked' || run.flags.barriers.includes(b.id)) continue;
+        const dx = b.x - px, dz = b.z - pz; const dist = Math.hypot(dx, dz);
+        if (dist > w.range + 1.9) continue;
+        const dot = dist < 0.8 ? 1 : (dx * fx + dz * fz) / dist;
+        if (dot < 0.3) continue;
+        this.audio.breakWall(0);
+        this.removeBarrierById(b.id, 'Преграда разрушена.');
+        hitAny = true;
+      }
+    }
+    if (hitAny) this.addCameraShake(0.14, 0.14);
+    this.hudTimer = 0;
+  }
+
+  _enemyCtx() {
+    const p = this.player;
+    return {
+      nav: this.nav, player: { x: p.x, z: p.z, inSafeZone: this.playerInSafeZone() },
+      audio: this.audio, fx: this.fx, rng: this.streams ? this.streams.ai : null,
+      damagePlayer: (a, s, t) => this.damagePlayer(a, s, t),
+      isInTorchLight: (x, z) => this.isInTorchLight(x, z),
+      onEnemyDied: (e) => this.onEnemyDied(e),
+      now: this.animTime, run: this.run,
+    };
+  }
+
+  _bossCtx() {
+    const p = this.player;
+    return {
+      nav: this.nav, player: { x: p.x, z: p.z, inSafeZone: this.playerInSafeZone() },
+      audio: this.audio, fx: this.fx, rng: this.streams || { spawns: new Rng(1), ai: new Rng(1) },
+      settings: this.settings, state: this.state, run: this.run, zone: this.zone,
+      damagePlayer: (a, s, t) => this.damagePlayer(a, s, t),
+      isNearAltar: (x, z, e) => this.isNearAltar(x, z, e),
+      addCameraShake: (i, d) => this.addCameraShake(i, d),
+      revealBoss: (b) => this.revealBoss(b),
+      screamer: (k) => this.screamer(k),
+      onBossRetreat: (b) => this.onBossRetreat(b),
+      onBossRepelled: (s, r) => this.onBossRepelled(s, r),
+      onBossPhase: (b, ph) => this.onBossPhase(b, ph),
+      onBossDyingDone: () => this.onBossDyingDone(),
+      bossSummon: (b) => this.bossSummon(b),
+    };
+  }
+
+  _hitTarget(best, dmg, w) {
+    if (best.kind === 'enemy') {
+      const e = best.obj;
+      const res = e.takeDamage(dmg, w.id, this._enemyCtx());
+      if (res.dealt > 0) {
+        this.audio.hit(false, 0);
+        if (w.bleed && !res.blocked && e.alive) { e.bleed = w.bleed; e.bleedTimer = w.bleedTime; }
+      }
+    } else {
+      const res = best.obj.takeDamage(dmg, w.id, this._bossCtx());
+      if (res.dealt > 0) this.audio.hit(false, 0);
+    }
+  }
+
+  emitNoise(x, z, radius, type) {
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.x - x, e.z - z) <= radius) e.hearNoise(x, z);
+    }
+    if (this.boss && this.boss.active && (type === 'throw' || type === 'gun' || type === 'swing')) {
+      const d = Math.hypot(this.boss.x - x, this.boss.z - z);
+      if (type === 'throw' && d <= radius + 4) this.boss.hearDistraction(x, z);
+    }
+  }
+
+  addCameraShake(intensity, duration) {
+    const p = this.player;
+    p.shakeIntensity = Math.max(p.shakeIntensity, intensity);
+    p.shakeTime = Math.max(p.shakeTime, duration);
+  }
+
+  damagePlayer(amount, sourcePos, sourceType) {
+    if (this.state !== 'playing') return false;
+    const p = this.player, run = this.run;
+    if (p.dodgeTimer > 0 || p.invulnTimer > 0) return false;
+    if (this.playerInSafeZone()) return false;
+    run.hp = Math.max(0, run.hp - amount);
+    p.invulnTimer = PLAYER.invulnAfterHit;
+    run.timeSinceDamage = 0;
+    this.regenerating = false;
+    p.hitFlash = 0.25;
+    this.addCameraShake(0.26, 0.22);
+    this.audio.hurt();
+    if (this.settings.flashes) this.ui.damageFlash(0.9);
+    this.hudTimer = 0;
+    if (run.hp <= 0) this.die();
+    return true;
+  }
+
+  onEnemyDied(enemy) {
+    const idx = this.enemies.indexOf(enemy);
+    if (idx >= 0) this.enemies.splice(idx, 1);
+    if (!this.run.deadEnemies.includes(enemy.id)) this.run.deadEnemies.push(enemy.id);
+    this.run.souls += enemy.cfg.souls;
+    this.fx.burst(new THREE.Vector3(enemy.x, 0.9, enemy.z), 0xa47bff, 9, 3.2, 0.55);
+    enemy.dispose();
+    this.hudTimer = 0;
+  }
+
+  bossSummon(boss) {
+    const type = boss.stage === 4 ? 'hound' : 'shadow';
+    const aliveAdds = this.enemies.filter((e) => e.id.startsWith('summon_')).length;
+    if (aliveAdds >= 2) return;
+    const bcx = Math.floor(boss.x / CELL), bcz = Math.floor(boss.z / CELL);
+    const spots = [];
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const cx = bcx + dx, cz = bcz + dy;
+        if (this.nav.isBlockedCell(cx, cz)) continue;
+        const x = cx * CELL + 1.5, z = cz * CELL + 1.5;
+        const d = Math.hypot(x - boss.x, z - boss.z);
+        if (d < 1.4 || d > 6) continue;
+        if (this.isNearAltar(x, z, 0.8)) continue;
+        spots.push({ x, z, cx, cz });
+      }
+    }
+    const sh = this.streams.ai.shuffle(spots);
+    let n = 0;
+    for (const sp of sh) {
+      if (aliveAdds + n >= 2) break;
+      const id = `summon_${this.animTime.toFixed(2)}_${n}_${Math.floor(Math.random() * 99999)}`;
+      const e = new Enemy({ id, x: sp.x, z: sp.z }, type);
+      this.scene.add(e.model);
+      this.enemies.push(e);
+      this.fx.burst(new THREE.Vector3(sp.x, 0.7, sp.z), 0x7a4bd6, 8, 3, 0.5);
+      this.audio.enemyAlert(type, { x: sp.x, z: sp.z });
+      n++;
+    }
+    this.hudTimer = 0;
+  }
+
+  revealBoss(boss) {
+    if (boss.revealed) return;
+    boss.revealed = true;
+    this.audio.setMode('boss');
+    this.audio.bossRoar(boss.pos);
+    if (boss.stage === 1) { this.subtitleLines(SUBTITLES.reveal1); this.screamer('first'); }
+    else if (boss.stage === 2) this.subtitleLines(SUBTITLES.reveal2);
+    else if (boss.stage === 3) this.subtitleLines(SUBTITLES.reveal3);
+    else if (boss.stage === 4) this.subtitleLines(SUBTITLES.finalIntro);
+    this.hudTimer = 0;
+  }
+
+  screamer(kind) {
+    if (!this.settings.screamer) return;
+    const flags = this.run.flags;
+    if (kind === 'first') {
+      if (flags.screamer1) return;
+      flags.screamer1 = true;
+      this.ui.screamer('ОТЕЦ…', this.settings.flashes);
+    } else if (kind === 'final') {
+      if (flags.screamerFinal) return;
+      flags.screamerFinal = true;
+      this.ui.screamer('ОН УЖЕ ЗДЕСЬ', this.settings.flashes);
+    }
+  }
+
+  subtitleLines(lines, msEach = 2100) {
+    if (!lines || !lines.length) return;
+    for (const t of this._subTimeouts) clearTimeout(t);
+    this._subTimeouts = [];
+    lines.forEach((ln, i) => {
+      const id = setTimeout(() => {
+        if (this.state === 'playing') this.ui.subtitle(ln, Math.max(1200, msEach - 150), true);
+      }, i * msEach);
+      this._subTimeouts.push(id);
+    });
+  }
+
+  onBossPhase(boss, phase) {
+    if (boss.stage === 4) {
+      if (phase === 4) {
+        this.subtitleLines(SUBTITLES.finalPhase4, 1900);
+        this.ui.toast('Печать обнажена. Ты можешь оборвать её — если помнишь как.', 3600);
+      } else if (phase === 2) this.subtitleLines(['МЕДВЕДЬ…', 'ЯРОСТЬ…'], 1700);
+      else if (phase === 3) this.subtitleLines(['СОБАКА…', 'ХОРОШИЙ ПЁС…'], 1700);
+    } else if (boss.stage === 3) {
+      if (phase === 2) this.subtitleLines(['МЕДВЕДЬ…', 'ЯРОСТЬ…'], 1700);
+      else if (phase === 3) this.subtitleLines(['СОБАКА…', 'ХОРОШИЙ ПЁС…'], 1700);
+    }
+    this.hudTimer = 0;
+  }
+
+  onBossRepelled(stage, reward) {
+    if (reward > 0) {
+      this.run.souls += reward;
+      this.ui.toast(`Зверь отступает… +${reward} душ`, 2600);
+    } else {
+      this.ui.toast('Зверь отступает…', 1800);
+    }
+    this.hudTimer = 0;
+  }
+
+  onBossRetreat(boss) {
+    this.audio.setMode('calm');
+    this.saveCheckpoint();
+    this.hudTimer = 0;
+  }
+
+  onBossDyingDone() {
+    this.endGame('destroy');
+  }
+
+  // ===================== СМЕРТЬ / КОНЦОВКИ =====================
+  captureStats(forDeath = false) {
+    const run = this.run;
+    const mmss = (s) => { const m = Math.floor(s / 60), ss = Math.floor(s % 60); return `${m}:${String(ss).padStart(2, '0')}`; };
+    const rows = [
+      ['Время в подземелье', mmss(run.time)],
+      ['Души', String(run.souls)],
+      ['Сундуки', `${run.flags.chests.length}/20`],
+      ['Основные записки', `${this.mainCount()}/${MAIN_NOTE_IDS.length}`],
+      ['Обрывки памяти', `${run.flags.memory.length}/${MEMORY_IDS.length}`],
+      ['Секретные материалы', `${run.flags.secret.length}/${SECRET_NOTE_IDS.length}`],
+    ];
+    if (forDeath) rows.push(['Смертей в забеге', String(this.deaths || 0)]);
+    return rows;
+  }
+
+  die() {
+    if (this.state === 'dead') return;
+    this.state = 'dead'; document.body.dataset.state = 'dead';
+    this.deaths = (this.deaths || 0) + 1;
+    this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    this.audio.death();
+    this.audio.setMode('calm');
+    for (const t of this._subTimeouts) clearTimeout(t);
+    this.ui.showDeath(this.captureStats(true));
+  }
+
+  respawn() {
+    if (!this.lastCheckpoint) { this.toMenu(); return; }
+    this.run = clone(this.lastCheckpoint);
+    const run = this.run;
+    this.enterZone(run.zone, { atPos: run.pos, yaw: run.yaw });
+    this.state = 'playing'; document.body.dataset.state = 'playing';
+    this.ui.hideAllOverlays(); this.ui.setHudVisible(true);
+    this.input.enabled = true; this.input.reset(); this.input.requestLock();
+    this.audio.setMode('calm');
+    this.hudTimer = 0; this.minimapTimer = 0;
+    this.acc = 0;
+  }
+
+  endGame(endingId) {
+    if (this.state === 'victory') return;
+    const run = this.run;
+    this.state = 'victory'; document.body.dataset.state = 'victory';
+    this.input.enabled = false; this.input.exitLock(); this.input.reset();
+    // архив и рекорды
+    if (!this.archive.endings.includes(endingId)) this.archive.endings.push(endingId);
+    const rec = this.archive.records;
+    rec.runsFinished = (rec.runsFinished || 0) + 1;
+    if (rec.bestTime == null || run.time < rec.bestTime) rec.bestTime = run.time;
+    if (rec.bestSouls == null || run.souls > rec.bestSouls) rec.bestSouls = run.souls;
+    saveArchive(this.archive);
+    clearRun();
+    this.hasSave = false; this.lastCheckpoint = null;
+    this.audio.victory(endingId === 'free');
+    this.audio.setMode('calm');
+    for (const t of this._subTimeouts) clearTimeout(t);
+    const rows = this.captureStats(false);
+    rows.push(['Лучшее время', `${Math.floor(rec.bestTime / 60)}:${String(Math.floor(rec.bestTime % 60)).padStart(2, '0')}`]);
+    rows.push(['Лучшие души', String(rec.bestSouls)]);
+    this.ui.showVictory(endingId, rows);
+  }
+
+  // ===================== СИМУЛЯЦИЯ =====================
+  stepSim(dt) {
+    const run = this.run, p = this.player, input = this.input;
+    if (!run) return;
+    run.time += dt;
+    this._stepCount++;
+
+    // обзор
+    const look = input.consumeLook();
+    if (look.dx || look.dy) {
+      const sens = this.settings.sensitivity || 1;
+      p.yaw -= look.dx * 0.0022 * sens;
+      const inv = this.settings.invertY ? -1 : 1;
+      p.pitch = clamp(p.pitch - look.dy * 0.0020 * sens * inv, -1.05, 1.05);
+    }
+    const wheel = input.consumeWheel();
+    if (wheel) this.switchWeapon(wheel > 0 ? 1 : -1);
+
+    // таймеры
+    if (p.dodgeCooldown > 0) p.dodgeCooldown -= dt;
+    if (p.attackCooldown > 0) p.attackCooldown -= dt;
+    if (p.invulnTimer > 0) p.invulnTimer -= dt;
+    if (p.healCooldown > 0) p.healCooldown -= dt;
+    if (p.throwCooldown > 0) p.throwCooldown -= dt;
+    if (p.staminaDelay > 0) p.staminaDelay -= dt;
+    if (p.swingTimer > 0) p.swingTimer -= dt;
+    if (p.hitFlash > 0) p.hitFlash -= dt;
+
+    // движение
+    const keys = input.keys;
+    const fwdX = -Math.sin(p.yaw), fwdZ = -Math.cos(p.yaw);
+    const rightX = Math.cos(p.yaw), rightZ = -Math.sin(p.yaw);
+    let mx = 0, mz = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) { mx += fwdX; mz += fwdZ; }
+    if (keys.has('KeyS') || keys.has('ArrowDown')) { mx -= fwdX; mz -= fwdZ; }
+    if (keys.has('KeyD') || keys.has('ArrowRight')) { mx += rightX; mz += rightZ; }
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= rightX; mz -= rightZ; }
+    const moving = (mx !== 0 || mz !== 0);
+    const sneak = keys.has('ControlLeft') || keys.has('ControlRight');
+    const wantSprint = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && moving && !sneak && p.dodgeTimer <= 0;
+    const running = wantSprint && !run.exhausted && run.stamina > 0;
+    let stepX = 0, stepZ = 0, movingNow = false;
+
+    if (p.dodgeTimer > 0) {
+      p.dodgeTimer -= dt;
+      stepX = p.dodgeDir.x * PLAYER.dodgeSpeed * dt;
+      stepZ = p.dodgeDir.z * PLAYER.dodgeSpeed * dt;
+      movingNow = true;
+    } else if (moving) {
+      const l = Math.hypot(mx, mz) || 1;
+      const speed = running ? PLAYER.speedSprint : sneak ? PLAYER.speedSneak : PLAYER.speedWalk;
+      stepX = (mx / l) * speed * dt;
+      stepZ = (mz / l) * speed * dt;
+      movingNow = true;
+      p.headBob += dt * (running ? 13 : sneak ? 6 : 9);
+      p.stepTimer -= dt;
+      if (p.stepTimer <= 0) {
+        p.stepTimer = running ? 0.33 : sneak ? 0.62 : 0.47;
+        const surface = this.zoneDef.palette === 'catacombs' ? 'ice' : 'stone';
+        this.audio.footstep(running, surface, 0, sneak ? 0.5 : 1);
+        this.emitNoise(p.x, p.z, running ? NOISE.sprint : sneak ? NOISE.sneak : NOISE.walk, 'step');
+      }
+    }
+    if (stepX || stepZ) {
+      const nx = p.x + stepX, nz = p.z + stepZ;
+      if (!this.nav.isWallAt(nx, p.z, PLAYER_RADIUS)) p.x = nx;
+      if (!this.nav.isWallAt(p.x, nz, PLAYER_RADIUS)) p.z = nz;
+    }
+
+    // выносливость
+    if (running && movingNow) {
+      run.stamina = Math.max(0, run.stamina - PLAYER.sprintDrain * dt);
+      p.staminaDelay = 0.6;
+      if (run.stamina <= 0) run.exhausted = true;
+    } else if (p.dodgeTimer <= 0 && p.staminaDelay <= 0) {
+      if (run.stamina < run.staminaMax) run.stamina = Math.min(run.staminaMax, run.stamina + PLAYER.staminaRegen * dt);
+      if (run.exhausted && run.stamina >= PLAYER.exhaustedUntil) run.exhausted = false;
+    }
+
+    // реген
+    run.timeSinceDamage += dt;
+    this.regenerating = false;
+    if (run.hp < run.maxHp * PLAYER.regenCap && run.timeSinceDamage >= PLAYER.regenDelay) {
+      run.hp = Math.min(run.maxHp * PLAYER.regenCap, run.hp + PLAYER.regenRate * dt);
+      this.regenerating = true;
+    }
+
+    // взаимодействие/подсказки
+    this.updateInteraction(dt);
+
+    // враги и босс
+    const ectx = this._enemyCtx();
+    for (const e of [...this.enemies]) {
+      if (this.state !== 'playing') break;
+      e.update(dt, ectx);
+    }
+    if (this.state === 'playing' && this.boss) {
+      this.boss.update(dt, this._bossCtx());
+    }
+    // сердцебиение
+    const hpFrac = run.hp / run.maxHp;
+    this.audio.setHeartbeat(hpFrac < 0.3 && this.state === 'playing', clamp(1 - hpFrac / 0.3, 0, 1));
+  }
+
+  updateCamera(dt) {
+    const p = this.player;
+    const bob = Math.sin(p.headBob) * 0.035;
+    let sx = 0, sy = 0;
+    if (p.shakeTime > 0) {
+      p.shakeTime -= dt;
+      sx = (Math.random() - 0.5) * p.shakeIntensity;
+      sy = (Math.random() - 0.5) * p.shakeIntensity;
+      if (p.shakeTime <= 0) p.shakeIntensity = 0;
+    }
+    this.camera.position.set(p.x, EYE_H + bob + sy * 0.12, p.z);
+    this.camera.rotation.y = p.yaw + sx * 0.3;
+    this.camera.rotation.x = p.pitch + sy * 0.3;
+    this.camera.rotation.z = 0;
+    this.engine.playerLight.position.set(p.x, EYE_H + 0.15, p.z);
+
+    if (this.viewmodel) {
+      const w = this.run.weapon ? WEAPON_BY_ID[this.run.weapon] : null;
+      const bobY = Math.sin(p.headBob) * 0.016;
+      const bobX = Math.cos(p.headBob * 0.5) * 0.012;
+      let rx = 0.2, ry = -0.24, rz = 0.14, px = 0.36 + bobX, py = -0.4 + bobY, pz = -0.62;
+      if (p.swingTimer > 0 && w) {
+        const k = clamp(1 - p.swingTimer / (p.swingDur || 0.4), 0, 1);
+        const arc = Math.sin(k * Math.PI);
+        if (w.kind === 'ranged') { pz = -0.62 + arc * 0.16; rx = 0.2 + arc * 0.22; py = -0.4 + bobY + arc * 0.05; }
+        else { rx = 0.2 - arc * 1.15; rz = 0.14 + arc * 0.55; pz = -0.62 - arc * 0.2; py = -0.4 + bobY + arc * 0.04; }
+      } else if (w && w.id === 'file') {
+        rx = 0.3; rz = 0.3; px = 0.34 + bobX; py = -0.43 + bobY;
+      }
+      this.viewmodel.position.set(px, py, pz);
+      this.viewmodel.rotation.set(rx, ry, rz);
+    }
+  }
+
+  update(dt) {
+    this.animTime += dt;
+    this.fpsFrames++; this.fpsAccum += dt;
+    if (this.fpsAccum >= 0.5) {
+      this.fps = Math.round(this.fpsFrames / this.fpsAccum);
+      this.fpsFrames = 0; this.fpsAccum = 0;
+    }
+    this.audio.update(dt);
+
+    if (this.state === 'playing') {
+      this.acc += Math.min(dt, 0.12);
+      let steps = 0;
+      while (this.acc >= STEP && steps < 5 && this.state === 'playing') {
+        this.stepSim(STEP);
+        this.acc -= STEP;
+        steps++;
+      }
+      if (steps >= 5) this.acc = 0;
+    }
+
+    if (this.zone) {
+      this.world.update(dt, this.animTime, { x: this.player.x, z: this.player.z });
+      this.fx.update(this.state === 'playing' ? dt : dt * 0.35);
+      this.updateCamera(dt);
+      this.audio.setListener(this.player.x, this.player.z, this.player.yaw);
+      this.hudTimer -= dt;
+      if (this.hudTimer <= 0) { this.hudTimer = 0.07; this.updateHudNow(); }
+      this.minimapTimer -= dt;
+      if (this.minimapTimer <= 0) { this.minimapTimer = 0.18; this.updateMinimap(); }
+    }
+    this.engine.render();
+  }
+
+  updateHudNow() {
+    if (!this.run || !this.zone) return;
+    const run = this.run;
+    const weapon = run.weapon ? WEAPON_BY_ID[run.weapon] : null;
+    const dmg = weapon ? Math.round(weapon.damage * this.damageMul()) : 0;
+    let weaponSub = weapon ? `УРОН ${dmg}` : 'Подбери оружие';
+    let weaponExtra = '';
+    if (weapon) weaponExtra = weapon.id === 'gun' ? `ПАТРОНЫ: ${run.ammo || 0} · [1–5]` : '[1–5] — смена оружия';
+    let bossVisible = false, bossFrac = 1, bossName = 'ХИМЕРА', bossSub = '';
+    const boss = this.boss;
+    if (boss && boss.active && boss.revealed && boss.cfg.bar && boss.state !== 'dying') {
+      bossVisible = true; bossFrac = boss.hpFrac();
+      if (boss.stage === 4) {
+        bossName = 'ПЯТЫЙ ЗВЕРЬ';
+        bossSub = `СТАДИЯ IV · ${['КОНЬ', 'МЕДВЕДЬ', 'СОБАКА', 'ЯРОСТЬ'][boss.phase - 1] || 'ЯРОСТЬ'}`;
+      } else if (boss.stage === 3) {
+        bossName = 'ХИМЕРА';
+        bossSub = `СТАДИЯ III · ${['КОНЬ', 'МЕДВЕДЬ', 'СОБАКА'][boss.phase - 1] || 'СОБАКА'}`;
+      } else {
+        bossName = 'ХИМЕРА'; bossSub = 'СТАДИЯ II · ОХОТА';
+      }
+    }
+    let hearingActive = false, hearingAngle = 0;
+    if (run.upgrades.hearing && boss && boss.active && boss.state !== 'retreat' && boss.state !== 'dying') {
+      const dx = boss.x - this.player.x, dz = boss.z - this.player.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      if (dist < 24 && dist > 2.5) {
+        const yaw = this.player.yaw;
+        const r = (dx * Math.cos(yaw) + dz * -Math.sin(yaw)) / dist;
+        const f = (dx * -Math.sin(yaw) + dz * -Math.cos(yaw)) / dist;
+        hearingAngle = Math.atan2(r, f);
+        hearingActive = true;
+      }
+    }
+    this.ui.updateHud({
+      hp: run.hp, maxHp: run.maxHp, stamina: run.stamina, staminaMax: run.staminaMax,
+      exhausted: run.exhausted, regenerating: this.regenerating,
+      souls: run.souls, chestsOpened: run.flags.chests.length, chestsTotal: 20,
+      mainNotes: this.mainCount(), totalMain: MAIN_NOTE_IDS.length,
+      weaponName: weapon ? weapon.name : 'БЕЗ ОРУЖИЯ', weaponSub, weaponExtra,
+      medkits: run.medkits, fps: this.fps || 0,
+      zoneName: this.zoneDef.zoneTitle, zoneClass: this.zoneClass,
+      bossVisible, bossFrac, bossName, bossSub, hearingActive, hearingAngle,
+    });
+  }
+
+  updateMinimap() {
+    if (!this.zone) return;
+    const bossShow = this.boss && this.boss.active && this.boss.revealed && this.boss.state !== 'retreat';
+    this.ui.drawMinimap(this.zone, { flags: this.run.flags, chestsPos: this.zone.content.chests }, { x: this.player.x, z: this.player.z }, this.player.yaw, bossShow ? { x: this.boss.x, z: this.boss.z } : null, bossShow);
+  }
+}
+
+function disposeObject(obj) {
+  obj.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) { if (m) m.dispose(); }
+    }
+  });
+}
