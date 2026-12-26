@@ -1,0 +1,139 @@
+// Навигация и коллизии по сетке. Клетка 3 м; все проверки в мировых координатах.
+import { CELL } from '../data/config.js';
+
+export class Nav {
+  constructor(zone) {
+    this.zone = zone;
+    this.w = zone.w;
+    this.h = zone.h;
+    this.grid = zone.grid;
+    this.blocked = new Set(); // "cx,cy" активных барьеров
+    this._parent = new Int32Array(this.w * this.h);
+    this._seen = new Int32Array(this.w * this.h);
+    this._stamp = 0;
+    this._queue = new Int32Array(this.w * this.h);
+  }
+
+  setBlocked(cells) {
+    this.blocked = new Set(cells);
+  }
+
+  inBounds(cx, cy) { return cx >= 0 && cy >= 0 && cx < this.w && cy < this.h; }
+
+  isFloorCell(cx, cy) {
+    return this.inBounds(cx, cy) && this.grid[cy * this.w + cx] === 1;
+  }
+
+  isBlockedCell(cx, cy) {
+    if (!this.isFloorCell(cx, cy)) return true;
+    if (this.blocked.size && this.blocked.has(`${cx},${cy}`)) return true;
+    return false;
+  }
+
+  cellAt(x, z) {
+    return [Math.floor(x / CELL), Math.floor(z / CELL)];
+  }
+
+  // Стена/препятствие в точке с радиусом r (проверка 4 углов квадрата).
+  isWallAt(x, z, r = 0.42) {
+    const a = this.isBlockedCell(Math.floor((x - r) / CELL), Math.floor((z - r) / CELL));
+    const b = this.isBlockedCell(Math.floor((x + r) / CELL), Math.floor((z - r) / CELL));
+    const c = this.isBlockedCell(Math.floor((x - r) / CELL), Math.floor((z + r) / CELL));
+    const d = this.isBlockedCell(Math.floor((x + r) / CELL), Math.floor((z + r) / CELL));
+    return a || b || c || d;
+  }
+
+  cellCenter(cx, cy) {
+    return { x: cx * CELL + CELL * 0.5, z: cy * CELL + CELL * 0.5 };
+  }
+
+  // Линия видимости по прямой (шаг 0.4 м).
+  lineOfSight(ax, az, bx, bz) {
+    const dx = bx - ax, dz = bz - az;
+    const dist = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(dist / 0.4));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const cx = Math.floor((ax + dx * t) / CELL);
+      const cy = Math.floor((az + dz * t) / CELL);
+      if (this.isBlockedCell(cx, cy)) return false;
+    }
+    return true;
+  }
+
+  nearestFloorCell(cx, cy, maxR = 8) {
+    cx = Math.max(0, Math.min(this.w - 1, cx));
+    cy = Math.max(0, Math.min(this.h - 1, cy));
+    if (this.isFloorCell(cx, cy)) return [cx, cy];
+    for (let r = 1; r <= maxR; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const nx = cx + dx, ny = cy + dy;
+          if (this.isFloorCell(nx, ny)) return [nx, ny];
+        }
+      }
+    }
+    return null;
+  }
+
+  // BFS-путь по клеткам. Возвращает массив мировых точек (центры клеток) от старта (не включён) до цели.
+  // Если цель недостижима — пустой массив.
+  findPath(ax, az, bx, bz) {
+    const w = this.w, h = this.h;
+    let [sx, sy] = this.cellAt(ax, az);
+    let [gx, gy] = this.cellAt(bx, bz);
+    if (!this.isFloorCell(sx, sy)) { const n = this.nearestFloorCell(sx, sy); if (!n) return []; [sx, sy] = n; }
+    if (!this.isFloorCell(gx, gy)) { const n = this.nearestFloorCell(gx, gy); if (!n) return []; [gx, gy] = n; }
+    const start = sy * w + sx, goal = gy * w + gx;
+    if (start === goal) return [];
+    if (this.isBlockedCell(gx, gy)) return [];
+    const stamp = ++this._stamp;
+    const seen = this._seen, parent = this._parent, queue = this._queue;
+    let head = 0, tail = 0;
+    queue[tail++] = start; seen[start] = stamp; parent[start] = -1;
+    let found = false;
+    while (head < tail) {
+      const cur = queue[head++];
+      if (cur === goal) { found = true; break; }
+      const cx = cur % w, cy = (cur / w) | 0;
+      // 4 соседа
+      if (cx + 1 < w) { const n = cur + 1; if (seen[n] !== stamp && !this.isBlockedCell(cx + 1, cy)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cx - 1 >= 0) { const n = cur - 1; if (seen[n] !== stamp && !this.isBlockedCell(cx - 1, cy)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cy + 1 < h) { const n = cur + w; if (seen[n] !== stamp && !this.isBlockedCell(cx, cy + 1)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+      if (cy - 1 >= 0) { const n = cur - w; if (seen[n] !== stamp && !this.isBlockedCell(cx, cy - 1)) { seen[n] = stamp; parent[n] = cur; queue[tail++] = n; } }
+    }
+    if (!found) return [];
+    const path = [];
+    let node = goal;
+    while (node !== start && node !== -1) {
+      const cx = node % w, cy = (node / w) | 0;
+      path.push(this.cellCenter(cx, cy));
+      node = parent[node];
+    }
+    path.reverse();
+    return path;
+  }
+
+  // Достижимость всех целевых мировых точек из стартовой (для тестов).
+  reachableFrom(ax, az, targets) {
+    const w = this.w, h = this.h;
+    let [sx, sy] = this.cellAt(ax, az);
+    if (!this.isFloorCell(sx, sy)) { const n = this.nearestFloorCell(sx, sy); if (!n) return false; [sx, sy] = n; }
+    const start = sy * w + sx;
+    const seen = new Uint8Array(w * h);
+    const stack = [start]; seen[start] = 1;
+    while (stack.length) {
+      const cur = stack.pop();
+      const cx = cur % w, cy = (cur / w) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const n = ny * w + nx;
+        if (seen[n] || this.isBlockedCell(nx, ny)) continue;
+        seen[n] = 1; stack.push(n);
+      }
+    }
+    return targets.every((t) => seen[Math.floor(t.z / CELL) * w + Math.floor(t.x / CELL)] === 1);
+  }
+}

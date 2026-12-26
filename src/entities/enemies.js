@@ -1,0 +1,400 @@
+// Обычные враги: Тени, Гончие, Стражи. Процедурные модели + конечные автоматы.
+import * as THREE from '../../vendor/three/three.module.min.js';
+import { ENEMIES } from '../data/config.js';
+
+function lam(c, e) { return new THREE.MeshLambertMaterial(e ? { color: c, emissive: e } : { color: c }); }
+function bas(c) { return new THREE.MeshBasicMaterial({ color: c }); }
+function addBox(g, w, h, d, x, y, z, m, rx = 0, ry = 0, rz = 0) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); g.add(mesh); return mesh;
+}
+function addCyl(g, rt, rb, h, x, y, z, m, rx = 0, rz = 0) {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 6), m);
+  mesh.position.set(x, y, z); mesh.rotation.set(rx, 0, rz); g.add(mesh); return mesh;
+}
+function addCone(g, r, h, x, y, z, m, rx = 0, rz = 0) {
+  const mesh = new THREE.Mesh(new THREE.ConeGeometry(r, h, 5), m);
+  mesh.position.set(x, y, z); mesh.rotation.set(rx, 0, rz); g.add(mesh); return mesh;
+}
+function addSph(g, r, x, y, z, m) {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), m);
+  mesh.position.set(x, y, z); g.add(mesh); return mesh;
+}
+
+export function buildEnemyModel(type) {
+  const g = new THREE.Group();
+  if (type === 'shadow') {
+    const dark = lam(0x0d0b14, 0x130a20);
+    const wisp = new THREE.MeshBasicMaterial({ color: 0x6a4bd6, transparent: true, opacity: 0.55 });
+    addBox(g, 0.55, 0.9, 0.4, 0, 0.75, 0, dark, 0.18);
+    addBox(g, 0.46, 0.55, 0.36, 0, 1.35, 0.12, dark, 0.3);
+    addSph(g, 0.21, 0, 1.68, 0.17, dark);
+    addSph(g, 0.045, -0.08, 1.7, 0.35, bas(0xb79bff));
+    addSph(g, 0.045, 0.08, 1.7, 0.35, bas(0xb79bff));
+    addBox(g, 0.16, 0.75, 0.16, -0.26, 0.42, 0.1, dark, -0.5);
+    addBox(g, 0.16, 0.75, 0.16, 0.26, 0.42, 0.1, dark, -0.5);
+    addCone(g, 0.32, 0.8, 0, 0.45, -0.2, wisp, Math.PI);
+  } else if (type === 'hound') {
+    const fur = lam(0x3d2a1c);
+    const dark = lam(0x1d140e);
+    addBox(g, 0.36, 0.36, 0.95, 0, 0.62, 0, fur, 0.08);
+    addBox(g, 0.32, 0.16, 0.55, 0, 0.48, -0.22, dark);
+    addBox(g, 0.3, 0.34, 0.36, 0, 0.85, 0.52, fur, -0.35);
+    addBox(g, 0.17, 0.15, 0.36, 0, 0.76, 0.86, dark, -0.1);
+    addCone(g, 0.07, 0.2, -0.1, 1.06, 0.44, dark, -0.2);
+    addCone(g, 0.07, 0.2, 0.1, 1.06, 0.44, dark, -0.2);
+    addBox(g, 0.1, 0.42, 0.12, -0.14, 0.28, 0.34, fur, 0.12);
+    addBox(g, 0.1, 0.42, 0.12, 0.14, 0.28, 0.34, fur, 0.12);
+    addBox(g, 0.1, 0.44, 0.12, -0.14, 0.28, -0.36, fur, -0.18);
+    addBox(g, 0.1, 0.44, 0.12, 0.14, 0.28, -0.36, fur, -0.18);
+    addBox(g, 0.08, 0.1, 0.42, 0, 0.78, -0.65, dark, 0.5);
+    addSph(g, 0.035, -0.08, 0.86, 0.72, bas(0xff7a2a));
+    addSph(g, 0.035, 0.08, 0.86, 0.72, bas(0xff7a2a));
+  } else {
+    // Страж
+    const armor = lam(0x4b4f52);
+    const rust = lam(0x5c4530);
+    const bone = lam(0xb8ad92);
+    addBox(g, 0.62, 0.8, 0.4, 0, 1.15, 0, armor);
+    addBox(g, 0.68, 0.2, 0.44, 0, 1.5, 0, rust);
+    addBox(g, 0.3, 0.34, 0.3, 0, 1.8, 0, bone);
+    addBox(g, 0.26, 0.1, 0.32, 0, 1.88, 0.03, armor);
+    addSph(g, 0.035, -0.07, 1.82, 0.15, bas(0xff5a3a));
+    addSph(g, 0.035, 0.07, 1.82, 0.15, bas(0xff5a3a));
+    addBox(g, 0.2, 0.82, 0.22, -0.2, 0.48, 0.02, armor);
+    addBox(g, 0.2, 0.82, 0.22, 0.2, 0.48, 0.02, armor);
+    // рука с мечом
+    addBox(g, 0.16, 0.66, 0.16, 0.44, 1.2, 0.05, armor, 0, 0, -0.1);
+    addBox(g, 0.06, 1.05, 0.06, 0.58, 1.05, 0.36, lam(0x9aa0a8), 0.5, 0, -0.1);
+    addBox(g, 0.2, 0.04, 0.08, 0.5, 1.32, 0.16, rust);
+    // щит
+    const shield = addBox(g, 0.78, 1.05, 0.09, -0.42, 1.15, 0.34, rust);
+    addBox(g, 0.62, 0.88, 0.05, -0.42, 1.15, 0.39, armor);
+    addBox(g, 0.1, 0.9, 0.04, -0.42, 1.15, 0.42, rust);
+    addBox(g, 0.66, 0.1, 0.04, -0.42, 1.15, 0.42, rust);
+    g.userData.shield = shield;
+  }
+  return g;
+}
+
+function angDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+let nextId = 1;
+
+export class Enemy {
+  constructor(spawn, type) {
+    this.uid = `en_${nextId++}`;
+    this.id = spawn.id;
+    this.type = type;
+    this.cfg = ENEMIES[type];
+    this.x = spawn.x;
+    this.z = spawn.z;
+    this.home = { x: spawn.x, z: spawn.z };
+    this.hp = this.cfg.hp;
+    this.maxHp = this.cfg.hp;
+    this.alive = true;
+    this.aggro = false;
+    this.state = 'idle';
+    this.timer = 0;
+    this.cooldown = 0;
+    this.path = [];
+    this.pathTimer = 0;
+    this.lastKnown = null;
+    this.facing = 0;
+    this.stagger = 0;
+    this.bleed = 0;
+    this.bleedTimer = 0;
+    this.sawTimer = 0;
+    this.safeTimer = 0;
+    this.hitDone = false;
+    this.lungeDir = { x: 0, z: 1 };
+    this.windupTimer = 0;
+    this.lungeTimer = 0;
+    this.recoverTimer = 0;
+    this.animT = Math.random() * 6;
+    this.model = buildEnemyModel(type);
+    this.model.position.set(this.x, 0, this.z);
+    this.heardCooldown = 0;
+  }
+
+  dispose() {
+    this.model.parent && this.model.parent.remove(this.model);
+    this.model.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+
+  hearNoise(x, z) {
+    if (!this.alive || this.aggro) {
+      if (this.alive && this.aggro) { this.lastKnown = { x, z }; }
+      return;
+    }
+    this.aggro = true;
+    this.lastKnown = { x, z };
+    this.sawTimer = 0;
+    this.state = 'chase';
+    this.pathTimer = 0;
+  }
+
+  canSee(player, ctx) {
+    const dist = Math.hypot(player.x - this.x, player.z - this.z);
+    if (dist > this.cfg.detect) return false;
+    return ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
+  }
+
+  faceTo(x, z, dt, speed = 8) {
+    const target = Math.atan2(x - this.x, z - this.z);
+    const d = angDiff(target, this.facing);
+    this.facing += d * Math.min(1, dt * speed);
+  }
+
+  moveToward(tx, tz, speed, dt, ctx, stopDist = 0) {
+    const dx = tx - this.x, dz = tz - this.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < Math.max(0.05, stopDist)) return true;
+    const nx = dx / dist, nz = dz / dist;
+    const step = speed * dt;
+    const r = this.cfg.radius;
+    const px = this.x + nx * step;
+    if (!ctx.nav.isWallAt(px, this.z, r)) this.x = px;
+    const pz = this.z + nz * step;
+    if (!ctx.nav.isWallAt(this.x, pz, r)) this.z = pz;
+    this.faceTo(tx, tz, dt, 7);
+    return false;
+  }
+
+  followPath(target, speed, dt, ctx, stopDist = 0.2) {
+    this.pathTimer -= dt;
+    if (this.pathTimer <= 0) {
+      this.pathTimer = 0.5;
+      this.path = ctx.nav.findPath(this.x, this.z, target.x, target.z);
+    }
+    // целимся в следующую точку пути
+    let tx = target.x, tz = target.z;
+    while (this.path.length) {
+      const wp = this.path[0];
+      if (Math.hypot(wp.x - this.x, wp.z - this.z) < 0.55) { this.path.shift(); continue; }
+      tx = wp.x; tz = wp.z;
+      break;
+    }
+    return this.moveToward(tx, tz, speed, dt, ctx, stopDist);
+  }
+
+  update(dt, ctx) {
+    if (!this.alive) return;
+    const cfg = this.cfg;
+    const player = ctx.player;
+    this.animT += dt;
+    if (this.heardCooldown > 0) this.heardCooldown -= dt;
+    if (this.cooldown > 0) this.cooldown -= dt;
+
+    // кровотечение
+    if (this.bleedTimer > 0) {
+      this.bleedTimer -= dt;
+      this._applyRawDamage(this.bleed * dt, ctx, true);
+      if (!this.alive) return;
+    }
+    // оглушение
+    if (this.stagger > 0) {
+      this.stagger -= dt;
+      this.model.rotation.x = Math.sin(this.animT * 18) * 0.05;
+      return;
+    }
+    this.model.rotation.x = 0;
+
+    const dist = Math.hypot(player.x - this.x, player.z - this.z);
+    const los = ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
+
+    // обнаружение
+    if (!this.aggro) {
+      if (!player.inSafeZone && this.canSee(player, ctx)) {
+        this.aggro = true; this.lastKnown = { x: player.x, z: player.z };
+        this.sawTimer = 3; this.state = 'chase'; this.pathTimer = 0;
+        ctx.audio.enemyAlert(this.type, { x: this.x, z: this.z });
+      } else {
+        // лёгкое покачивание дома
+        this.model.position.y = Math.sin(this.animT * 1.3) * 0.015;
+        return;
+      }
+    }
+
+    // безопасная зона у алтаря
+    if (player.inSafeZone) {
+      this.safeTimer += dt;
+      if (this.safeTimer > 1.2) {
+        this.aggro = false; this.state = 'idle'; this.path = [];
+        this.model.position.set(this.x, 0, this.z);
+        return;
+      }
+      return;
+    }
+    this.safeTimer = 0;
+
+    if (los && dist < cfg.detect * 1.4) {
+      this.lastKnown = { x: player.x, z: player.z };
+      this.sawTimer = 2.5;
+    } else {
+      this.sawTimer -= dt;
+    }
+    // потеряли цель
+    if (this.sawTimer <= 0 && this.lastKnown && Math.hypot(this.lastKnown.x - this.x, this.lastKnown.z - this.z) < 0.7) {
+      this.aggro = false; this.state = 'idle'; this.path = [];
+      return;
+    }
+    const target = this.lastKnown || { x: player.x, z: player.z };
+
+    if (this.type === 'shadow') {
+      this._updateShadow(dt, ctx, player, dist, los, target);
+    } else if (this.type === 'hound') {
+      this._updateHound(dt, ctx, player, dist, los, target);
+    } else {
+      this._updateGuard(dt, ctx, player, dist, los, target);
+    }
+    this.model.position.set(this.x, 0, this.z);
+    this.model.rotation.y = this.facing;
+  }
+
+  _updateShadow(dt, ctx, player, dist, los, target) {
+    const cfg = this.cfg;
+    const inLight = ctx.isInTorchLight(this.x, this.z);
+    if (this.state === 'windup') {
+      this.timer -= dt;
+      this.faceTo(player.x, player.z, dt, 6);
+      if (this.timer <= 0) {
+        if (dist < cfg.attackRange + 0.7 && los && !inLight) {
+          ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'shadow');
+          ctx.audio.enemyAttack('shadow', { x: this.x, z: this.z });
+        }
+        this.state = 'chase'; this.cooldown = cfg.cooldown;
+      }
+      return;
+    }
+    const speed = inLight ? cfg.speed * cfg.lightSpeedFactor : cfg.speed;
+    if (dist < cfg.attackRange && los && this.cooldown <= 0 && !inLight) {
+      this.state = 'windup'; this.timer = cfg.windup; return;
+    }
+    if (this.sawTimer > 0 && los && dist < cfg.detect && !inLight && this.cooldown <= 0 && dist < cfg.attackRange + 3) {
+      // сближение
+    }
+    this.followPath(target, speed, dt, ctx, cfg.attackRange - 0.4);
+  }
+
+  _updateHound(dt, ctx, player, dist, los, target) {
+    const cfg = this.cfg;
+    if (this.state === 'windup') {
+      this.timer -= dt;
+      this.faceTo(player.x, player.z, dt, 10);
+      this.model.position.y = -Math.abs(Math.sin(this.animT * 20)) * 0.06; // присед
+      if (this.timer <= 0) {
+        const dx = player.x - this.x, dz = player.z - this.z;
+        const l = Math.hypot(dx, dz) || 1;
+        this.lungeDir = { x: dx / l, z: dz / l };
+        this.state = 'lunge'; this.lungeTimer = cfg.lungeTime; this.hitDone = false;
+        this.model.position.y = 0;
+        ctx.audio.enemyAttack('hound', { x: this.x, z: this.z });
+      }
+      return;
+    }
+    if (this.state === 'lunge') {
+      this.lungeTimer -= dt;
+      const step = cfg.lungeSpeed * dt;
+      const nx = this.x + this.lungeDir.x * step, nz = this.z + this.lungeDir.z * step;
+      if (!ctx.nav.isWallAt(nx, this.z, cfg.radius)) this.x = nx;
+      if (!ctx.nav.isWallAt(this.x, nz, cfg.radius)) this.z = nz;
+      if (!this.hitDone && Math.hypot(player.x - this.x, player.z - this.z) < 1.25) {
+        this.hitDone = true;
+        ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'hound');
+      }
+      if (this.lungeTimer <= 0) { this.state = 'recover'; this.recoverTimer = cfg.recover; this.cooldown = cfg.lungeCooldown; }
+      return;
+    }
+    if (this.state === 'recover') {
+      this.recoverTimer -= dt;
+      if (this.recoverTimer <= 0) this.state = 'chase';
+      return;
+    }
+    if (dist < 3.8 && los && this.cooldown <= 0) {
+      this.state = 'windup'; this.timer = cfg.lungeWindup;
+      ctx.audio.enemyAlert('hound', { x: this.x, z: this.z }, 0.8);
+      return;
+    }
+    this.followPath(target, cfg.speed, dt, ctx, 2.4);
+  }
+
+  _updateGuard(dt, ctx, player, dist, los, target) {
+    const cfg = this.cfg;
+    if (this.state === 'windup') {
+      this.timer -= dt;
+      this.faceTo(player.x, player.z, dt, 5);
+      this.model.rotation.x = -Math.sin((1 - Math.max(0, this.timer) / cfg.windupTime) * Math.PI) * 0.25;
+      if (this.timer <= 0) {
+        if (dist < cfg.attackRange + 0.5 && los) {
+          ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'guard');
+          ctx.audio.enemyAttack('guard', { x: this.x, z: this.z });
+        }
+        this.state = 'chase'; this.cooldown = cfg.cooldown;
+      }
+      return;
+    }
+    if (dist < cfg.attackRange && los && this.cooldown <= 0) {
+      this.state = 'windup'; this.timer = cfg.windupTime; return;
+    }
+    this.followPath(target, cfg.speed, dt, ctx, cfg.attackRange - 0.5);
+  }
+
+  _applyRawDamage(amount, ctx, silent = false) {
+    if (!this.alive) return 0;
+    this.hp -= amount;
+    if (this.hp <= 0) {
+      this.hp = 0; this.alive = false;
+      if (!silent) ctx.audio.enemyDie(this.type, { x: this.x, z: this.z });
+      else ctx.audio.enemyDie(this.type, { x: this.x, z: this.z }, 0.7);
+      ctx.onEnemyDied(this);
+      return amount;
+    }
+    return amount;
+  }
+
+  // Урон от игрока. Возвращает {dealt, blocked, killed}
+  takeDamage(amount, weaponId, ctx) {
+    if (!this.alive) return { dealt: 0, blocked: false, killed: false };
+    const cfg = this.cfg;
+    let dmg = amount;
+    let blocked = false;
+    if (this.type === 'guard' && this.stagger <= 0) {
+      // угол между "лицом" стража (на игрока при агре) и направлением на игрока
+      const toPlayer = Math.atan2(ctx.player.x - this.x, ctx.player.z - this.z);
+      const diff = Math.abs(angDiff(toPlayer, this.facing));
+      const half = (cfg.blockArc * Math.PI / 180) / 2;
+      if (diff < half) {
+        if (weaponId === 'hammer') {
+          this.stagger = Math.max(this.stagger, cfg.stunBreak);
+          ctx.audio.block(0.4);
+          ctx.fx.burst(new THREE.Vector3(this.x, 1.4, this.z), 0xffc86a, 6, 3.5, 0.4);
+        } else {
+          blocked = true;
+          dmg = amount * cfg.blockFactor;
+          ctx.audio.block(0.3);
+        }
+      }
+    }
+    this.aggro = true;
+    if (!this.lastKnown) this.lastKnown = { x: ctx.player.x, z: ctx.player.z };
+    this.sawTimer = 2.5;
+    if (this.state === 'windup' && this.type !== 'guard') {
+      // сбиваем замах
+      this.state = 'recover'; this.recoverTimer = 0.5;
+    }
+    if (!blocked && weaponId === 'file' && this.type === 'shadow') dmg *= 1.15;
+    this._applyRawDamage(dmg, ctx);
+    ctx.fx.burst(new THREE.Vector3(this.x, 1.2, this.z), blocked ? 0xcfd6dd : 0xb9332a, blocked ? 4 : 7, 3.2, 0.4);
+    if (this.alive) ctx.audio.enemyHurt(this.type, { x: this.x, z: this.z });
+    return { dealt: dmg, blocked, killed: !this.alive };
+  }
+}
