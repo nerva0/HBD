@@ -1,22 +1,23 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=040';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=040';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=040';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=040';
+import * as THREE from '../vendor/three/three.module.min.js?v=041';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=041';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=041';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=041';
 import {
-  WEAPONS, WEAPON_BY_ID, BOSS, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
+  WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=040';
-import { generateZone } from '../src/world/map.js?v=040';
-import { Nav } from '../src/world/nav.js?v=040';
-import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js?v=040';
+} from '../src/data/config.js?v=041';
+import { generateZone } from '../src/world/map.js?v=041';
+import { Nav } from '../src/world/nav.js?v=041';
+import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js?v=041';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=040';
-import { Boss } from '../src/entities/boss.js?v=040';
-import { assets } from '../src/world/assets.js?v=040';
-import { Game } from '../src/systems/game.js?v=040';
+} from '../src/systems/rules.js?v=041';
+import { Boss } from '../src/entities/boss.js?v=041';
+import { Enemy } from '../src/entities/enemies.js?v=041';
+import { assets } from '../src/world/assets.js?v=041';
+import { Game } from '../src/systems/game.js?v=041';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -901,6 +902,370 @@ try {
   b4.dispose();
 } catch (e) {
   check('Ассеты 0.4.0: тесты без исключений', false, String((e && e.stack) || e).slice(0, 400));
+}
+
+// ================= 0.4.1: ВВОД, ИНТЕРПОЛЯЦИЯ, УТЕЧКИ, СИНХРОНИЗАЦИЯ =================
+section('0.4.1: ввод, интерполяция, утечки, синхронизация ударов');
+{
+  const noop = () => {};
+  const _keys = ['run', 'archive', 'settings'].map((k) => NS + k);
+  const _backup = _keys.map((k) => [k, localStorage.getItem(k)]);
+  const restoreStorage = () => { for (const [k, v] of _backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const make041Game = () => {
+    const engine = {
+      scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100),
+      ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10),
+      render: noop, setQuality: noop,
+    };
+    let lookQ = [];
+    const input = {
+      enabled: false, keys: new Set(), onAction: null, onMouseDown: null, onWheel: null, onLockLost: null, lookCalls: 0, wheelCalls: 0,
+      reset() { this.keys = new Set(); lookQ = []; },
+      exitLock: noop, requestLock: noop, isDown(c) { return this.keys.has(c); },
+      consumeLook() { this.lookCalls++; return lookQ.shift() || { dx: 0, dy: 0 }; },
+      consumeWheel() { this.wheelCalls++; return 0; },
+      pushLook(dx, dy) { lookQ.push({ dx, dy }); },
+    };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({ toasts: [], toast(t) { this.toasts.push(t); } }, { get: (t, p) => (p in t ? t[p] : noop) });
+    return { g: new Game({ engine, input, audio, ui }), engine, input };
+  };
+  const mkEnemyCtx = (player, onDmg) => ({
+    nav: { lineOfSight: () => true, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] },
+    player, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop }, rng: { ai: new Rng(1) },
+    damagePlayer: (a, s, t) => { if (onDmg) onDmg(a, s, t); return true; },
+    isInTorchLight: () => false, onEnemyDied: noop, now: 0, run: {},
+  });
+  try {
+    // ---- ввод: мышь один раз за кадр рендера, не на шагах симуляции ----
+    {
+      const { g, input } = make041Game();
+      g.startNewGame('t041-input');
+      g.state = 'playing'; document.body.dataset.state = 'playing';
+      const p = g.player;
+      const yaw0 = p.yaw, pitch0 = p.pitch;
+      input.pushLook(6, -4); input.lookCalls = 0; input.wheelCalls = 0;
+      g.stepSim(1 / 60);
+      check('0.4.1 ввод: stepSim не потребляет мышь/колесо', input.lookCalls === 0 && input.wheelCalls === 0 && p.yaw === yaw0, `lookCalls=${input.lookCalls}`);
+
+      input.reset();
+      input.pushLook(6, -4); input.lookCalls = 0; input.wheelCalls = 0; g.acc = 0; g.resetInterpolation();
+      g.update(1 / 120);
+      check('0.4.1 ввод: update применяет мышь и синхронизирует прицел за один кадр',
+        input.lookCalls === 1 && input.wheelCalls === 1 && Math.abs(p.yaw - yaw0) > 1e-4 && Math.abs(p.pitch - pitch0) > 1e-4 &&
+        Math.abs(g.camera.rotation.y - p.yaw) < 1e-9 && Math.abs(g.camera.rotation.x - p.pitch) < 1e-9,
+        `lookCalls=${input.lookCalls} yaw=${p.yaw}/${yaw0} pitch=${p.pitch}/${pitch0}`);
+
+      const yaw1 = p.yaw;
+      g.update(1 / 30); // 2 шага симуляции, но consume мыши всё ещё один на кадр
+      check('0.4.1 ввод: при 2 шагах симуляции за кадр consume ровно один', input.lookCalls === 2 && p.yaw === yaw1, `lookCalls=${input.lookCalls} yaw=${p.yaw}/${yaw1}`);
+
+      p.yaw = 0; p.pitch = 0; g.acc = 0; g.resetInterpolation();
+      let yawRepeats = 0, prevY = p.yaw;
+      for (let i = 0; i < 12; i++) {
+        input.pushLook(4, 0); g.update(1 / 120);
+        if (Math.abs(p.yaw - prevY) < 1e-9) yawRepeats++;
+        prevY = p.yaw;
+      }
+      check('0.4.1 поворот 120 Гц: при постоянном вводе камера меняется каждый кадр', yawRepeats === 0, `повторов=${yawRepeats}`);
+    }
+
+    // ---- интерполяция движения игрока: 120 Гц и 60 Гц ----
+    {
+      const { g, input } = make041Game();
+      g.startNewGame('t041-interp');
+      const p = g.player;
+      const room = g.zone.rooms.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
+      const alongX = room.w >= room.h;
+      const cx = room.x + Math.floor(room.w / 2), cy = room.y + Math.floor(room.h / 2);
+      const startX = cx * CELL + CELL / 2 - (alongX ? CELL * 0.5 : 0);
+      const startZ = cy * CELL + CELL / 2 - (!alongX ? CELL * 0.5 : 0);
+      const yaw = alongX ? -Math.PI / 2 : Math.PI;
+      const coord = () => (alongX ? g.camera.position.x : g.camera.position.z);
+      const place = () => { p.x = startX; p.z = startZ; p.yaw = yaw; p.pitch = 0; p.dodgeTimer = 0; g.run.exhausted = false; g.run.stamina = g.run.staminaMax; input.keys = new Set(['KeyW']); g.acc = 0; g.resetInterpolation(); g.updateCamera(0); };
+
+      place();
+      g.update(1 / 60); // первый шаг: prev -> curr
+      let lastCam = coord(), repeats120 = 0, maxDelta = 0, changes120 = 0;
+      const deltas120 = [];
+      for (let i = 0; i < 24; i++) {
+        g.update(1 / 120);
+        const c = coord(); const d = Math.abs(c - lastCam);
+        deltas120.push(d); if (c !== lastCam) changes120++; else repeats120++;
+        if (d > maxDelta) maxDelta = d; lastCam = c;
+      }
+      check('0.4.1 интерполяция 120 Гц: позиция камеры меняется каждый кадр без повторов',
+        repeats120 === 0 && changes120 === 24 && maxDelta <= PLAYER.speedWalk / 120 + 0.005,
+        `повторов=${repeats120} maxDelta=${maxDelta.toFixed(4)}`);
+
+      place();
+      g.update(1 / 60);
+      lastCam = coord(); let repeats60 = 0; const deltas60 = [];
+      for (let i = 0; i < 12; i++) {
+        g.update(1 / 60);
+        const c = coord(); const d = Math.abs(c - lastCam);
+        deltas60.push(d); if (d < 1e-9) repeats60++; lastCam = c;
+      }
+      const stepMove = 3.6 / 60;
+      check('0.4.1 интерполяция 60 Гц: камера идёт ровным шагом каждый кадр',
+        repeats60 === 0 && deltas60.every((d) => Math.abs(d - stepMove) < 0.004),
+        `повторов=${repeats60} deltas=${deltas60.slice(0, 4).map((v) => v.toFixed(3)).join(',')}`);
+      input.keys = new Set();
+
+      // Босс и враги: середина между prev/curr, сброс при телепорте
+      g.goToZone(1, { from: 'forward' });
+      const boss = g.boss;
+      boss.active = true; boss.x = 10; boss.z = 5; g.resetInterpolation();
+      boss.x = 14;
+      g.applyRenderPose(0.5);
+      const midX = boss.model.position.x;
+      g.resetInterpolation(); g.applyRenderPose(0.5);
+      check('0.4.1 интерполяция противников: середина prev/curr и сброс при телепорте',
+        Math.abs(midX - 12) < 1e-6 && Math.abs(boss.model.position.x - 14) < 1e-6, `mid=${midX} reset=${boss.model.position.x}`);
+
+      // Пауза сбрасывает интерполяцию и не двигает камеру; продолжение — без рывка
+      place();
+      g.update(1 / 60); g.update(1 / 120);
+      const pxBeforePause = p.x;
+      g.pause();
+      const pausedSnap = p.prevX === p.x && p.prevZ === p.z;
+      g.update(1 / 120);
+      check('0.4.1 интерполяция: пауза сбрасывает prev=curr и камера стоит',
+        pausedSnap && Math.abs(g.camera.position.x - p.x) < 1e-9 && Math.abs(p.x - pxBeforePause) < 1e-9, `paused=${pausedSnap}`);
+      g.resume();
+      check('0.4.1 интерполяция: resume сбрасывает накопленный alpha', g.acc === 0 && p.prevX === p.x && p.prevZ === p.z);
+      input.keys = new Set();
+
+      // Респавн: без интерполяции через всю карту
+      g.run.hp = 1; p.invulnTimer = 0; p.dodgeTimer = 0;
+      g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+      g.respawn();
+      g.update(1 / 120);
+      check('0.4.1 интерполяция: респавн сбрасывает prev=curr, камера в точке чекпоинта',
+        g.state === 'playing' && p.prevX === p.x && p.prevZ === p.z && Math.hypot(g.camera.position.x - p.x, g.camera.position.z - p.z) < 1e-6,
+        `cam=${g.camera.position.x.toFixed(2)},${g.camera.position.z.toFixed(2)} p=${p.x.toFixed(2)},${p.z.toFixed(2)}`);
+    }
+
+    // ---- утечки: скелеты и материалы GLB ----
+    {
+      const e = new Enemy({ id: 't041_shadow_leak', x: 0, z: 0 }, 'shadow');
+      const skels = new Set(); let skinned = 0, sharedMat = null;
+      e.model.traverse((o) => { if (o.isSkinnedMesh) { skinned++; skels.add(o.skeleton); if (!sharedMat && o.material && !Array.isArray(o.material)) sharedMat = o.material; } });
+      check('0.4.1 GLB-враг: один общий скелет на все SkinnedMesh клона', e.usingGltf && skinned > 1 && skels.size === 1, `skinned=${skinned} skels=${skels.size}`);
+      let skDisposed = 0, sharedDisposed = 0, srcShared = false;
+      const sk = [...skels][0];
+      const origSk = sk.dispose.bind(sk); sk.dispose = () => { skDisposed++; origSk(); };
+      if (sharedMat) {
+        assets.gltfs.shadow.scene.traverse((o) => { if (o.material === sharedMat) srcShared = true; });
+        const origMat = sharedMat.dispose.bind(sharedMat); sharedMat.dispose = () => { sharedDisposed++; origMat(); };
+      }
+      e.dispose();
+      check('0.4.1 утечка: Enemy.dispose освобождает скелет и микшер', skDisposed === 1 && e.mixer === null, `skDisposed=${skDisposed}`);
+      check('0.4.1 утечка: Enemy.dispose не освобождает общий материал GLB', srcShared && sharedDisposed === 0, `src=${srcShared} disposed=${sharedDisposed}`);
+    }
+    {
+      const b = new Boss(4);
+      const mats = Object.values(b.gltfMats); const skels = new Set();
+      b.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton) skels.add(o.skeleton); });
+      let skD = 0, matD = 0, srcD = 0;
+      for (const s of skels) { const od = s.dispose.bind(s); s.dispose = () => { skD++; od(); }; }
+      for (const m of mats) { const od = m.dispose.bind(m); m.dispose = () => { matD++; od(); }; }
+      let srcMat = null; assets.gltfs.chimera.scene.traverse((o) => { if (!srcMat && o.material && !Array.isArray(o.material)) srcMat = o.material; });
+      let origSrc = null;
+      if (srcMat) { origSrc = srcMat.dispose; srcMat.dispose = () => { srcD++; origSrc.call(srcMat); }; }
+      b.dispose();
+      if (srcMat) srcMat.dispose = origSrc;
+      check('0.4.1 утечка: Boss.dispose освобождает общий скелет и клоны материалов фаз',
+        skels.size === 1 && skD === 1 && matD === mats.length && mats.length >= 9 && b.mixer === null && srcD === 0,
+        `skels=${skels.size} skD=${skD} matD=${matD}/${mats.length} srcD=${srcD}`);
+    }
+    {
+      let skCalls = 0;
+      const orig = THREE.Skeleton.prototype.dispose;
+      THREE.Skeleton.prototype.dispose = function patchedDispose() { skCalls++; return orig.call(this); };
+      try {
+        const { g } = make041Game();
+        g.startNewGame('t041-stress-leak');
+        g.goToZone(2, { from: 'forward' });
+        for (let i = 0; i < 6; i++) {
+          g.run.hp = 1; g.player.invulnTimer = 0; g.player.dodgeTimer = 0;
+          g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+          g.respawn();
+        }
+      } finally { THREE.Skeleton.prototype.dispose = orig; }
+      check('0.4.1 стресс: 6 возрождений в катакомбах освобождают скелеты GLB (без накопления)', skCalls >= 40, `dispose вызовов=${skCalls}`);
+    }
+
+    // ---- химера: контакт Swipe/Slam совпадает с уроном, замах не изменён ----
+    for (const kind of ['swipe', 'slam']) {
+      const boss = new Boss(4);
+      boss.active = true; boss.x = 0; boss.z = 0; boss.yaw = 0; boss.model.visible = true;
+      const cfg = BOSS[4];
+      const clipName = kind === 'swipe' ? 'Swipe' : 'Slam';
+      const windup = kind === 'swipe' ? cfg.swipeWindup : cfg.slamWindup;
+      const expectDmg = kind === 'swipe' ? cfg.swipeDamage : cfg.slamDamage;
+      const player = { x: 0, z: 1.8, inSafeZone: false };
+      const hits = []; let step = 0;
+      const ctx = {
+        nav: { lineOfSight: () => true, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] },
+        player, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
+        rng: { spawns: new Rng(1), ai: new Rng(2) }, settings: { hints: false }, state: 'playing', run: { flags: { rewards: [] } },
+        damagePlayer: (a, s, t) => { hits.push({ step, a, active: boss.activeClip, clip: boss.clips[clipName].time }); return true; },
+        isNearAltar: () => false, addCameraShake: noop, screamer: noop, revealBoss: noop, onBossRetreat: noop,
+        onBossRepelled: noop, onBossPhase: noop, onBossDyingDone: noop, bossSummon: noop,
+      };
+      boss._beginWindup(kind, windup, ctx, player);
+      let seeClip = null, afterClip = null, endActive = null, endState = null;
+      for (step = 1; step <= Math.round(windup * 60) + 30; step++) {
+        boss.update(1 / 60, ctx);
+        if (step === Math.round(windup * 30)) seeClip = boss.activeClip;
+        if (hits.length) { afterClip = boss.clips[clipName].time; endActive = boss.activeClip; endState = boss.state; break; }
+      }
+      const contact = boss._clipDuration(clipName) * 0.5;
+      check(`0.4.1 химера ${clipName}: замах и контакт — ${(windup * 60).toFixed(0)} шагов, урон ${expectDmg}`,
+        hits.length === 1 && Math.abs(hits[0].step - windup * 60) <= 1 && hits[0].a === expectDmg && seeClip === clipName && endState === 'recover',
+        `step=${hits[0] && hits[0].step} exp=${(windup * 60).toFixed(0)} dmg=${hits[0] && hits[0].a} clip=${seeClip} state=${endState}`);
+      check(`0.4.1 химера ${clipName}: урон на контактном кадре клипа (без Roar/опережения)`,
+        seeClip === clipName && hits[0] && Math.abs(afterClip - contact) < 0.03 && endActive === clipName,
+        `clip=${afterClip} contact=${contact.toFixed(3)} active=${endActive}`);
+      boss.dispose();
+    }
+    {
+      // Уклонение в игре: без уклонения урон в конце замаха, с уклонением — 0 урона; баланс не менялся
+      const runCase = (dodge) => {
+        const { g } = make041Game();
+        g.startNewGame('t041-dodge-' + (dodge ? 'y' : 'n'));
+        g.goToZone(4, { from: 'forward' });
+        const p = g.player, boss = g.boss;
+        const room = g.zone.rooms.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0];
+        const cx = room.x + Math.floor(room.w / 2), cy = room.y + Math.floor(room.h / 2);
+        p.x = cx * CELL + CELL / 2; p.z = cy * CELL + CELL / 2; p.yaw = 0; p.pitch = 0; p.dodgeCooldown = 0; p.dodgeTimer = 0;
+        g.run.hp = g.run.maxHp; g.run.stamina = g.run.staminaMax; g.run.exhausted = false;
+        g.acc = 0; g.resetInterpolation();
+        boss.active = true; boss.state = 'roam'; boss.x = p.x; boss.z = p.z - 1.8; boss.yaw = 0; boss.model.visible = true; boss.revealed = true;
+        g.run.hp = g.run.maxHp;
+        const hp0 = g.run.hp;
+        boss._beginWindup('swipe', BOSS[4].swipeWindup, g._bossCtx(), p);
+        let hitStep = 0;
+        const total = Math.round(BOSS[4].swipeWindup * 60) + 12;
+        for (let i = 1; i <= total; i++) {
+          if (dodge && i === Math.round(BOSS[4].swipeWindup * 60) - 5) g.performDodge();
+          g.stepSim(1 / 60);
+          if (!hitStep && g.run.hp < hp0) hitStep = i;
+        }
+        return { hp0, hp: g.run.hp, hitStep, dmg: BOSS[4].swipeDamage };
+      };
+      const normal = runCase(false);
+      const dodged = runCase(true);
+      check('0.4.1 уклонение: без уклонения свип наносит 18 урона на 27–28-м шаге (0.45 с)',
+        Math.abs(normal.hitStep - Math.round(BOSS[4].swipeWindup * 60)) <= 1 && normal.hp === normal.hp0 - BOSS[4].swipeDamage,
+        `hitStep=${normal.hitStep} hp=${normal.hp}/${normal.hp0}`);
+      check('0.4.1 уклонение: рывок за 5 шагов до контакта полностью избегает урона', dodged.hitStep === 0 && dodged.hp === dodged.hp0, `hp=${dodged.hp}/${dodged.hp0}`);
+    }
+
+    // ---- Тень, Страж, Гончая: синхронизация клипов, Block, баланс ----
+    {
+      const cfg = ENEMIES.shadow;
+      const sh = new Enemy({ id: 't041_shadow_sync', x: 0, z: 0 }, 'shadow');
+      const player = { x: 0, z: 1.5, inSafeZone: false };
+      const hits = []; let step = 0;
+      const ctx = mkEnemyCtx(player, (a) => hits.push({ step, a, clip: sh.clips.Reach.time, active: sh.curClip }));
+      sh.aggro = true; sh.state = 'chase'; sh.sawTimer = 3; sh.cooldown = 0;
+      for (step = 1; step <= 50 && !hits.length; step++) sh.update(1 / 60, ctx);
+      const reachDur = sh.clips.Reach.getClip().duration;
+      check('0.4.1 Тень: Reach — контакт на 10-м кадре совпадает с уроном в конце замаха',
+        hits.length === 1 && Math.abs(hits[0].step - (1 + cfg.windup * 60)) <= 1 && hits[0].active === 'Reach' && hits[0].a === cfg.damage && Math.abs(hits[0].clip - reachDur * (9 / 23)) < 0.03,
+        `step=${hits[0] && hits[0].step} exp=${(1 + cfg.windup * 60).toFixed(0)} clip=${hits[0] && hits[0].clip} contact=${(reachDur * 9 / 23).toFixed(3)}`);
+      sh.dispose();
+    }
+    {
+      const cfg = ENEMIES.guard;
+      const gd = new Enemy({ id: 't041_guard_sync', x: 0, z: 0 }, 'guard');
+      const player = { x: 0, z: 1.8, inSafeZone: false };
+      const hits = []; let step = 0;
+      const ctx = mkEnemyCtx(player, (a) => hits.push({ step, a, clip: gd.clips.Slash.time, active: gd.curClip }));
+      gd.aggro = true; gd.state = 'chase'; gd.sawTimer = 3; gd.cooldown = 0;
+      for (step = 1; step <= 60 && !hits.length; step++) gd.update(1 / 60, ctx);
+      const slashDur = gd.clips.Slash.getClip().duration;
+      check('0.4.1 Страж: Slash — контакт на 11-м кадре совпадает с уроном в конце замаха',
+        hits.length === 1 && Math.abs(hits[0].step - (1 + cfg.windupTime * 60)) <= 1 && hits[0].active === 'Slash' && hits[0].a === cfg.damage && Math.abs(hits[0].clip - slashDur * (10 / 23)) < 0.03,
+        `step=${hits[0] && hits[0].step} exp=${(1 + cfg.windupTime * 60).toFixed(0)} clip=${hits[0] && hits[0].clip} contact=${(slashDur * 10 / 23).toFixed(3)}`);
+      gd.dispose();
+    }
+    {
+      const cfg = ENEMIES.guard;
+      const gd = new Enemy({ id: 't041_guard_block', x: 0, z: 0 }, 'guard');
+      const player = { x: 0, z: 1.5, inSafeZone: false };
+      gd.facing = 0; gd.cooldown = 1.7;
+      const ctx = mkEnemyCtx(player);
+      const r = gd.takeDamage(20, 'sword', ctx);
+      const blockShown = gd.curClip === 'Block' && gd.blockTimer === 0.5;
+      for (let i = 0; i < 6; i++) gd.update(1 / 60, ctx);
+      const during = gd.curClip === 'Block';
+      for (let i = 0; i < 36; i++) gd.update(1 / 60, ctx);
+      check('0.4.1 Страж: Block — визуальный клип при блоке, урон 15% без изменения баланса',
+        r.blocked === true && Math.abs(r.dealt - 20 * cfg.blockFactor) < 1e-6 && blockShown && during && gd.cooldown > 0 && gd.state !== 'recover',
+        `blocked=${r.blocked} dealt=${r.dealt} clip=${gd.curClip} blockTimer=${gd.blockTimer}`);
+      check('0.4.1 Страж: после Block возвращается в Walk (кулдаун не тронут)', gd.curClip === 'Walk' && gd.cooldown > 0 && gd.cooldown < 1.7, `clip=${gd.curClip} cd=${gd.cooldown.toFixed(2)}`);
+      gd.dispose();
+
+      const gd2 = new Enemy({ id: 't041_guard_hammer', x: 0, z: 0 }, 'guard');
+      gd2.facing = 0; gd2.cooldown = 1.7;
+      const r2 = gd2.takeDamage(20, 'hammer', mkEnemyCtx(player));
+      check('0.4.1 Страж: молот по-прежнему пробивает блок и оглушает на 1.6 с',
+        r2.blocked === false && Math.abs(r2.dealt - 20) < 1e-6 && Math.abs(gd2.stagger - cfg.stunBreak) < 1e-6, `blocked=${r2.blocked} dealt=${r2.dealt} stagger=${gd2.stagger}`);
+      gd2.dispose();
+    }
+    {
+      const cfg = ENEMIES.hound;
+      const hd = new Enemy({ id: 't041_hound_clips', x: 0, z: 0 }, 'hound');
+      hd.aggro = true;
+      const near = (a, b) => Math.abs(a - b) < 0.02;
+      hd.state = 'windup'; hd._syncClip();
+      const cCrouch = hd.curClip === 'Crouch' && near(hd.clips.Crouch.timeScale, hd.clips.Crouch.getClip().duration / cfg.lungeWindup);
+      hd.state = 'lunge'; hd._syncClip();
+      const cLunge = hd.curClip === 'Lunge' && near(hd.clips.Lunge.timeScale, hd.clips.Lunge.getClip().duration / cfg.lungeTime);
+      hd.state = 'recover'; hd._syncClip();
+      const cRecover = hd.curClip === 'Recover' && near(hd.clips.Recover.timeScale, hd.clips.Recover.getClip().duration / cfg.recover);
+      check('0.4.1 Гончая: Crouch/Lunge/Recover растянуты на свои фазы (без изменения таймингов)', cCrouch && cLunge && cRecover, `crouch=${cCrouch} lunge=${cLunge} recover=${cRecover}`);
+      hd.dispose();
+
+      const hd2 = new Enemy({ id: 't041_hound_hit', x: 0, z: 0 }, 'hound');
+      const player = { x: 0, z: 3.2, inSafeZone: false };
+      const hits = []; let step = 0;
+      const ctx = mkEnemyCtx(player, (a) => hits.push({ step, a, active: hd2.curClip, clip: hd2.clips.Lunge.time }));
+      hd2.aggro = true; hd2.state = 'chase'; hd2.sawTimer = 3; hd2.cooldown = 0; hd2.facing = 0;
+      for (step = 1; step <= 80 && !hits.length; step++) hd2.update(1 / 60, ctx);
+      check('0.4.1 Гончая: рывок наносит урон во время клипа Lunge после замаха',
+        hits.length === 1 && hits[0].a === cfg.damage && hits[0].active === 'Lunge' && hits[0].step > 1 + cfg.lungeWindup * 60,
+        `step=${hits[0] && hits[0].step} active=${hits[0] && hits[0].active} dmg=${hits[0] && hits[0].a}`);
+      hd2.dispose();
+    }
+
+    // ---- один инстансный меш ореолов и общие материалы сцены ----
+    {
+      const { g } = make041Game();
+      g.startNewGame('t041-glow');
+      let sprites = 0; g.scene.traverse((o) => { if (o.isSprite) sprites++; });
+      const gm = g.world.glowMesh;
+      const inst = gm && gm.mesh && gm.mesh.geometry ? gm.mesh.geometry.instanceCount : 0;
+      check('0.4.1 ореолы: один инстансный меш вместо десятков Sprite',
+        sprites === 0 && !!gm && inst === g.world.glows.length && inst > 0, `sprites=${sprites} inst=${inst} glows=${g.world.glows.length}`);
+      let floorMat = null;
+      g.world.root.traverse((o) => { if (!floorMat && o.isInstancedMesh && o.material && o.material.isMeshStandardMaterial && o.material.roughnessMap) floorMat = o.material; });
+      let disposed = 0;
+      if (floorMat) { const od = floorMat.dispose.bind(floorMat); floorMat.dispose = () => { disposed++; od(); }; }
+      g.goToZone(1, { from: 'forward' });
+      g.goToZone(0, { from: 'back' });
+      let floorMat2 = null;
+      g.world.root.traverse((o) => { if (!floorMat2 && o.isInstancedMesh && o.material && o.material.isMeshStandardMaterial && o.material.roughnessMap) floorMat2 = o.material; });
+      check('0.4.1 материалы: общий PBR-материал переживает смену зоны и переиспользуется',
+        !!floorMat && floorMat === floorMat2 && disposed === 0 && !!floorMat.userData.shared,
+        `same=${floorMat === floorMat2} disposed=${disposed}`);
+    }
+  } finally {
+    restoreStorage();
+  }
 }
 
 // ================= ИТОГ =================
