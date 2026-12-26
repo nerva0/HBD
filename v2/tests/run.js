@@ -861,7 +861,7 @@ try {
   check(`Ассеты: загрузка без ошибок (${_ms} мс)`, assets.errors.length === 0, assets.errors.join(', '));
   check('Текстуры PBR: wall/floor/ruins/wood/metal (color+normal+rough)', ['wall', 'floor', 'ruins', 'wood', 'metal'].every((n) => assets.hasTextures(n, 'color', 'normal', 'rough')));
   check('Текстура paper и иллюстрации меню/концовок на месте', await (async () => {
-    const urls = ['textures/paper.jpg', 'img/menu_bg.jpg', 'img/ending_destroy.jpg', 'img/ending_free.jpg'].map((p) => new URL(`../../assets/${p}`, import.meta.url).href);
+    const urls = ['textures/paper.jpg', 'img/menu_bg.jpg', 'img/ending_destroy.jpg', 'img/ending_free.jpg'].map((p) => new URL(`../assets/${p}`, import.meta.url).href);
     const res = await Promise.all(urls.map((u) => fetch(u, { method: 'HEAD' }).then((r) => r.ok).catch(() => false)));
     return res.every(Boolean);
   })());
