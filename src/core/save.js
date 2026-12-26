@@ -22,7 +22,7 @@ export function deploymentName() {
 export const PROFILE = safeProfile();
 export const NS = `hbd:${deploymentName()}:${PROFILE ? PROFILE + ':' : ''}`;
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export const DEFAULT_SETTINGS = {
   master: 0.8,
@@ -44,6 +44,7 @@ export function defaultArchive() {
     secret: {},   // id -> true
     endings: [],  // 'destroy' | 'free'
     achievements: {},
+    lore: {},     // id осмотренного объекта -> true (0.6.0)
     records: { bestTime: null, bestSouls: null, runsFinished: 0 },
   };
 }
@@ -107,6 +108,7 @@ function normalizeArchive(saved) {
     notes: { ...a.notes, ...(saved.notes || {}) },
     memory: { ...a.memory, ...(saved.memory || {}) },
     secret: { ...a.secret, ...(saved.secret || {}) },
+    lore: { ...a.lore, ...(saved.lore || {}) },
     endings: Array.isArray(saved.endings) ? saved.endings.slice() : [],
     achievements: { ...(saved.achievements || {}) },
     records: { ...a.records, ...(saved.records || {}) },
@@ -131,7 +133,7 @@ export function saveArchive(a) {
   return ok;
 }
 
-// Версия 2 (0.5.0): счётчик смертей, открытые комнаты/события, версия формата.
+// Версия 3 (0.6.0): ключи/реликвии/осмотренные места/посещённые зоны; совместима с v2 и v1 через migrateRun.
 export function freshRun(seed) {
   return {
     version: SAVE_VERSION,
@@ -145,6 +147,7 @@ export function freshRun(seed) {
       notes: [], secret: [], memory: [], pickups: [], chests: [], barriers: [], statues: [],
       puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [],
       screamer1: false, screamerFinal: false, discovered: [], events: [], cutscenes: [],
+      keys: [], relics: [], lore: [], visited: [0],
     },
     deadEnemies: [],
     pos: { x: 0, z: 0 }, yaw: 0,
@@ -156,24 +159,27 @@ export function migrateRun(raw) {
   const base = freshRun(String(raw.seed ?? 'legacy'));
   const arr = (v) => (Array.isArray(v) ? v.slice() : []);
   const flags = { ...base.flags, ...(raw.flags && typeof raw.flags === 'object' ? raw.flags : {}) };
-  for (const k of ['notes', 'secret', 'memory', 'pickups', 'chests', 'barriers', 'statues', 'rewards', 'events', 'cutscenes']) {
+  for (const k of ['notes', 'secret', 'memory', 'pickups', 'chests', 'barriers', 'statues', 'rewards', 'events', 'cutscenes', 'keys', 'relics', 'lore', 'visited']) {
     flags[k] = arr(flags[k]);
   }
   flags.discovered = arr(flags.discovered);
   const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  const zoneNum = Math.max(0, Math.min(6, Math.floor(num(raw.zone, 0))));
+  const hadVisited = Array.isArray(raw.flags && raw.flags.visited) && raw.flags.visited.length > 0;
+  if (!hadVisited) flags.visited = [zoneNum];
   const run = {
     ...base,
     ...raw,
     version: SAVE_VERSION,
     seed: String(raw.seed ?? base.seed),
-    zone: Math.max(0, Math.min(4, Math.floor(num(raw.zone, 0)))),
+    zone: zoneNum,
     time: Math.max(0, num(raw.time, 0)),
     hp: num(raw.hp, base.hp), maxHp: Math.max(1, num(raw.maxHp, base.maxHp)),
     stamina: num(raw.stamina, base.stamina), staminaMax: Math.max(1, num(raw.staminaMax, base.staminaMax)),
     exhausted: !!raw.exhausted, timeSinceDamage: num(raw.timeSinceDamage, 99),
     souls: Math.max(0, num(raw.souls, 0)), weapon: raw.weapon || null,
     owned: arr(raw.owned), ammo: Math.max(0, num(raw.ammo, 0)), medkits: Math.max(0, num(raw.medkits, 1)),
-    wardCharges: Math.max(0, Math.min(2, Math.floor(num(raw.wardCharges, 0)))),
+    wardCharges: Math.max(0, Math.min(3, Math.floor(num(raw.wardCharges, 0)))),
     upgrades: { ...base.upgrades, ...(raw.upgrades && typeof raw.upgrades === 'object' ? raw.upgrades : {}) },
     altarsUsed: { ...(raw.altarsUsed && typeof raw.altarsUsed === 'object' ? raw.altarsUsed : {}) },
     deaths: Math.max(0, Math.floor(num(raw.deaths, 0))),

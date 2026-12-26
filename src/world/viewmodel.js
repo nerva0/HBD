@@ -1,6 +1,6 @@
 // Вид от первого лица 0.5.0: оружие + освещаемые анимированные руки/хват для всех пяти оружий.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { createWeaponModel } from './models.js?v=043';
+import { createWeaponModel } from './models.js?v=044';
 
 export const GLB_VM = {
   file:   { pos: [0.33, -0.27, -0.58], rot: [0.24, -0.30, 0.30], scale: 0.74 },

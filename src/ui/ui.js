@@ -1,7 +1,9 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=043';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=043';
-import { ZONES } from '../data/zones.js?v=043';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=044';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES, KEY_ITEMS, RELICS } from '../data/config.js?v=044';
+import { ZONES, ZONE_BY_ID } from '../data/zones.js?v=044';
+import { LORE, LORE_IDS } from '../data/lore.js?v=044';
+import { EPILOGUES } from '../data/scenes.js?v=044';
 
 const $ = (id) => document.getElementById(id);
 
@@ -46,7 +48,7 @@ export class UI {
     click('btn-menu-death', (game) => game.toMenu());
     click('btn-again', async (game) => { if (game) await this._requestNewGame(game); });
     click('btn-menu-victory', (game) => game.toMenu());
-    click('btn-victory-next', () => this.showVictoryStats());
+    click('btn-victory-next', () => this.victoryNext());
     click('btn-victory-skip', () => this.showVictoryStats());
     click('btn-cinematic-skip', (game) => { if (game && game.skipCinematic) game.skipCinematic(); });
     click('btn-journal', (game) => game.openJournal());
@@ -206,35 +208,58 @@ export class UI {
     this.setHudVisible(false);
   }
 
-  // Сначала показываем последствия выбора (арт + строки), статистика — по кнопке «Дальше»/«Пропустить».
+  // Финал в три фазы: последствия выбора → эпилог → статистика.
+  // «Дальше» ведёт по фазам, «Пропустить» сразу открывает итоги (статистику).
   showVictory(endingId, statsRows) {
     this.hideAllOverlays();
     const ending = ENDINGS[endingId] || ENDINGS.destroy;
     const scr = $('screen-victory');
     if (scr) {
-      scr.classList.remove('ending-destroy', 'ending-free', 'show-stats');
+      scr.classList.remove('ending-destroy', 'ending-free', 'show-stats', 'show-epilogue');
       scr.classList.add(endingId === 'free' ? 'ending-free' : 'ending-destroy');
     }
-    $('victory-title').textContent = ending.title;
-    const lines = $('victory-lines');
-    lines.innerHTML = '';
-    for (const ln of ending.lines) lines.appendChild(el('p', '', ln));
-    this._renderStats($('victory-stats'), statsRows);
     this._victoryId = endingId; this._victoryRows = statsRows;
     this.lastVictory = { id: endingId, rows: statsRows };
-    this._setVictoryPhase(false);
+    this._renderStats($('victory-stats'), statsRows);
+    this._setVictoryPhase(0);
     $('screen-victory').classList.remove('hidden');
     this.setHudVisible(false);
   }
-  _setVictoryPhase(stats) {
+  _setVictoryPhase(phase) {
     const scr = $('screen-victory'); if (!scr) return;
-    scr.classList.toggle('show-stats', !!stats);
+    const id = this._victoryId || 'destroy';
+    const ending = ENDINGS[id] || ENDINGS.destroy;
+    const epi = EPILOGUES[id] || EPILOGUES.destroy;
+    const stats = phase >= 2;
+    this._victoryPhase = stats ? 2 : phase;
+    scr.classList.toggle('show-stats', stats);
+    scr.classList.toggle('show-epilogue', !stats && phase === 1);
     const st = $('victory-stats'), next = $('victory-next-row'), act = $('victory-actions');
     if (st) st.classList.toggle('hidden', !stats);
-    if (next) next.classList.toggle('hidden', !!stats);
     if (act) act.classList.toggle('hidden', !stats);
+    if (next) { next.classList.toggle('hidden', stats); const nb = $('btn-victory-next'); if (nb) nb.textContent = phase === 0 ? 'ДАЛЬШЕ: ЭПИЛОГ' : 'ДАЛЬШЕ — ИТОГИ'; }
+    const kicker = $('victory-kicker'), title = $('victory-title'), lines = $('victory-lines');
+    if (stats) {
+      if (kicker) kicker.textContent = 'ИТОГИ';
+      if (title) title.textContent = ending.title;
+      if (lines) { lines.innerHTML = ''; for (const ln of ending.lines) lines.appendChild(el('p', '', ln)); }
+    } else if (phase === 1) {
+      if (kicker) kicker.textContent = epi.kicker || 'ЭПИЛОГ';
+      if (title) title.textContent = epi.title;
+      if (lines) { lines.innerHTML = ''; for (const ln of epi.lines) lines.appendChild(el('p', '', ln)); }
+    } else {
+      if (kicker) kicker.textContent = 'КОНЦОВКА';
+      if (title) title.textContent = ending.title;
+      if (lines) { lines.innerHTML = ''; for (const ln of ending.lines) lines.appendChild(el('p', '', ln)); }
+    }
   }
-  showVictoryStats() { this._setVictoryPhase(true); }
+  victoryNext() {
+    const p = this._victoryPhase == null ? 0 : this._victoryPhase;
+    if (p >= 2) return;
+    this._setVictoryPhase(p + 1);
+  }
+  // Совместимость: «Пропустить» и старые вызовы сразу открывают статистику.
+  showVictoryStats() { this._setVictoryPhase(2); }
 
   // ===================== ПОСТАНОВОЧНЫЕ СЦЕНЫ =====================
   showCinematic(data) {
@@ -299,7 +324,10 @@ export class UI {
     setText('weapon-name', h.weaponName || 'БЕЗ ОРУЖИЯ');
     setText('weapon-sub', h.weaponSub || '');
     setText('weapon-extra', h.weaponExtra || '');
-    setText('medkit-count', `×${h.medkits}` + (h.wardCharges ? ` · оберег ×${h.wardCharges}` : ''));
+    setText('medkit-count', `×${h.medkits}` + (h.wardCharges ? ` · оберег ×${h.wardCharges}/${h.wardMax || 2}` : ''));
+    const objEl = $('objective'), objTxt = $('objective-text');
+    if (objTxt) objTxt.textContent = h.objective || '';
+    if (objEl) objEl.classList.toggle('hidden', !h.objective);
     setText('fps-counter', `${h.fps} FPS`);
     setText('zone-name', h.zoneName || '');
     const zn = $('zone-name'); if (zn) zn.className = h.zoneClass || '';
@@ -392,10 +420,17 @@ export class UI {
   }
   hideJournal() { $('modal-journal').classList.add('hidden'); }
 
-  _noteZone(id) {
+  _noteZone(id, visited) {
     for (const z of ZONES) {
-      if ((z.pickups || []).some((p) => p.ref === id)) return z.zoneTitle;
+      if (visited && !visited.includes(z.id)) continue;
+      if ((z.pickups || []).some((p) => p.ref === id && (p.kind === 'note' || p.kind === 'secret' || p.kind === 'memory'))) return z.zoneTitle;
       if (z.cache && (z.cache.memory === id || z.cache.secret === id)) return z.zoneTitle;
+    }
+    return '';
+  }
+  _loreZone(id) {
+    for (const z of ZONES) {
+      if ((z.lore || []).some((l) => l.id === id)) return z.zoneTitle;
     }
     return '';
   }
@@ -405,11 +440,13 @@ export class UI {
     if (!archive) return;
     const archCount = (map, ids) => ids.filter((id) => map && map[id]).length;
     const tabs = [
-      { id: 'main', label: `Основные ${archCount(archive.notes, MAIN_NOTE_IDS)}/${MAIN_NOTE_IDS.length}`, count: MAIN_NOTE_IDS.length },
-      { id: 'optional', label: `Дополнительные ${archCount(archive.notes, OPTIONAL_NOTE_IDS)}/${OPTIONAL_NOTE_IDS.length}`, count: OPTIONAL_NOTE_IDS.length },
-      { id: 'secret', label: `Секретные ${archCount(archive.secret, SECRET_NOTE_IDS)}/${SECRET_NOTE_IDS.length}`, count: SECRET_NOTE_IDS.length },
-      { id: 'memory', label: `Память ${archCount(archive.memory, MEMORY_IDS)}/${MEMORY_IDS.length}`, count: MEMORY_IDS.length },
+      { id: 'main', label: `Основные ${archCount(archive.notes, MAIN_NOTE_IDS)}/${MAIN_NOTE_IDS.length}` },
+      { id: 'optional', label: `Дополнительные ${archCount(archive.notes, OPTIONAL_NOTE_IDS)}/${OPTIONAL_NOTE_IDS.length}` },
+      { id: 'secret', label: `Секретные ${archCount(archive.secret, SECRET_NOTE_IDS)}/${SECRET_NOTE_IDS.length}` },
+      { id: 'memory', label: `Память ${archCount(archive.memory, MEMORY_IDS)}/${MEMORY_IDS.length}` },
+      { id: 'lore', label: `Места ${archCount(archive.lore, LORE_IDS)}/${LORE_IDS.length}` },
     ];
+    if (!this._journal.tab || !tabs.some((t) => t.id === this._journal.tab)) this._journal.tab = 'main';
     const tabsEl = $('journal-tabs'); tabsEl.innerHTML = '';
     for (const t of tabs) {
       const b = el('button', 'jtab' + (this._journal.tab === t.id ? ' active' : ''), t.label);
@@ -420,13 +457,14 @@ export class UI {
     const tab = this._journal.tab;
     const arrMap = (arr) => Object.fromEntries((arr || []).map((id) => [id, true]));
     const rf = run ? run.flags : {};
+    const visited = run && rf.visited ? rf.visited : null;
     let ids = [], archMap = {}, runMap = {};
     if (tab === 'main') { ids = MAIN_NOTE_IDS; archMap = archive.notes || {}; runMap = arrMap(rf.notes); }
     else if (tab === 'optional') { ids = OPTIONAL_NOTE_IDS; archMap = archive.notes || {}; runMap = arrMap(rf.notes); }
     else if (tab === 'secret') { ids = SECRET_NOTE_IDS; archMap = archive.secret || {}; runMap = arrMap(rf.secret); }
-    else { ids = MEMORY_IDS; archMap = archive.memory || {}; runMap = arrMap(rf.memory); }
+    else if (tab === 'memory') { ids = MEMORY_IDS; archMap = archive.memory || {}; runMap = arrMap(rf.memory); }
+    else { ids = LORE_IDS; archMap = archive.lore || {}; runMap = arrMap(rf.lore); }
     if (tab === 'main' || tab === 'optional') {
-      // В общем архиве notes лежат и основные, и дополнительные — фильтруем по категории.
       const src = tab;
       const filt = (m) => Object.fromEntries(Object.entries(m || {}).filter(([id]) => NOTES[id] && NOTES[id].cat === src));
       archMap = filt(archMap); runMap = filt(runMap);
@@ -436,18 +474,25 @@ export class UI {
     const runMain = run ? run.flags.notes.filter((id) => NOTES[id] && NOTES[id].cat === 'main').length : 0;
     const runMem = run ? run.flags.memory.length : 0;
     const runSec = run ? run.flags.secret.length : 0;
+    const runLore = run ? (run.flags.lore || []).length : 0;
+    const runKeys = run ? (run.flags.keys || []).length : 0;
+    const runRelics = run ? (run.flags.relics || []).length : 0;
     const ach = archive.achievements || {};
     const achLine = ach.crypt_keeper ? ' · достижение: «Хранитель крипты»' : '';
-    $('journal-progress').textContent = `В забеге: основные ${runMain}/${MAIN_NOTE_IDS.length} · память ${runMem}/${MEMORY_IDS.length} · секретные ${runSec}/${SECRET_NOTE_IDS.length}${achLine}`;
+    $('journal-progress').textContent = `В забеге: основные ${runMain}/${MAIN_NOTE_IDS.length} · память ${runMem}/${MEMORY_IDS.length} · секретные ${runSec}/${SECRET_NOTE_IDS.length} · места ${runLore}/${LORE_IDS.length} · ключи ${runKeys}/${Object.keys(KEY_ITEMS).length} · реликвии ${runRelics}/${Object.keys(RELICS).length}${achLine}`;
     const missingMain = MAIN_NOTE_IDS.filter((id) => !inRun(id));
+    // Подсказки без спойлеров: зоны показываем только для уже посещённых мест, финалы не называем.
     let hintText;
     if (tab === 'main') {
-      const zones = [...new Set(missingMain.map((id) => this._noteZone(id)).filter(Boolean))];
-      hintText = 'Печать в тронный зал поддаётся, когда в текущем забеге собраны все основные записки и Зверь отступил в руинах.';
-      if (missingMain.length && zones.length) hintText += ` Не хватает в забеге: ${zones.join(', ')}.`;
+      const zones = [...new Set(missingMain.map((id) => this._noteZone(id, visited)).filter(Boolean))];
+      hintText = 'Основные записки открывают путь дальше. Для прохождения не нужно собирать всё подземелье — только их.';
+      if (missingMain.length && zones.length) hintText += ` Не найдено в пройденных местах: ${zones.join(', ')}.`;
+      if (missingMain.length && visited && missingMain.some((id) => !this._noteZone(id, visited))) hintText += ' Часть записок ещё впереди.';
     } else if (tab === 'secret' || tab === 'memory') {
-      hintText = 'Для «Освобождения» в текущем забеге нужны все обрывки памяти и оба секретных материала.';
-    } else hintText = 'Дополнительные записки раскрывают мир, но не открывают финал.';
+      hintText = 'Обрывки памяти и секретные документы не обязательны для простого прохождения. Они нужны тем, кто хочет понять больше и оставить Вальдхейму шанс.';
+    } else if (tab === 'lore') {
+      hintText = 'Осмотренные места показывают, как здесь жили до тебя. Они не нужны для прохождения, но раскрывают мир.';
+    } else hintText = 'Дополнительные записки раскрывают мир и не открывают финал.';
     $('journal-hint').textContent = hintText;
 
     const listEl = $('journal-list'); listEl.innerHTML = '';
@@ -458,20 +503,22 @@ export class UI {
 
     for (const id of ids) {
       const r = inRun(id), a = inArch(id);
-      const meta = tab === 'memory' ? MEMORY[id] : NOTES[id];
+      const meta = tab === 'memory' ? MEMORY[id] : tab === 'lore' ? LORE[id] : NOTES[id];
       const btn = el('button', 'jentry' + (!r && !a ? ' locked' : '') + (r ? ' in-run' : (a ? ' archive-only' : '')) + (id === this._journal.selected ? ' active' : ''));
       btn.type = 'button';
       if (r || a) {
         const titleSpan = el('span', '', meta.title);
-        if (r) titleSpan.appendChild(el('span', 'jstatus', 'СЕЙЧАС'));
+        if (r) titleSpan.appendChild(el('span', 'jstatus', tab === 'lore' ? 'ОСМОТРЕНО' : 'СЕЙЧАС'));
         else titleSpan.appendChild(el('span', 'jstatus', 'АРХИВ'));
         btn.appendChild(titleSpan);
-        btn.appendChild(el('small', '', (tab === 'memory' ? 'Обрывок памяти' : meta.author) + (r && a ? ' · есть в архиве' : '')));
+        const sub = tab === 'memory' ? 'Обрывок памяти' : tab === 'lore' ? `Осмотренное место${this._loreZone(id) ? ' · ' + this._loreZone(id) : ''}` : meta.author;
+        btn.appendChild(el('small', '', sub + (r && a ? ' · есть в архиве' : '')));
         btn.addEventListener('click', () => { this._journal.selected = id; this._renderJournal(); });
       } else {
-        btn.appendChild(el('span', '', tab === 'secret' ? '??? — секрет не найден' : tab === 'memory' ? '??? — память не восстановлена' : '??? — запись не найдена'));
-        const z = tab === 'main' ? this._noteZone(id) : '';
-        btn.appendChild(el('small', '', z ? `Поиск: ${z}` : 'Поиск в подземелье'));
+        const label = tab === 'secret' ? '??? — документ не найден' : tab === 'memory' ? '??? — память не восстановлена' : tab === 'lore' ? '??? — место не осмотрено' : '??? — запись не найдена';
+        btn.appendChild(el('span', '', label));
+        const z = tab === 'main' ? this._noteZone(id, visited) : tab === 'lore' ? (visited && visited.length ? this._loreZone(id) : '') : '';
+        btn.appendChild(el('small', '', z ? `Поиск: ${z}` : (tab === 'main' ? 'Поиск в подземелье' : tab === 'lore' ? 'Где-то в подземелье' : 'Поиск в подземелье')));
       }
       listEl.appendChild(btn);
     }
@@ -479,13 +526,14 @@ export class UI {
     const textEl = $('journal-text'); textEl.innerHTML = '';
     if (this._journal.selected) {
       const id = this._journal.selected;
-      const meta = tab === 'memory' ? MEMORY[id] : NOTES[id];
+      const meta = tab === 'memory' ? MEMORY[id] : tab === 'lore' ? LORE[id] : NOTES[id];
       const r = inRun(id), a = inArch(id);
       textEl.appendChild(el('h3', '', meta.title));
-      textEl.appendChild(el('div', 'jmeta', (tab === 'memory' ? 'Обрывок памяти' : meta.author) + (r ? ' · найден в этом забеге' : (a ? ' · только в архиве прошлого забега' : ''))));
+      const metaLine = tab === 'memory' ? 'Обрывок памяти' : tab === 'lore' ? `Осмотренное место · ${this._loreZone(id) || ''}` : meta.author;
+      textEl.appendChild(el('div', 'jmeta', metaLine + (r ? ' · есть в этом забеге' : (a ? ' · только в архиве прошлого забега' : ''))));
       textEl.appendChild(el('div', 'jbody', meta.text));
     } else {
-      textEl.appendChild(el('div', 'journal-empty', 'Пока ничего не найдено. Записки и обрывки памяти лежат в комнатах подземелья — ищи и читай.'));
+      textEl.appendChild(el('div', 'journal-empty', 'Пока ничего не найдено. Записки, обрывки памяти и примечательные места ждут в комнатах подземелья — ищи, читай и осматривайся.'));
     }
   }
 
@@ -540,10 +588,15 @@ export class UI {
   hideAltar() { $('modal-altar').classList.add('hidden'); }
 
   // ===================== ВОСПОМИНАНИЕ =====================
-  showNarration(title, text) {
-    $('narration-title').textContent = title || 'ОБРЫВОК ПАМЯТИ';
-    $('narration-text').textContent = text || '';
-    $('modal-narration').classList.remove('hidden');
+  showNarration(title, text, opts = {}) {
+    const o = opts || {};
+    const k = $('narration-kicker'), t = $('narration-title'), m = $('narration-meta'), b = $('narration-text');
+    if (k) k.textContent = o.kicker || 'ОБРЫВОК ПАМЯТИ';
+    if (t) t.textContent = title || '';
+    if (m) { m.textContent = o.meta || ''; m.classList.toggle('hidden', !o.meta); }
+    if (b) b.textContent = text || '';
+    const modal = $('modal-narration');
+    if (modal) { modal.classList.remove('hidden'); modal.dataset.kind = o.kicker || ''; }
   }
   hideNarration() { $('modal-narration').classList.add('hidden'); }
 

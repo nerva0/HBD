@@ -1,6 +1,6 @@
 // Процедурные 3D-модели: оружие, статуи духов, сундуки, алтари, барьеры, порталы, трон, печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=043';
+import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=044';
 
 // Общие материалы пропсов (переживают смену зоны вместе с WebGL-программами).
 const _matCache = new Map();
@@ -307,6 +307,22 @@ export function createBarrierModel(type) {
     box(g, 0.07, 1.1, 0.6, 0.1, 1.5, 0, crack, 0, 0, -0.3);
     box(g, 0.06, 0.8, 0.6, 0.45, 0.8, 0, crack, 0, 0, 0.25);
     box(g, 0.06, 0.6, 0.6, -0.55, 0.7, 0, crack, 0, 0, -0.45);
+  } else if (type === 'lock') {
+    // Запертая дверь: дубовые доски, железные полосы и большой замок.
+    const wood = lam(0x4a3524);
+    const woodDark = lam(0x2a1d13);
+    const iron = lam(0x55524c);
+    const gold = lam(0xc59a46);
+    box(g, 2.95, 3.55, 0.18, 0, 1.78, -0.06, woodDark);
+    box(g, 2.65, 3.2, 0.14, 0, 1.68, 0.06, wood);
+    for (const px of [-1.05, 0, 1.05]) box(g, 0.66, 3.0, 0.08, px, 1.66, 0.14, px === 0 ? wood : woodDark);
+    for (const y of [0.55, 1.72, 2.9]) box(g, 2.75, 0.13, 0.1, 0, y, 0.19, iron);
+    box(g, 0.22, 0.26, 0.09, -0.86, 1.62, 0.24, iron);
+    box(g, 0.22, 0.26, 0.09, 0.86, 1.62, 0.24, iron);
+    // замок и замочная скважина
+    box(g, 0.34, 0.42, 0.12, 0, 1.72, 0.25, gold);
+    box(g, 0.1, 0.2, 0.14, 0, 1.64, 0.28, lam(0x17120e));
+    for (const sx of [-1, 1]) box(g, 0.14, 3.6, 0.32, sx * 1.44, 1.8, 0.02, woodDark);
   } else {
     // seal
     const dark = lam(0x231a16);
@@ -407,6 +423,40 @@ export function createPickupModel(kind, ref) {
     cyl(g, 0.15, 0.23, 0.42, 0, 0.21, 0, lam(0x2f3a42), 0, 0, 8);
     bakeStatic(g, [core, halo]);
     g.userData = { spin: core, halo };
+  } else if (kind === 'key') {
+    // Ключ на подставке: железный стержень с кольцом и бородкой.
+    const gold = lam(0xd8b056, { emissive: 0x2a1c06, emissiveIntensity: 0.7 });
+    const dark = lam(0x8a6a2c);
+    const spin = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.035, 6, 16), gold);
+    ring.position.set(-0.2, 0, 0); spin.add(ring);
+    box(spin, 0.24, 0.065, 0.065, 0.08, 0, 0, gold);
+    box(spin, 0.07, 0.13, 0.06, 0.32, 0.04, 0, gold);
+    box(spin, 0.07, 0.1, 0.06, 0.2, 0.04, 0, dark);
+    spin.position.y = 1.1;
+    g.add(spin);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.02, 6, 22), basic(0xffd27a, { transparent: true, opacity: 0.7 }));
+    halo.rotation.x = -Math.PI / 2; halo.position.y = 1.1; g.add(halo);
+    cyl(g, 0.2, 0.26, 0.7, 0, 0.35, 0, lam(0x40342a), 0, 0, 8);
+    box(g, 0.34, 0.06, 0.34, 0, 0.72, 0, lam(0x6a5a48));
+    bakeStatic(g, [spin, halo]);
+    g.userData = { spin, halo };
+  } else if (kind === 'relic') {
+    // Реликвия: мерцающий медальон в оправе на постаменте.
+    const metal = lam(0xd8b056, { emissive: 0x3a2808, emissiveIntensity: 0.8 });
+    const gem = basic(0x9fe8ff);
+    const spin = new THREE.Group();
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 14), metal);
+    disc.rotation.x = Math.PI / 2; spin.add(disc);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), gem);
+    core.position.z = 0.05; spin.add(core);
+    spin.position.y = 1.15; g.add(spin);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.022, 6, 24), basic(0x9fe8ff, { transparent: true, opacity: 0.72 }));
+    halo.rotation.x = -Math.PI / 2; halo.position.y = 1.15; g.add(halo);
+    cyl(g, 0.24, 0.34, 0.24, 0, 0.12, 0, lam(0x43382d), 0, 0, 8);
+    cyl(g, 0.13, 0.22, 0.74, 0, 0.6, 0, lam(0x5a4c3c), 0, 0, 8);
+    bakeStatic(g, [spin, halo]);
+    g.userData = { spin, halo };
   } else {
     // записка / секрет
     const isSecret = kind === 'secret';
@@ -456,5 +506,82 @@ export function createCacheModel() {
   const orb = sphere(g, 0.12, 0, 1.0, 0, uniqBasic(0xffd27a));
   bakeStatic(g, [lid, crown, orb]);
   g.userData = { lid, crown, orb };
+  return g;
+}
+
+// ================== ОСМАТРИВАЕМЫЕ ОБЪЕКТЫ ЛОРА 0.6.0 ==================
+export function createLoreModel(kind) {
+  const g = new THREE.Group();
+  const wood = lam(0x4b3522), woodDark = lam(0x2c1e14), stone = lam(0x6c6558), stoneDark = lam(0x3a352e);
+  const gold = lam(0xbd9546), iron = lam(0x56534e), paper = lam(0xe2d2ae, { emissive: 0x2a2416, emissiveIntensity: 0.5 });
+  const canvas = lam(0x252a2c), canvasWarm = lam(0x3a2c22);
+  if (kind === 'mural') {
+    // Большое панно/фреска на каменном основании (стоит у стены).
+    box(g, 2.7, 0.22, 0.34, 0, 0.11, 0, stoneDark);
+    box(g, 2.6, 2.0, 0.12, 0, 1.2, 0, stone);
+    box(g, 2.35, 1.72, 0.06, 0, 1.2, 0.09, canvasWarm);
+    box(g, 2.55, 0.14, 0.18, 0, 2.26, 0.02, gold);
+    box(g, 2.55, 0.14, 0.18, 0, 0.16, 0.02, gold);
+    // четыре фигуры-силуэта и корона
+    for (let i = 0; i < 4; i++) box(g, 0.3, 0.72 + (i % 2) * 0.22, 0.05, -0.72 + i * 0.48, 1.18, 0.14, i % 2 ? gold : canvas);
+    box(g, 0.42, 0.2, 0.05, 0, 1.86, 0.14, gold);
+    cone(g, 0.09, 0.2, -0.12, 2.04, 0.14, gold); cone(g, 0.09, 0.2, 0.12, 2.04, 0.14, gold); box(g, 0.12, 0.16, 0.05, 0, 2.02, 0.14, gold);
+  } else if (kind === 'portrait') {
+    box(g, 1.3, 1.75, 0.1, 0, 1.15, 0, woodDark);
+    box(g, 1.08, 1.52, 0.06, 0, 1.15, 0.06, canvas);
+    box(g, 1.28, 0.14, 0.16, 0, 1.98, 0.02, gold); box(g, 1.28, 0.14, 0.16, 0, 0.32, 0.02, gold);
+    box(g, 0.14, 1.8, 0.16, -0.62, 1.15, 0.02, gold); box(g, 0.14, 1.8, 0.16, 0.62, 1.15, 0.02, gold);
+    // фигура с короной
+    box(g, 0.52, 0.72, 0.04, 0, 1.02, 0.1, lam(0x3d2a20));
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), lam(0x8a7156)); head.position.set(0, 1.56, 0.1); g.add(head);
+    box(g, 0.36, 0.1, 0.08, 0, 1.76, 0.1, gold); cone(g, 0.05, 0.16, -0.12, 1.88, 0.1, gold); cone(g, 0.05, 0.2, 0, 1.9, 0.1, gold); cone(g, 0.05, 0.16, 0.12, 1.88, 0.1, gold);
+    box(g, 1.5, 0.16, 0.5, 0, 0.08, 0, woodDark);
+  } else if (kind === 'rack') {
+    const back = lam(0x3a2617);
+    box(g, 2.0, 1.85, 0.1, 0, 1.0, -0.1, back);
+    for (const x of [-0.92, 0.92]) box(g, 0.12, 1.95, 0.34, x, 1.0, 0, woodDark);
+    box(g, 2.05, 0.14, 0.38, 0, 1.92, 0, woodDark); box(g, 2.05, 0.1, 0.38, 0, 0.16, 0, woodDark);
+    // алебарды
+    for (let i = 0; i < 4; i++) {
+      const x = -0.62 + i * 0.42;
+      cyl(g, 0.035, 0.035, 1.9, x, 1.06, 0.16, wood, 0, 0, 0, 6);
+      if (i % 2 === 0) { box(g, 0.3, 0.08, 0.04, x + 0.12, 2.02, 0.16, iron); box(g, 0.1, 0.34, 0.04, x + 0.25, 1.9, 0.16, iron); }
+      else { box(g, 0.16, 0.1, 0.05, x, 2.06, 0.16, iron); cone(g, 0.05, 0.22, x, 2.22, 0.16, iron); }
+    }
+    // железная маска с вмятиной
+    box(g, 0.34, 0.42, 0.14, 0.56, 1.32, 0.22, iron); box(g, 0.28, 0.08, 0.16, 0.56, 1.4, 0.24, lam(0x1c1a18));
+  } else if (kind === 'hearth') {
+    box(g, 1.8, 0.22, 0.9, 0, 0.11, 0, stoneDark);
+    for (const x of [-0.72, 0.72]) box(g, 0.36, 1.35, 0.72, x, 0.88, 0, stone);
+    box(g, 1.86, 0.28, 0.8, 0, 1.66, 0, stoneDark); box(g, 1.5, 1.2, 0.16, 0, 0.9, -0.34, stoneDark);
+    cyl(g, 0.42, 0.34, 0.46, 0, 0.4, 0.04, lam(0x27221e), 0, 0, 8);
+    for (const i of [-1, 1]) box(g, 0.7, 0.12, 0.14, i * 0.14, 0.2, 0.06, woodDark, 0, 0.3 * i, 0.15 * i);
+    box(g, 1.4, 0.08, 0.36, 0, 0.72, 0.42, wood); box(g, 1.2, 0.08, 0.3, 0, 0.62, 0.42, woodDark);
+  } else if (kind === 'desk') {
+    box(g, 1.7, 0.09, 0.8, 0, 0.78, 0, wood);
+    for (const [x, z] of [[-0.74, -0.32], [0.74, -0.32], [-0.74, 0.32], [0.74, 0.32]]) box(g, 0.12, 0.76, 0.12, x, 0.38, z, woodDark);
+    box(g, 0.5, 0.5, 0.66, 0.52, 0.5, 0, woodDark); box(g, 1.42, 0.08, 0.06, 0, 0.62, -0.36, woodDark);
+    // бумаги, чернильница, свеча
+    box(g, 0.46, 0.012, 0.32, -0.26, 0.832, 0.05, paper, 0, 0.18); box(g, 0.32, 0.012, 0.24, 0.04, 0.842, -0.06, paper, 0, -0.22);
+    cyl(g, 0.055, 0.06, 0.09, -0.56, 0.87, -0.22, iron, 0, 0, 0, 6); cyl(g, 0.014, 0.014, 0.28, -0.54, 1.02, -0.22, paper, 0.35, 0, 0.2, 6);
+    cyl(g, 0.04, 0.045, 0.2, 0.6, 0.93, 0.2, lam(0xd8ccb0), 0, 0, 0, 6);
+    box(g, 0.24, 0.34, 0.04, -0.68, 0.98, 0.12, lam(0x2e2a24));
+  } else if (kind === 'shrine') {
+    box(g, 1.0, 0.16, 0.8, 0, 0.08, 0, stoneDark);
+    box(g, 0.8, 0.86, 0.62, 0, 0.6, 0, stone);
+    box(g, 0.96, 0.12, 0.74, 0, 1.08, 0, gold);
+    cyl(g, 0.36, 0.26, 0.24, 0, 1.26, 0, gold, 0, 0, 0, 10);
+    cyl(g, 0.3, 0.3, 0.04, 0, 1.36, 0, lam(0x1c5a70, { emissive: 0x0e3a4a, emissiveIntensity: 0.7 }), 0, 0, 0, 10);
+    for (const x of [-0.34, 0.34]) { cyl(g, 0.04, 0.05, 0.28, x, 1.28, 0.2, lam(0xd8ccb0), 0, 0, 0, 6); }
+    box(g, 0.56, 0.5, 0.04, 0, 0.62, 0.33, lam(0x6a1c1c));
+  } else {
+    // plaque — каменная стела с табличкой
+    box(g, 0.92, 0.24, 0.6, 0, 0.12, 0, stoneDark);
+    box(g, 0.78, 1.16, 0.4, 0, 0.82, 0, stone);
+    box(g, 0.94, 0.12, 0.46, 0, 1.44, 0, stoneDark);
+    box(g, 0.62, 0.56, 0.06, 0, 0.92, 0.21, lam(0x9a927f));
+    for (let i = 0; i < 4; i++) box(g, 0.44 - (i % 2) * 0.12, 0.03, 0.03, 0, 1.1 - i * 0.11, 0.25, lam(0x2e2a22));
+  }
+  bakeStatic(g);
   return g;
 }

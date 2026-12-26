@@ -1,8 +1,8 @@
 // Случайные события зон 0.5.0: детерминированы сидом забега, не ломают сюжетные предметы и финалы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { hashSeed, Rng } from '../core/rng.js?v=043';
-import { ALTAR_SAFE_RADIUS, CELL } from '../data/config.js?v=043';
-import { Enemy } from '../entities/enemies.js?v=043';
+import { hashSeed, Rng } from '../core/rng.js?v=044';
+import { ALTAR_SAFE_RADIUS, CELL } from '../data/config.js?v=044';
+import { Enemy } from '../entities/enemies.js?v=044';
 
 export class RandomEvents {
   constructor(game) {
@@ -13,14 +13,16 @@ export class RandomEvents {
   // Вызывается при входе в зону (один раз на зону за забег).
   onEnterZone(zoneId) {
     const g = this.game, run = g.run;
-    if (!run || zoneId === 4) return null;
+    const def = g.zoneDef || {};
+    if (!run || zoneId === 4 || def.palette === 'throne') return null;
     const key = `evt_${zoneId}`;
     const done = run.flags.events || (run.flags.events = []);
     if (done.includes(key + '_cold') || done.includes(key + '_tremor') || done.includes(key + '_whisper') || done.includes(key + '_shade')) return null;
     const rng = new Rng(hashSeed(`events|${run.seed}|${zoneId}|${done.length}`));
-    const chance = zoneId === 0 ? 0.45 : 0.65;
+    const first = zoneId === 0;
+    const chance = first ? 0.45 : 0.65;
     if (!rng.chance(chance)) return null;
-    const pool = zoneId === 0 ? ['tremor', 'whisper'] : ['tremor', 'cold', 'whisper', 'shade'];
+    const pool = first ? ['tremor', 'whisper'] : (def.palette === 'garrison' ? ['tremor', 'whisper', 'cold'] : ['tremor', 'cold', 'whisper', 'shade']);
     const pick = pool[Math.floor(rng.float() * pool.length)];
     return this.trigger(pick, zoneId, rng);
   }

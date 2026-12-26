@@ -1,7 +1,8 @@
 // Генерация карты HBD 0.5.0: комнаты с высотами/потолками, сдвиги по сиду, коридоры-рампы,
 // обходные связи, секретные комнаты, барьеры на коридорах, факелы и лут.
-import { CELL, WALL_H } from '../data/config.js?v=043';
-import { roomCell } from '../data/zones.js?v=043';
+import { CELL, WALL_H } from '../data/config.js?v=044';
+import { roomCell } from '../data/zones.js?v=044';
+import { LORE } from '../data/lore.js?v=044';
 
 export const SOLID = 0;
 export const FLOOR = 1;
@@ -45,17 +46,21 @@ function layoutRooms(def, streams) {
   return rooms;
 }
 
-function chooseSecretRoom(def, rooms, streams) {
+// До двух секретных комнат из списка кандидатов: выбор по сиду, без пересечений с уже размещёнными.
+function chooseSecretRooms(def, rooms, streams, maxCount = 2) {
   const cands = def.secretRooms || [];
-  if (!cands.length) return null;
+  if (!cands.length) return [];
   const start = Math.floor(streams.map.float() * cands.length);
-  for (let k = 0; k < cands.length; k++) {
+  const picked = [];
+  for (let k = 0; k < cands.length && picked.length < maxCount; k++) {
     const c = cands[(start + k) % cands.length];
     if (c.x < 1 || c.y < 1 || c.x + c.w > def.w - 1 || c.y + c.h > def.h - 1) continue;
     if (rooms.some((r) => roomsOverlap(c, r, 1))) continue;
-    return { ...c, isSecret: true };
+    const added = { ...c, isSecret: true };
+    picked.push(added);
+    rooms.push(added); // чтобы следующая секретная комната не пересеклась с этой
   }
-  return null;
+  return picked;
 }
 
 export function generateZone(def, streams) {
@@ -155,12 +160,14 @@ export function generateZone(def, streams) {
     activeLinks.push([aId, bId]);
   }
 
-  // 3. Секретная комната (выбор из кандидатов по сиду) + узкий скрытый проход
+  // 3. Секретные комнаты (1–2 по сиду) + узкие скрытые проходы
   const secretRooms = [];
-  const secretPick = chooseSecretRoom(def, rooms, streams);
-  if (secretPick) {
+  // Базовая раскладка комнат нужна для проверки пересечений; секретные добавляем поверх.
+  const layoutRoomsList = rooms.slice();
+  const picks = chooseSecretRooms(def, layoutRoomsList, streams, 2);
+  for (const secretPick of picks) {
+    const ri = rooms.length;
     rooms.push(secretPick);
-    const ri = rooms.length - 1;
     roomById[secretPick.id] = secretPick;
     const sIdx = secretRooms.length;
     carveRoom(secretPick, ri, true, sIdx);
@@ -240,7 +247,7 @@ export function generateZone(def, streams) {
 
   const content = {
     spawn: null, exit: null, backExit: null, pickups: [], chests: [], enemies: [], altars: [],
-    statues: [], cache: null, props: [], barriers: [], torches: [],
+    statues: [], cache: null, props: [], barriers: [], torches: [], lore: [],
   };
 
   // 5. Спавн
@@ -263,6 +270,13 @@ export function generateZone(def, streams) {
   for (const p of def.pickups) {
     const [cx, cy] = freeCell(p.room, p.fx, p.fy, p.id);
     content.pickups.push({ ...p, ...pos(cx, cy) });
+  }
+
+  // 7b. Осматриваемые объекты лора
+  for (const l of def.lore || []) {
+    const [cx, cy] = freeCell(l.room, l.fx, l.fy, l.id);
+    const loreMeta = LORE[l.id] || {};
+    content.lore.push({ ...l, kind: loreMeta.kind || l.kind || 'plaque', ...pos(cx, cy) });
   }
 
   // 8. Сундуки + лут (по сиду)
@@ -322,18 +336,19 @@ export function generateZone(def, streams) {
       const r = rooms[0];
       cx = r.x + Math.floor(r.w / 2); cy = r.y + Math.floor(r.h / 2);
     }
-    content.barriers.push({ id: b.id, type: b.type, ...pos(cx, cy) });
+    content.barriers.push({ ...b, id: b.id, type: b.type, ...pos(cx, cy) });
   }
 
-  // 15. Добыча секретной комнаты (необязательная, не влияет на 20 сундуков и сюжет)
+  // 15. Добыча секретных комнат (необязательная, не влияет на 20/34 сундука и сюжет)
   if (secretRooms.length && def.secretLoot) {
-    const sr = secretRooms[0];
-    const key = `${sr.cx},${sr.cy}`;
-    if (!occupied.has(key)) occupied.add(key);
     const amount = def.secretLoot.amount || 30;
-    content.pickups.push({
-      id: `p_secret_${def.id}`, kind: 'souls', ref: 'souls', amount,
-      room: sr.id, secretRoom: sr.id, ...pos(sr.cx, sr.cy),
+    secretRooms.forEach((sr, idx) => {
+      const key = `${sr.cx},${sr.cy}`;
+      if (!occupied.has(key)) occupied.add(key);
+      content.pickups.push({
+        id: idx === 0 ? `p_secret_${def.id}` : `p_secret_${def.id}_${idx}`, kind: 'souls', ref: 'souls', amount,
+        room: sr.id, secretRoom: sr.id, ...pos(sr.cx, sr.cy),
+      });
     });
   }
 

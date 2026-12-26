@@ -4,29 +4,30 @@ import {
   APP_VERSION, CELL, EYE_H, PLAYER, PLAYER_RADIUS, WEAPON_BY_ID, NOISE, PALETTES,
   ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
-  CHESTS_TOTAL, BOSS_SENSES,
-} from '../data/config.js?v=043';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=043';
-import { sealGateState, unlockAchievements } from './rules.js?v=043';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=043';
-import { makeZoneStreams, Rng } from '../core/rng.js?v=043';
+  CHESTS_TOTAL, BOSS_SENSES, KEY_ITEMS, RELICS,
+} from '../data/config.js?v=044';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=044';
+import { sealGateState, unlockAchievements } from './rules.js?v=044';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=044';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=044';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
   defaultArchive, clone, deploymentName, freshRun as makeFreshRun, SAVE_VERSION,
-} from '../core/save.js?v=043';
-import { Progress } from './progress.js?v=043';
-import { generateZone } from '../world/map.js?v=043';
-import { Nav } from '../world/nav.js?v=043';
-import { WorldView } from '../world/build.js?v=043';
-import { createWeaponModel } from '../world/models.js?v=043';
-import { createViewModel } from '../world/viewmodel.js?v=043';
-import { makeBlobShadow } from '../world/shadows.js?v=043';
-import { assets } from '../world/assets.js?v=043';
-import { Enemy } from '../entities/enemies.js?v=043';
-import { Boss } from '../entities/boss.js?v=043';
-import { FX } from './fx.js?v=043';
-import { RandomEvents } from './events.js?v=043';
-import { SCENES } from '../data/scenes.js?v=043';
+} from '../core/save.js?v=044';
+import { Progress } from './progress.js?v=044';
+import { generateZone } from '../world/map.js?v=044';
+import { Nav } from '../world/nav.js?v=044';
+import { WorldView } from '../world/build.js?v=044';
+import { createWeaponModel } from '../world/models.js?v=044';
+import { createViewModel } from '../world/viewmodel.js?v=044';
+import { makeBlobShadow } from '../world/shadows.js?v=044';
+import { assets } from '../world/assets.js?v=044';
+import { Enemy } from '../entities/enemies.js?v=044';
+import { Boss } from '../entities/boss.js?v=044';
+import { FX } from './fx.js?v=044';
+import { RandomEvents } from './events.js?v=044';
+import { SCENES } from '../data/scenes.js?v=044';
+import { LORE, LORE_IDS } from '../data/lore.js?v=044';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -235,10 +236,10 @@ export class Game {
     this.enterZone(0, {});
     this.saveCheckpoint();
     this.beginPlay();
-    if (this.booted && !this.run.flags.cutscenes.includes('awake')) {
-      this.run.flags.cutscenes.push('awake');
+    if (this.booted && !this.run.flags.cutscenes.includes('prologue')) {
+      this.run.flags.cutscenes.push('prologue', 'awake');
       this.saveCheckpoint();
-      this.startCinematic('awake');
+      this.startCinematic('prologue', () => this.startCinematic('awake'));
     }
   }
 
@@ -351,6 +352,8 @@ export class Game {
     const def = ZONE_BY_ID[zoneId];
     if (!def) return;
     this.zoneId = zoneId; this.zoneDef = def; this.run.zone = zoneId;
+    if (!Array.isArray(this.run.flags.visited)) this.run.flags.visited = [];
+    if (!this.run.flags.visited.includes(zoneId)) this.run.flags.visited.push(zoneId);
     this.streams = makeZoneStreams(this.run.seed, zoneId);
     this.zone = generateZone(def, this.streams);
     this.nav = new Nav(this.zone);
@@ -431,7 +434,7 @@ export class Game {
     this.applyLighting();
     // Случайное событие зоны (по сиду; не заменяет сюжетные объекты)
     if (!opts.skipEvent) this._pendingZoneEvent = true;
-    this.zoneClass = def.palette === 'catacombs' ? 'cold' : def.palette === 'ruins' ? 'ruins' : '';
+    this.zoneClass = (def.palette === 'catacombs' || def.palette === 'mines') ? 'cold' : def.palette === 'ruins' ? 'ruins' : '';
     if (this._pendingZoneEvent) {
       this._pendingZoneEvent = false;
       try { this.events.onEnterZone(zoneId); } catch (e) { console.warn('[HBD event]', e); }
@@ -463,7 +466,7 @@ export class Game {
     const zone = this.zone;
     if (!zone) return { x: x || 0, z: (z || 0) - 5 };
     const c = zone.content;
-    if (zoneId === 4) {
+    {
       const seal = c.props.find((p) => p.type === 'seal');
       if (seal) return { x: seal.x, z: seal.z };
     }
@@ -500,6 +503,9 @@ export class Game {
     const from = opts.from || null; // 'forward' — вниз по подземелью, 'back' — возврат наверх
     const def = ZONE_BY_ID[nextZone];
     if (!def) return;
+    if (this.state === 'narration') this.closeNarration();
+    else if (this.state === 'altar') this.closeAltar();
+    else if (this.state === 'journal') this.closeJournal();
     this.run.zone = nextZone;
     this.run.pos = null;
     // Вниз: выходим из портала зоны-назначения (её backExit). Наверх: возвращаемся к её exit.
@@ -552,7 +558,9 @@ export class Game {
   }
 
   damageMul() { return 1 + (this.run.upgrades.damage ? 0.2 : 0); }
-  medkitCap() { return 2 + (this.run.upgrades.medkit ? 1 : 0); }
+  hasRelic(id) { return !!(this.run && (this.run.flags.relics || []).includes(id)); }
+  wardCap() { return 2 + (this.hasRelic('relic_alchemist') ? 1 : 0); }
+  medkitCap() { return 2 + (this.run.upgrades.medkit ? 1 : 0) + (this.hasRelic('relic_miner') ? 1 : 0); }
   hasAllMain() { return MAIN_NOTE_IDS.every((id) => this.run.flags.notes.includes(id)); }
   knowsRelease() { return MEMORY_IDS.every((id) => this.run.flags.memory.includes(id)) && SECRET_NOTE_IDS.every((id) => this.run.flags.secret.includes(id)); }
   mainCount() { return MAIN_NOTE_IDS.filter((id) => this.run.flags.notes.includes(id)).length; }
@@ -621,8 +629,15 @@ export class Game {
       else if (pk.kind === 'memory') label = `[ E ] Обрывок памяти: ${MEMORY[pk.ref].title}`;
       else if (pk.kind === 'souls') label = `[ E ] Собрать блуждающие души (+${pk.amount || 25})`;
       else if (pk.kind === 'secret') label = `[ E ] Секретный документ: ${NOTES[pk.ref].title}`;
+      else if (pk.kind === 'key') label = `[ E ] Взять ключ: ${KEY_ITEMS[pk.ref].name}`;
+      else if (pk.kind === 'relic') label = `[ E ] Взять реликвию: ${RELICS[pk.ref].name}`;
       else label = `[ E ] Прочесть записку: ${NOTES[pk.ref].title}`;
       add('pickup', pk, d, label, 2.3);
+    }
+    for (const lo of zone.content.lore || []) {
+      if (run.flags.lore.includes(lo.id)) continue;
+      const meta = LORE[lo.id];
+      if (meta) add('lore', lo, Math.hypot(lo.x - p.x, lo.z - p.z), `[ E ] Осмотреть: ${meta.title}`, 2.5);
     }
     for (const ch of zone.content.chests) {
       if (run.flags.chests.includes(ch.id)) continue;
@@ -631,7 +646,7 @@ export class Game {
     for (const a of zone.content.altars) {
       add('altar', a, Math.hypot(a.x - p.x, a.z - p.z), '[ E ] Алтарь душ', 2.9);
     }
-    if (this.zoneId === 3 && zone.content.cache) {
+    if (zone.content.cache && (zone.content.statues || []).length) {
       for (const s of zone.content.statues || []) {
         if (run.flags.statues.includes(s.spirit)) continue;
         add('statue', s, Math.hypot(s.x - p.x, s.z - p.z), `[ E ] Активировать статую: ${s.name} (${s.attr})`, 2.6);
@@ -674,6 +689,10 @@ export class Game {
         cands.push({ type: 'info', d: d + 0.4, label: 'Треснувшая стена. Ломается молотом.' });
       } else if (b.type === 'seal' && d <= 2.9) {
         add('sealGate', b, d, '[ E ] Прикоснуться к печати', 2.9);
+      } else if (b.type === 'lock' && d <= 2.8) {
+        const key = KEY_ITEMS[b.key];
+        if (run.flags.keys.includes(b.key)) add('lockGate', b, d, `[ E ] Открыть замок: ${key ? key.name : 'ключ'}`, 2.8);
+        else cands.push({ type: 'info', d, label: `Заперто. Нужен ключ: ${key ? key.name : 'неизвестный'}.` });
       }
     }
     // финальная печать
@@ -768,7 +787,7 @@ export class Game {
           this.world.setPickupVisible(pk.id, false);
           this.audio.memory();
           this.saveCheckpoint();
-          this.openNarration(mem.title, mem.text);
+          this.openNarration(mem.title, mem.text, { kicker: 'ОБРЫВОК ПАМЯТИ' });
         } else if (pk.kind === 'secret') {
           const nt = NOTES[pk.ref];
           run.flags.pickups.push(pk.id);
@@ -778,6 +797,24 @@ export class Game {
           this.world.setPickupVisible(pk.id, false);
           this.audio.note(0);
           this.ui.toast(`Секретный документ: ${nt.title}`, 2400);
+          this.saveCheckpoint();
+          if (this.state === 'playing') this.openNarration(nt.title, nt.text, { kicker: 'СЕКРЕТНЫЙ ДОКУМЕНТ', meta: nt.author });
+        } else if (pk.kind === 'key') {
+          const key = KEY_ITEMS[pk.ref];
+          run.flags.pickups.push(pk.id);
+          if (!run.flags.keys.includes(pk.ref)) run.flags.keys.push(pk.ref);
+          this.world.setPickupVisible(pk.id, false);
+          this.audio.pickup(0);
+          this.ui.toast(`Получен ключ: ${key ? key.name : pk.ref}`, 2600);
+          this.saveCheckpoint();
+        } else if (pk.kind === 'relic') {
+          const rel = RELICS[pk.ref];
+          run.flags.pickups.push(pk.id);
+          if (!run.flags.relics.includes(pk.ref)) run.flags.relics.push(pk.ref);
+          this.world.setPickupVisible(pk.id, false);
+          this.applyRelicEffect(pk.ref);
+          this.audio.memory();
+          this.ui.toast(`Реликвия: ${rel ? rel.name : pk.ref} — ${rel ? rel.desc : ''}`, 3200);
           this.saveCheckpoint();
         } else {
           const nt = NOTES[pk.ref];
@@ -789,8 +826,37 @@ export class Game {
           this.audio.note(0);
           this.ui.toast(`Записка: ${nt.title}`, 2300);
           if (nt.cat === 'main') this.saveCheckpoint();
+          if (this.state === 'playing') {
+            this.openNarration(nt.title, nt.text, {
+              kicker: nt.cat === 'main' ? 'ОСНОВНАЯ ЗАПИСКА' : 'ДОПОЛНИТЕЛЬНАЯ ЗАПИСКА',
+              meta: `${nt.author}${nt.cat === 'main' ? ` · ${this.mainCount()}/${MAIN_NOTE_IDS.length}` : ''}`,
+            });
+          }
         }
         this.hudTimer = 0;
+        break;
+      }
+      case 'lore': {
+        const lo = cur.obj, meta = LORE[lo.id];
+        if (!meta || run.flags.lore.includes(lo.id)) return;
+        run.flags.lore.push(lo.id);
+        if (!this.archive.lore) this.archive.lore = {};
+        this.archive.lore[lo.id] = true;
+        this._persistArchive();
+        this.audio.note(0);
+        if (this.world.setLoreInspected) this.world.setLoreInspected(lo.id, true);
+        this.hudTimer = 0;
+        this.openNarration(meta.title, meta.text, { kicker: 'ОСМОТР МЕСТА', meta: this.zoneDef.zoneTitle });
+        break;
+      }
+      case 'lockGate': {
+        const b = cur.obj;
+        if (!b || run.flags.barriers.includes(b.id)) return;
+        if (!run.flags.keys.includes(b.key)) return;
+        this.removeBarrierById(b.id, null);
+        this.audio.seal(0.2);
+        this.ui.toast(`Замок открыт: ${KEY_ITEMS[b.key]?.name || 'ключ'}`, 2200);
+        this.saveCheckpoint();
         break;
       }
       case 'chest': {
@@ -843,7 +909,7 @@ export class Game {
         if (!run.flags.secret.includes('s2')) run.flags.secret.push('s2');
         this.audio.memory();
         this.saveCheckpoint();
-        this.openNarration(MEMORY.mem_crown.title, `${MEMORY.mem_crown.text}\n\nВ тайнике также лежал свиток «${NOTES.s2.title}» — он добавлен в журнал.`);
+        this.openNarration(MEMORY.mem_crown.title, `${MEMORY.mem_crown.text}\n\nВ тайнике также лежал свиток «${NOTES.s2.title}» — он добавлен в журнал.`, { kicker: 'ОБРЫВОК ПАМЯТИ', meta: 'Тайник короля' });
         break;
       }
       case 'exit': {
@@ -945,10 +1011,10 @@ export class Game {
     const a = this.zone.content.altars.find((x) => x.id === this.altarId);
     this.ui.showAltar({
       title: a ? a.name.toUpperCase() : 'АЛТАРЬ ДУШ',
-      souls: run.souls, stockUsed, total: run.upgrades.total, wardCharges: run.wardCharges || 0,
+      souls: run.souls, stockUsed, total: run.upgrades.total, wardCharges: run.wardCharges || 0, wardMax: this.wardCap(),
       fullHp: run.hp >= run.maxHp && run.stamina >= run.staminaMax && !run.exhausted,
       upgrades: ALTAR_UPGRADES.map((up) => ({ id: up.id, name: up.name, desc: up.desc, cost: up.cost, owned: !!run.upgrades[up.id] })),
-      services: ALTAR_SERVICES.map((sv) => ({ ...sv, charges: sv.id === 'ward' ? (run.wardCharges || 0) : undefined })),
+      services: ALTAR_SERVICES.map((sv) => ({ ...sv, max: sv.id === 'ward' ? this.wardCap() : sv.max, charges: sv.id === 'ward' ? (run.wardCharges || 0) : undefined })),
     });
   }
 
@@ -965,7 +1031,7 @@ export class Game {
       this.audio.heal();
       this.ui.toast(`Отдых у алтаря: здоровье и выносливость восстановлены (−${sv.cost})`, 1800);
     } else if (id === 'ward') {
-      const max = sv.max || 2;
+      const max = this.wardCap();
       if ((run.wardCharges || 0) >= max) { this.ui.toast('Оберег уже заряжен полностью.', 1300); return false; }
       run.souls -= sv.cost;
       run.wardCharges = (run.wardCharges || 0) + 1;
@@ -1007,12 +1073,57 @@ export class Game {
     this.hudTimer = 0;
   }
 
-  openNarration(title, text) {
+  openNarration(title, text, opts = {}) {
     this.state = 'narration'; document.body.dataset.state = 'narration';
     this.input.enabled = false; this.input.exitLock(); this.input.reset();
     this.resetInterpolation();
     this.ui.setHudVisible(false);
-    this.ui.showNarration(title, text);
+    this.ui.showNarration(title, text, opts || {});
+  }
+  applyRelicEffect(ref) {
+    const run = this.run;
+    if (ref === 'relic_warden') { run.maxHp += 20; run.hp = Math.min(run.maxHp, run.hp + 20); }
+    else if (ref === 'relic_alchemist') { run.hp = run.maxHp; run.stamina = run.staminaMax; run.exhausted = false; run.wardCharges = this.wardCap(); }
+    else if (ref === 'relic_miner') { run.medkits = Math.min(this.medkitCap(), run.medkits + 1); }
+  }
+  // Текущая цель для HUD: подсказывает направление, не раскрывая сюжетных поворотов.
+  currentObjective() {
+    const run = this.run;
+    if (!run || !this.zoneDef) return '';
+    const z = this.zoneId, f = run.flags;
+    if (z === 0) {
+      if (f.keys.includes('key_warden') && !f.barriers.includes('b_vault')) return 'Открыть запертую камеру в темнице';
+      return run.weapon ? 'Выбраться из темницы' : 'Найти оружие в камере';
+    }
+    if (z === 5) {
+      if (f.keys.includes('key_miner') && !f.barriers.includes('b_strongbox')) return 'Открыть казённик в оружейной';
+      return 'Пройти через гарнизон к склепам';
+    }
+    if (z === 1) {
+      if (f.keys.includes('key_alchemist') && !f.barriers.includes('b_archive')) return 'Открыть архивную нишу в костнице';
+      return 'Спуститься в ледяные катакомбы';
+    }
+    if (z === 2) {
+      if (f.keys.includes('key_alchemist') && !f.barriers.includes('b_archive')) return 'Вернуться в склепы: ключ алхимика открывает архивную нишу';
+      return 'Найти спуск в затопленные штольни';
+    }
+    if (z === 6) {
+      if (f.keys.includes('key_miner') && !f.barriers.includes('b_strongbox')) return 'Вернуться в гарнизон: ключ штейгера открывает казённик';
+      return 'Подняться к заброшенным руинам';
+    }
+    if (z === 3) {
+      const gate = sealGateState(run);
+      if (gate === 'open') return 'Войти в тронный зал';
+      if (gate === 'beast') return 'Зверь должен отступить в руинах';
+      const have = this.mainCount(), need = MAIN_NOTE_IDS.length;
+      return have < need ? `Искать основные записки (${have}/${need})` : 'Печать в руинах ждёт';
+    }
+    if (z === 4) {
+      const boss = this.boss;
+      if (boss && boss.isSealExposed && boss.isSealExposed()) return this.knowsRelease() ? 'Разорвать печать или добить зверя' : 'Прикоснуться к печати';
+      return 'Остановить Пятого зверя';
+    }
+    return '';
   }
   closeNarration() {
     if (this.state !== 'narration') return;
@@ -1149,7 +1260,8 @@ export class Game {
       const dot = dist < 0.6 ? 1 : (dx * fx + dz * fz) / dist;
       if (dot < Math.cos(halfAngle + (dist < 1.2 ? 0.7 : 0))) continue;
       if (!this.nav.lineOfSight(px, pz, e.x, e.z)) continue;
-      const res = e.takeDamage(dmg, w.id, this._enemyCtx());
+      const bonus = w.bonusVs && w.bonusVs[e.type] ? w.bonusVs[e.type] : 1;
+      const res = e.takeDamage(dmg * bonus, w.id, this._enemyCtx());
       if (res.dealt > 0) {
         hitAny = true;
         this.audio.hit(w.id === 'hammer', 0);
@@ -1199,7 +1311,20 @@ export class Game {
       isInTorchLight: (x, z) => this.isInTorchLight(x, z),
       onEnemyDied: (e) => this.onEnemyDied(e),
       now: this.animTime, run: this.run,
+      zone: this.zone, allies: this.enemies,
+      alertAllies: (src, x, z) => this._alertNearbyEnemies(src, x, z),
     };
+  }
+
+  // Союзники поблизости узнают о замеченном игроке (не цепочкой дальше 10 м, без бесконечной рекурсии).
+  _alertNearbyEnemies(src, x, z) {
+    for (const e of this.enemies) {
+      if (!e || e === src || !e.alive || e.aggro) continue;
+      const d = Math.hypot(e.x - src.x, e.z - src.z);
+      if (d > 10) continue;
+      if (d > 4.6 && !this.nav.lineOfSight(src.x, src.z, e.x, e.z)) continue;
+      e.aggro = true; e.lastKnown = { x, z }; e.sawTimer = 2.2; e.state = 'chase'; e.pathTimer = 0; e.patrolTarget = null;
+    }
   }
 
   // Снаряды Алхимиков: медленный светящийся шар, который можно переждать рывком или обойти стеной.
@@ -1270,7 +1395,8 @@ export class Game {
   _hitTarget(best, dmg, w) {
     if (best.kind === 'enemy') {
       const e = best.obj;
-      const res = e.takeDamage(dmg, w.id, this._enemyCtx());
+      const bonus = w.bonusVs && w.bonusVs[e.type] ? w.bonusVs[e.type] : 1;
+      const res = e.takeDamage(dmg * bonus, w.id, this._enemyCtx());
       if (res.dealt > 0) {
         this.audio.hit(false, 0);
         if (w.bleed && !res.blocked && e.alive) { e.bleed = w.bleed; e.bleedTimer = w.bleedTime; }
@@ -1282,9 +1408,10 @@ export class Game {
   }
 
   emitNoise(x, z, radius, type) {
+    const actx = { alertAllies: (s, ax, az) => this._alertNearbyEnemies(s, ax, az) };
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      if (Math.hypot(e.x - x, e.z - z) <= radius) e.hearNoise(x, z);
+      if (Math.hypot(e.x - x, e.z - z) <= radius) e.hearNoise(x, z, actx);
     }
     if (this.boss && this.boss.active && this.boss.state !== 'retreat' && this.boss.state !== 'dying') {
       const d = Math.hypot(this.boss.x - x, this.boss.z - z);
@@ -1493,6 +1620,8 @@ export class Game {
       ['Основные записки', `${this.mainCount()}/${MAIN_NOTE_IDS.length}`],
       ['Обрывки памяти', `${run.flags.memory.length}/${MEMORY_IDS.length}`],
       ['Секретные материалы', `${run.flags.secret.length}/${SECRET_NOTE_IDS.length}`],
+      ['Осмотрено мест', `${(run.flags.lore || []).length}/${LORE_IDS.length}`],
+      ['Ключи и реликвии', `${(run.flags.keys || []).length}/3 · ${(run.flags.relics || []).length}/3`],
     ];
     if (forDeath) rows.push(['Смертей в забеге', String((run.deaths != null ? run.deaths : this.deaths) || 0)]);
     return rows;
@@ -1900,8 +2029,8 @@ export class Game {
       souls: run.souls, chestsOpened: run.flags.chests.length, chestsTotal: CHESTS_TOTAL,
       mainNotes: this.mainCount(), totalMain: MAIN_NOTE_IDS.length,
       weaponName: weapon ? weapon.name : 'БЕЗ ОРУЖИЯ', weaponSub, weaponExtra,
-      medkits: run.medkits, wardCharges: run.wardCharges || 0, fps: this.fps || 0,
-      zoneName: this.zoneDef.zoneTitle, zoneClass: this.zoneClass,
+      medkits: run.medkits, wardCharges: run.wardCharges || 0, wardMax: this.wardCap(), fps: this.fps || 0,
+      zoneName: this.zoneDef.zoneTitle, zoneClass: this.zoneClass, objective: this.currentObjective(),
       bossVisible, bossFrac, bossName, bossSub, hearingActive, hearingAngle,
     });
   }

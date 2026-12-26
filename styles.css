@@ -371,3 +371,29 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
   #screen-start .logo { letter-spacing: .26em; }
   #start-buttons { align-items: center; }
 }
+
+/* ===================== 0.6.0: цель, журнал «Места», панель записок, эпилог ===================== */
+#objective { margin: -4px 0 10px; padding: 5px 8px; border-left: 2px solid rgba(214,160,76,.7); background: rgba(0,0,0,.28); font-size: 11.5px; line-height: 1.45; color: #d8c19a; letter-spacing: .02em; }
+#objective.hidden { display: none; }
+#objective-text::before { content: 'ЦЕЛЬ · '; color: #c59a52; font-size: 9.5px; letter-spacing: .14em; }
+#journal-progress { max-width: 62%; text-align: right; line-height: 1.45; }
+.journal-head { align-items: flex-start; gap: 12px; }
+#journal-tabs { flex-wrap: wrap; }
+.jentry small { display: block; color: #9b8869; font-size: 10px; margin-top: 2px; line-height: 1.3; }
+.narration-panel { max-width: 640px; background-image: linear-gradient(rgba(14,11,8,.94), rgba(11,9,7,.96)), url('./assets/textures/paper.jpg'); background-size: auto, 420px auto; }
+#modal-narration[data-kind="ОСНОВНАЯ ЗАПИСКА"] .narration-panel,
+#modal-narration[data-kind="ДОПОЛНИТЕЛЬНАЯ ЗАПИСКА"] .narration-panel,
+#modal-narration[data-kind="СЕКРЕТНЫЙ ДОКУМЕНТ"] .narration-panel { border-color: rgba(205,165,95,.62); }
+#narration-kicker { font-size: 10.5px; letter-spacing: .24em; color: #c89a52; margin-bottom: 6px; }
+#narration-title { margin: 0 0 6px; text-align: left; font-size: clamp(20px, 2.6vw, 27px); color: #efd9a8; letter-spacing: .04em; }
+#narration-meta { font-style: italic; color: #b39d7b; font-size: 12px; margin-bottom: 14px; text-align: left; border-bottom: 1px solid rgba(180,140,80,.25); padding-bottom: 10px; }
+#narration-meta.hidden { display: none; }
+#narration-text { text-align: left; }
+.narration-panel .btn-primary { display: block; margin: 0 auto; }
+#screen-victory.show-epilogue .victory-panel { background: rgba(9,7,5,.66); }
+#screen-victory.show-epilogue #victory-title { color: #e8cf9a; }
+#screen-victory.show-stats #victory-lines { opacity: .82; }
+@media (max-height: 760px) {
+  #screen-victory .victory-panel { max-height: 94vh; overflow-y: auto; }
+  #narration-text { max-height: 48vh; overflow-y: auto; }
+}
