@@ -19,6 +19,8 @@ import { generateZone } from '../world/map.js?v=042';
 import { Nav } from '../world/nav.js?v=042';
 import { WorldView } from '../world/build.js?v=042';
 import { createWeaponModel } from '../world/models.js?v=042';
+import { createViewModel } from '../world/viewmodel.js?v=042';
+import { makeBlobShadow } from '../world/shadows.js?v=042';
 import { assets } from '../world/assets.js?v=042';
 import { Enemy } from '../entities/enemies.js?v=042';
 import { Boss } from '../entities/boss.js?v=042';
@@ -29,13 +31,6 @@ import { SCENES } from '../data/scenes.js?v=042';
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
 // Положение GLB-оружия в руках (камера): подобобрано под масштаб моделей Blender.
-const GLB_VM = {
-  file:   { pos: [0.34, -0.36, -0.60], rot: [0.24, -0.30, 0.30], scale: 0.78 },
-  hammer: { pos: [0.42, -0.62, -0.86], rot: [0.36, -0.40, 0.26], scale: 0.60 },
-  sword:  { pos: [0.46, -0.70, -0.92], rot: [0.70, -0.50, 0.38], scale: 0.52 },
-  katana: { pos: [0.46, -0.66, -0.90], rot: [0.74, -0.52, 0.42], scale: 0.50 },
-  gun:    { pos: [0.30, -0.30, -0.46], rot: [0.04, -0.10, 0.00], scale: 0.62 },
-};
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class Game {
@@ -80,6 +75,9 @@ export class Game {
     this.baseLanternI = 17;
     this.projectiles = [];
     this._projGeo = null;
+    this.playerShadow = makeBlobShadow(1.15, 1.15);
+    this.playerShadow.visible = false;
+    this.scene.add(this.playerShadow);
     this.progress = new Progress(this);
     this.resetInterpolation();
   }
@@ -266,6 +264,7 @@ export class Game {
     this.ui.setHudVisible(true);
     if (this.world) this.world.root.visible = true;
     if (this.fx) this.fx.root.visible = true;
+    if (this.playerShadow) this.playerShadow.visible = true;
     this.input.enabled = true;
     this.input.reset();
     this.input.requestLock();
@@ -287,6 +286,7 @@ export class Game {
     this.audio.setHeartbeat(false, 0);
     if (this.world) this.world.root.visible = false;
     if (this.fx) this.fx.root.visible = false;
+    if (this.playerShadow) this.playerShadow.visible = false;
     this.resetInterpolation();
     this.acc = 0;
     this._forceRender = false;
@@ -319,6 +319,7 @@ export class Game {
     this.ui.setHudVisible(true);
     if (this.world) this.world.root.visible = true;
     if (this.fx) this.fx.root.visible = true;
+    if (this.playerShadow) this.playerShadow.visible = true;
     this.input.enabled = true;
     this.input.reset();
     this.acc = 0;
@@ -514,26 +515,21 @@ export class Game {
     this.run.weapon = id && WEAPON_BY_ID[id] ? id : null;
     if (this.viewmodel) {
       this.camera.remove(this.viewmodel);
-      if (!this.viewmodel.userData || !this.viewmodel.userData.sharedAssets) disposeObject(this.viewmodel);
+      if (this.viewmodel.userData && typeof this.viewmodel.userData.dispose === 'function') this.viewmodel.userData.dispose();
+      else disposeObject(this.viewmodel);
       this.viewmodel = null;
     }
     if (this.run.weapon) {
-      // GLB-оружие из Blender, если ассеты загружены; иначе — процедурный фолбэк.
-      let m = assets.hasModel('weapons') ? assets.weapon(this.run.weapon) : null;
-      const isGlb = !!m;
-      if (!m) m = createWeaponModel(this.run.weapon, true);
-      const vm = isGlb ? GLB_VM[this.run.weapon] : null;
+      // GLB-оружие (освещаемые материалы) + анимированные руки/хват; фолбэк — процедурная модель.
+      const glb = assets.hasModel('weapons') ? assets.weapon(this.run.weapon) : null;
+      const vm = createViewModel(this.run.weapon, glb);
       if (vm) {
-        m.scale.setScalar(vm.scale);
-        m.position.set(vm.pos[0], vm.pos[1], vm.pos[2]);
-        m.rotation.set(vm.rot[0], vm.rot[1], vm.rot[2]);
-      } else {
-        m.scale.setScalar(0.95);
-        m.position.set(0.36, -0.4, -0.62);
-        m.rotation.set(0.2, -0.24, 0.14);
+        const pose = vm.userData.pose;
+        vm.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+        vm.rotation.set(pose.rot[0], pose.rot[1], pose.rot[2]);
+        this.camera.add(vm);
+        this.viewmodel = vm;
       }
-      this.camera.add(m);
-      this.viewmodel = m;
     }
     if (!silent) this.audio.pickup(0);
     this.hudTimer = 0;
@@ -1537,6 +1533,7 @@ export class Game {
     this.ui.hideAllOverlays(); this.ui.setHudVisible(true);
     if (this.world) this.world.root.visible = true;
     if (this.fx) this.fx.root.visible = true;
+    if (this.playerShadow) this.playerShadow.visible = true;
     this.input.enabled = true; this.input.reset(); this.input.requestLock();
     this.audio.setMode('calm');
     this.hudTimer = 0; this.minimapTimer = 0;
@@ -1769,26 +1766,35 @@ export class Game {
     this.camera.rotation.x = p.pitch + sy * 0.3;
     this.camera.rotation.z = 0;
     this.engine.playerLight.position.set(rx, ry + EYE_H + 0.15, rz);
+    if (this.playerShadow) {
+      this.playerShadow.visible = this.state === 'playing' || this.state === 'cinematic';
+      this.playerShadow.position.set(rx, ry + 0.035, rz);
+    }
+    if (this.engine.updateShadowLight) this.engine.updateShadowLight(rx, ry, rz);
 
     if (this.viewmodel) {
       const w = this.run.weapon ? WEAPON_BY_ID[this.run.weapon] : null;
-      const vm = (this.viewmodel.userData && this.viewmodel.userData.sharedAssets && GLB_VM[this.run.weapon]) || null;
-      const base = vm
-        ? { rx: vm.rot[0], ry: vm.rot[1], rz: vm.rot[2], px: vm.pos[0], py: vm.pos[1], pz: vm.pos[2] }
+      const pose = this.viewmodel.userData && this.viewmodel.userData.pose;
+      const base = pose
+        ? { rx: pose.rot[0], ry: pose.rot[1], rz: pose.rot[2], px: pose.pos[0], py: pose.pos[1], pz: pose.pos[2] }
         : { rx: 0.2, ry: -0.24, rz: 0.14, px: 0.36, py: -0.4, pz: -0.62 };
       const bobY = Math.sin(hb) * 0.016;
       const bobX = Math.cos(hb * 0.5) * 0.012;
       let rx2 = base.rx, ry = base.ry, rz2 = base.rz, px = base.px + bobX, py = base.py + bobY, pz = base.pz;
-      if (p.swingTimer > 0 && w) {
+      const swinging = p.swingTimer > 0 && !!w;
+      if (swinging) {
         const k = clamp(1 - p.swingTimer / (p.swingDur || 0.4), 0, 1);
         const arc = Math.sin(k * Math.PI);
         if (w.kind === 'ranged') { pz = base.pz + arc * 0.14; rx2 = base.rx + arc * 0.24; py = base.py + bobY + arc * 0.05; }
-        else { rx2 = base.rx - arc * 1.15; rz2 = base.rz + arc * (vm ? 0.72 : 0.55); pz = base.pz - arc * 0.2; py = base.py + bobY + arc * 0.05; }
+        else { rx2 = base.rx - arc * 1.15; rz2 = base.rz + arc * 0.72; pz = base.pz - arc * 0.2; py = base.py + bobY + arc * 0.05; }
       } else if (w && w.id === 'file') {
         rx2 = base.rx + 0.08; rz2 = base.rz + 0.12; px = base.px + bobX; py = base.py + bobY;
       }
       this.viewmodel.position.set(px, py, pz);
       this.viewmodel.rotation.set(rx2, ry, rz2);
+      if (this.viewmodel.userData && this.viewmodel.userData.animate) {
+        this.viewmodel.userData.animate(this.animTime, hb, swinging);
+      }
     }
   }
 
@@ -1909,6 +1915,7 @@ export class Game {
 
 function disposeObject(obj) {
   obj.traverse((o) => {
+    if (o.userData && o.userData.noDispose) return;
     if (o.geometry && !o.userData.sharedAssets) o.geometry.dispose();
     if (o.material) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];

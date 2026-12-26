@@ -897,7 +897,7 @@ try {
     check(`Оружие ${id}: GLB-клон с мешами и материалом`, !!wp && meshes > 0 && !!wp.userData.sharedAssets, `meshes=${meshes}`);
   }
   const b3 = new Boss(3);
-  check('Химера GLB: Boss использует GLB, 9 клипов и микшер', b3.usingGltf === true && Object.keys(b3.clips).length === 9 && !!b3.mixer && b3.model.children.length === 1);
+  check('Химера GLB: Boss использует GLB (сцена + контактная тень), 9 клипов и микшер', b3.usingGltf === true && Object.keys(b3.clips).length === 9 && !!b3.mixer && b3.model.children.some((c) => c !== b3.blobShadow) && !!b3.blobShadow);
   b3.dispose();
   const b4 = new Boss(4);
   check('Химера GLB: стадия IV собирается на том же GLB без ошибок', b4.usingGltf === true && b4.stage === 4);
@@ -1808,6 +1808,46 @@ section('0.5.0: новые враги, события, услуги алтаря
   } finally {
     restore();
   }
+}
+
+// ================= 0.5.0: РУКИ/ХВАТ, КОНТАКТНЫЕ ТЕНИ, ОРУЖИЕ =================
+section('0.5.0: руки и хват для 5 оружий, освещаемые материалы, контактные тени');
+{
+  const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+  const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+  const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const noop = () => {};
+  try {
+    for (const k of keys) localStorage.removeItem(k);
+    const engine = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100), ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10), render: noop, setQuality: noop };
+    const input = { enabled: false, keys: new Set(), reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; } };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({ toast: noop }, { get: (t, p) => (p in t ? t[p] : noop) });
+    const g = new Game({ engine, input, audio, ui });
+    g.startNewGame('hands-050');
+    const results = [];
+    for (const id of ['file', 'hammer', 'sword', 'katana', 'gun']) {
+      g.run.owned = ['file', 'hammer', 'sword', 'katana', 'gun'];
+      g.equipWeapon(id, true);
+      const vm = g.viewmodel;
+      let handMeshes = 0, litHands = 0, litWeapon = 0, weaponMeshes = 0;
+      const hands = vm && vm.userData && vm.userData.hands;
+      if (hands) {
+        for (const h of [hands.r, hands.l]) h.traverse((o) => { if (o.isMesh) { handMeshes++; if (o.material && o.material.isMeshStandardMaterial) litHands++; } });
+      }
+      vm.children[0].traverse((o) => { if (o.isMesh) { weaponMeshes++; if (o.material && !o.material.isMeshBasicMaterial) litWeapon++; } });
+      const q0 = hands ? hands.r.quaternion.clone() : null;
+      vm.userData.animate(1.37, 0.5, true);
+      const animated = hands && q0 && hands.r.quaternion.angleTo(q0) > 0.001;
+      results.push({ id, hands: handMeshes >= 8, litHands: litHands === handMeshes, litWeapon: weaponMeshes > 0 && litWeapon === weaponMeshes, animated });
+    }
+    check('0.5.0 руки: у всех 5 оружий есть кисти/пальцы/предплечья, освещаемые материалы и анимация хвата',
+      results.every((r) => r.hands && r.litHands && r.animated), JSON.stringify(results));
+    check('0.5.0 оружие в руках: материалы освещаемые (не MeshBasic)', results.every((r) => r.litWeapon), JSON.stringify(results.map((r) => [r.id, r.litWeapon])));
+    check('0.5.0 тени: контактная тень игрока и blob-тени врагов/химеры созданы',
+      !!g.playerShadow && g.playerShadow.userData.noDispose === true && g.enemies.length > 0 && g.enemies.every((e) => !!e.blobShadow && e.blobShadow.userData.noDispose === true),
+      `player=${!!g.playerShadow} enemies=${g.enemies.filter((e) => e.blobShadow).length}/${g.enemies.length}`);
+  } finally { restore(); }
 }
 
 // ================= ИТОГ =================

@@ -4,6 +4,7 @@ import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN, BOSS_SWIPE_ARC_DEG } from '
 import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
   altarBlocked, altarAvoidCells } from '../systems/rules.js?v=042';
 import { assets } from '../world/assets.js?v=042';
+import { attachBlobShadow } from '../world/shadows.js?v=042';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -172,6 +173,8 @@ export class Boss {
       this.model.visible = false;
       this.model.userData.eyeMat.color.setHex(0xff2211);
     }
+    this.blobShadow = attachBlobShadow(this.model, 2.4, 2.1, 0.045);
+    this.model.traverse((o) => { if (o.isMesh && !(o.userData && o.userData.noDispose)) { o.castShadow = true; o.receiveShadow = true; } });
     this.rewardGiven = false;
     this.investigate = null;     // точка шума, куда идёт зверь
     this.investigateTimer = 0;
@@ -223,6 +226,7 @@ export class Boss {
       return;
     }
     this.model.traverse((o) => {
+      if (o === this.blobShadow || (o.userData && o.userData.noDispose)) return;
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
     });
@@ -850,6 +854,10 @@ export class Boss {
         eyeM.color.setHex(rage ? 0xff2a08 : 0xff5a1a);
       }
       if (emberM) emberM.emissiveIntensity = (rage ? 1.45 : 0.45 + this.phase * 0.16) * pulse;
+      // Угрожающее дыхание/напряжение силуэта: чуть крупнее в ярости и на замахе
+      const windup = st === 'windup' ? 0.035 : 0;
+      const breathe = 1 + 0.012 * Math.sin(this.animT * (rage ? 8 : 3.2)) + windup;
+      this.model.scale.setScalar(0.9 * breathe);
       return;
     }
     this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);

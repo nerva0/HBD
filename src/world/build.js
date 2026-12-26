@@ -468,6 +468,14 @@ export class WorldView {
     this._buildDecor(zone, palKey, pal);
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
+    // Тени: пол/потолок/рампы и прозрачные материалы не отбрасывают; стены/опоры/декор/пропсы — да (на качестве «высокое»).
+    root.traverse((o) => {
+      if (!(o.isMesh || o.isInstancedMesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (o.material === floorMat || o.material === ceilMat || mats.some((m) => m && (m.transparent || m.isShaderMaterial || m.isSpriteMaterial))) { o.castShadow = false; o.receiveShadow = true; return; }
+      if (o.userData && o.userData.noDispose) return;
+      o.castShadow = true; o.receiveShadow = true;
+    });
     this._poolTimer = 0;
     this.updateTorchPool(zone.content.spawn.x, zone.content.spawn.z, true);
   }

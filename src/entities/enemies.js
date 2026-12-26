@@ -2,6 +2,7 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { ENEMIES } from '../data/config.js?v=042';
 import { assets } from '../world/assets.js?v=042';
+import { attachBlobShadow } from '../world/shadows.js?v=042';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
@@ -168,6 +169,9 @@ export class Enemy {
       }
     }
     if (!this.model) this.model = buildEnemyModel(type);
+    this.model.traverse((o) => { if (o.isMesh && !(o.userData && o.userData.noDispose)) { o.castShadow = true; o.receiveShadow = true; } });
+    const shadowScale = type === 'guard' || type === 'alchemist' ? 1.35 : type === 'hound' ? 1.35 : 1.15;
+    this.blobShadow = attachBlobShadow(this.model, shadowScale, shadowScale, 0.035);
     this.groundY = Number.isFinite(spawn.y) ? spawn.y : 0;
     this.model.position.set(this.x, this.groundY, this.z);
     this.prevX = this.x; this.prevZ = this.z; this.prevY = this.groundY; this.prevFacing = this.facing;
@@ -259,6 +263,7 @@ export class Enemy {
       return;
     }
     this.model.traverse((o) => {
+      if (o === this.blobShadow || (o.userData && o.userData.noDispose)) return;
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
     });

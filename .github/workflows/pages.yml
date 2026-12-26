@@ -72,7 +72,8 @@ jobs:
                 ! -name .git ! -name preview ! -name v2 ! -name v1 \
                 -exec rm -rf {} +
               copy_site .publish
-              if [ -d v1 ]; then cp -R v1 .publish/v1; fi
+              # v1 — архивная копия в /v1/: заменяем каталог целиком, без вложенного v1/v1 при повторной сборке.
+              if [ -d v1 ]; then rm -rf .publish/v1 && mkdir -p .publish/v1 && cp -R v1/. .publish/v1/; fi
               ;;
             preview)
               rm -rf .publish/preview

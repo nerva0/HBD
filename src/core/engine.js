@@ -9,6 +9,8 @@ export class Engine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.24;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
 
@@ -21,6 +23,17 @@ export class Engine {
     this.scene.add(this.ambient);
     this.playerLight = new THREE.PointLight(0xffc27a, 30, 20, 1.35);
     this.scene.add(this.playerLight);
+    // Динамические тени: один направленный ключевой свет, включается только на качестве «высокое».
+    this.shadowLight = new THREE.DirectionalLight(0xb6c8e6, 0);
+    this.shadowLight.castShadow = false;
+    this.shadowLight.visible = false;
+    this.shadowLight.shadow.mapSize.set(1024, 1024);
+    const sc = this.shadowLight.shadow.camera;
+    sc.left = -13; sc.right = 13; sc.top = 13; sc.bottom = -13; sc.near = 0.5; sc.far = 42;
+    this.shadowLight.shadow.bias = -0.0008;
+    this.shadowLight.position.set(4, 9, 3);
+    this.scene.add(this.shadowLight);
+    this.scene.add(this.shadowLight.target);
 
     this.quality = 'medium';
     this._onResize = () => this.resize();
@@ -37,6 +50,18 @@ export class Engine {
     else pr = Math.min(dpr, 1.25);
     this.renderer.setPixelRatio(Math.max(0.6, pr));
     this.resize();
+    const high = q === 'high';
+    this.renderer.shadowMap.enabled = high;
+    this.shadowLight.visible = high;
+    this.shadowLight.castShadow = high;
+    this.shadowLight.intensity = high ? 0.42 : 0;
+  }
+
+  updateShadowLight(x, y, z) {
+    if (!this.shadowLight.visible) return;
+    this.shadowLight.position.set(x + 4.2, y + 3.1, z + 3.2);
+    this.shadowLight.target.position.set(x, y, z);
+    this.shadowLight.target.updateMatrixWorld();
   }
 
   resize() {
