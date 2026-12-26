@@ -335,9 +335,11 @@ export class UI {
     const runMain = run ? run.flags.notes.filter((id) => NOTES[id] && NOTES[id].cat === 'main').length : 0;
     const runMem = run ? run.flags.memory.length : 0;
     const runSec = run ? run.flags.secret.length : 0;
-    $('journal-progress').textContent = `В забеге: основные ${runMain}/${MAIN_NOTE_IDS.length} · память ${runMem}/${MEMORY_IDS.length} · секретные ${runSec}/${SECRET_NOTE_IDS.length}`;
+    const ach = archive.achievements || {};
+    const achLine = ach.crypt_keeper ? ' · достижение: «Хранитель крипты»' : '';
+    $('journal-progress').textContent = `В забеге: основные ${runMain}/${MAIN_NOTE_IDS.length} · память ${runMem}/${MEMORY_IDS.length} · секретные ${runSec}/${SECRET_NOTE_IDS.length}${achLine}`;
     $('journal-hint').textContent = tab === 'main'
-      ? 'Печать в тронный зал поддаётся, когда в текущем забеге собраны все основные записки.'
+      ? 'Печать в тронный зал поддаётся, когда в текущем забеге собраны все основные записки и Зверь отступил в руинах. Вернуться в прошлые зоны можно через обратные порталы.'
       : tab === 'secret' || tab === 'memory'
         ? 'Для «Освобождения» в текущем забеге нужны все обрывки памяти и оба секретных материала.'
         : 'Дополнительные записки раскрывают мир, но не открывают финал.';
@@ -443,6 +445,13 @@ export class UI {
       ctx.fillStyle = '#7fd6ff';
       ctx.beginPath();
       ctx.arc((ex.cx + 0.5) * sx, (ex.cy + 0.5) * sy, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (zone.content && zone.content.backExit) {
+      const ex = zone.content.backExit;
+      ctx.fillStyle = '#e0a55a';
+      ctx.beginPath();
+      ctx.arc((ex.cx + 0.5) * sx, (ex.cy + 0.5) * sy, 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
     if (zone.content) {

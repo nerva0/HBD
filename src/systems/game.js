@@ -4,8 +4,10 @@ import {
   APP_VERSION, CELL, EYE_H, PLAYER, PLAYER_RADIUS, WEAPON_BY_ID, NOISE, PALETTES,
   ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
+  CHESTS_TOTAL, BOSS_SENSES,
 } from '../data/config.js';
 import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js';
+import { sealGateState, unlockAchievements } from './rules.js';
 import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js';
 import { makeZoneStreams, Rng } from '../core/rng.js';
 import {
@@ -181,6 +183,9 @@ export class Game {
     if (!saved) { this.startNewGame(); return; }
     this.audio.init();
     this.run = clone(saved);
+    // сохранённый забег — это и есть последний чекпоинт: после «Продолжить» смерть должна откатывать к нему, а не в меню
+    this.lastCheckpoint = clone(saved);
+    this.hasSave = true;
     this.deaths = 0;
     const zoneId = this.run.zone;
     this.enterZone(zoneId, { atPos: this.run.pos, yaw: this.run.yaw });
@@ -268,12 +273,22 @@ export class Game {
     this.world.applyRunVisuals(this.run);
     this.fx.clear();
 
-    // игрок
+    // игрок: точка прибытия (портал/координаты) или обычный спавн зоны
     const spawn = this.zone.content.spawn;
-    const pos = opts.atPos || { x: spawn.x, z: spawn.z };
+    let pos = opts.atPos || null;
+    let yaw = opts.yaw != null ? opts.yaw : null;
+    if (!pos && opts.portal) {
+      const portal = this.zone.content[opts.portal];
+      if (portal) {
+        const arrival = this.portalArrival(portal);
+        pos = arrival.pos;
+        if (yaw == null) yaw = arrival.yaw;
+      }
+    }
+    if (!pos) pos = { x: spawn.x, z: spawn.z };
     const p = this.player;
     p.x = pos.x; p.z = pos.z;
-    p.yaw = opts.yaw != null ? opts.yaw : (zoneId === 4 ? 0 : -Math.PI / 2);
+    p.yaw = yaw != null ? yaw : (zoneId === 4 ? 0 : -Math.PI / 2);
     p.pitch = 0;
     p.dodgeTimer = 0; p.dodgeCooldown = 0; p.attackCooldown = 0; p.swingTimer = 0;
     p.invulnTimer = 0; p.staminaDelay = 0; p.healCooldown = 0; p.throwCooldown = 0;
@@ -317,10 +332,25 @@ export class Game {
     this.hasSave = true;
   }
 
-  goToZone(nextZone) {
+  // Точка появления у портала: чуть впереди по направлению взгляда зоны, не в стене.
+  portalArrival(portal) {
+    const yaw = this.zoneId === 4 ? 0 : -Math.PI / 2;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    for (const d of [1.7, 1.0, 0.4, 0]) {
+      const x = portal.x + fx * d, z = portal.z + fz * d;
+      if (d === 0 || !this.nav.isWallAt(x, z, PLAYER_RADIUS)) return { pos: { x, z }, yaw };
+    }
+    return { pos: { x: portal.x, z: portal.z }, yaw };
+  }
+
+  goToZone(nextZone, opts = {}) {
+    const from = opts.from || null; // 'forward' — вниз по подземелью, 'back' — возврат наверх
+    const def = ZONE_BY_ID[nextZone];
+    if (!def) return;
     this.run.zone = nextZone;
     this.run.pos = null;
-    this.enterZone(nextZone, {});
+    // Вниз: выходим из портала зоны-назначения (её backExit). Наверх: возвращаемся к её exit.
+    this.enterZone(nextZone, { portal: from === 'forward' ? 'backExit' : from === 'back' ? 'exit' : null });
     this.saveCheckpoint();
     this.audio.zoneTransition();
     this.audio.setMode('calm');
@@ -457,6 +487,12 @@ export class Game {
     if (zone.content.exit) {
       const ex = zone.content.exit;
       add('exit', ex, Math.hypot(ex.x - p.x, ex.z - p.z), `[ E ] ${ex.label}`, 2.6);
+    }
+    if (zone.content.backExit) {
+      const ex = zone.content.backExit;
+      // нельзя уйти из тронного зала, пока гибнет Пятый зверь (запущена концовка «Уничтожение»)
+      const leaving = this.boss && this.boss.stage === 4 && this.boss.state === 'dying';
+      if (!leaving) add('exit', ex, Math.hypot(ex.x - p.x, ex.z - p.z), `[ E ] ${ex.label}`, 2.6);
     }
     for (const b of zone.content.barriers) {
       if (run.flags.barriers.includes(b.id)) continue;
@@ -597,7 +633,16 @@ export class Game {
         }
         this.audio.chest(0);
         this.fx.burst(new THREE.Vector3(ch.x, 0.9, ch.z), 0xffd27a, 9, 3.4, 0.55);
-        this.ui.toast(msg, 2000);
+        this.emitNoise(ch.x, ch.z, NOISE.chest, 'chest');
+        let achText = '';
+        let toastMs = 2000;
+        for (const a of unlockAchievements(run, this.archive)) {
+          saveArchive(this.archive);
+          run.souls += a.souls || 0;
+          achText += ` · Достижение «${a.title}»` + (a.souls ? ` (+${a.souls} душ)` : '');
+          toastMs = 3800;
+        }
+        this.ui.toast(msg + achText, toastMs);
         this.hudTimer = 0;
         break;
       }
@@ -623,16 +668,20 @@ export class Game {
       }
       case 'exit': {
         const ex = cur.obj;
-        this.goToZone(ex.toZone);
+        this.goToZone(ex.toZone, { from: ex.dir === 'back' ? 'back' : 'forward' });
         break;
       }
       case 'sealGate': {
-        if (this.hasAllMain()) {
+        const gate = sealGateState(run);
+        if (gate === 'open') {
           run.flags.sealOpened = true;
           this.removeBarrierById(cur.obj.id, null);
           this.audio.seal(0);
           this.ui.toast('Печать поддаётся. Ты помнишь, кто ты.', 2800);
           this.saveCheckpoint();
+        } else if (gate === 'beast') {
+          this.audio.empty();
+          this.ui.toast('Печать не поддаётся: Зверь ещё не отступил.', 2800);
         } else {
           const have = this.mainCount();
           this.audio.empty();
@@ -641,6 +690,8 @@ export class Game {
         break;
       }
       case 'finalSeal': {
+        // печать доступна только у живого Пятого зверя, пока он не перешёл в dying
+        if (!this.boss || !this.boss.isSealExposed()) return;
         if (this.knowsRelease()) {
           this.audio.seal(0);
           this.endGame('free');
@@ -974,9 +1025,10 @@ export class Game {
       if (!e.alive) continue;
       if (Math.hypot(e.x - x, e.z - z) <= radius) e.hearNoise(x, z);
     }
-    if (this.boss && this.boss.active && (type === 'throw' || type === 'gun' || type === 'swing')) {
+    if (this.boss && this.boss.active && this.boss.state !== 'retreat' && this.boss.state !== 'dying') {
       const d = Math.hypot(this.boss.x - x, this.boss.z - z);
-      if (type === 'throw' && d <= radius + 4) this.boss.hearDistraction(x, z);
+      const hearRadius = radius + BOSS_SENSES.hearingBonus + (type === 'throw' ? BOSS_SENSES.throwBonus : 0);
+      if (d <= hearRadius) this.boss.hearNoise(x, z, this._bossCtx(), type);
     }
   }
 
@@ -1125,7 +1177,7 @@ export class Game {
     const rows = [
       ['Время в подземелье', mmss(run.time)],
       ['Души', String(run.souls)],
-      ['Сундуки', `${run.flags.chests.length}/20`],
+      ['Сундуки', `${run.flags.chests.length}/${CHESTS_TOTAL}`],
       ['Основные записки', `${this.mainCount()}/${MAIN_NOTE_IDS.length}`],
       ['Обрывки памяти', `${run.flags.memory.length}/${MEMORY_IDS.length}`],
       ['Секретные материалы', `${run.flags.secret.length}/${SECRET_NOTE_IDS.length}`],
@@ -1176,6 +1228,7 @@ export class Game {
     this.audio.setMode('calm');
     for (const t of this._subTimeouts) clearTimeout(t);
     const rows = this.captureStats(false);
+    if (this.archive.achievements && this.archive.achievements.crypt_keeper) rows.push(['Достижение', '«Хранитель крипты»']);
     rows.push(['Лучшее время', `${Math.floor(rec.bestTime / 60)}:${String(Math.floor(rec.bestTime % 60)).padStart(2, '0')}`]);
     rows.push(['Лучшие души', String(rec.bestSouls)]);
     this.ui.showVictory(endingId, rows);
@@ -1389,7 +1442,7 @@ export class Game {
     this.ui.updateHud({
       hp: run.hp, maxHp: run.maxHp, stamina: run.stamina, staminaMax: run.staminaMax,
       exhausted: run.exhausted, regenerating: this.regenerating,
-      souls: run.souls, chestsOpened: run.flags.chests.length, chestsTotal: 20,
+      souls: run.souls, chestsOpened: run.flags.chests.length, chestsTotal: CHESTS_TOTAL,
       mainNotes: this.mainCount(), totalMain: MAIN_NOTE_IDS.length,
       weaponName: weapon ? weapon.name : 'БЕЗ ОРУЖИЯ', weaponSub, weaponExtra,
       medkits: run.medkits, fps: this.fps || 0,

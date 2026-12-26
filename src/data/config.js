@@ -9,11 +9,30 @@ export const ZONE_LIGHTS = {
   throne: { lanternI: 48, lanternD: 32, torchI: 42, torchD: 30 },
 };
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.3.1';
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
 export const PLAYER_RADIUS = 0.42;
+export const CHESTS_TOTAL = 20;   // сундуков на весь мир
+
+// Восприятие и поиск химеры (слух/зрение/поиск после потери следа).
+export const BOSS_SENSES = {
+  touchRadius: 4.5,      // замечает вплотную, даже со спины
+  sightRange: 20,        // видит впереди по линии видимости, м
+  facingDot: 0.2,        // порог обзора (примерно ±78°)
+  hearingBonus: 1.5,     // запас к радиусу шума, м
+  throwBonus: 2.5,       // дополнительный запас для упавшего камня, м
+  searchRadiusCells: 8,  // радиус обыска после потери следа, клетки
+  searchInterval: 4.5,   // сколько идти к одной точке обыска, с
+};
+
+export const ACHIEVEMENTS = {
+  crypt_keeper: {
+    id: 'crypt_keeper', title: 'Хранитель крипты',
+    desc: 'Открыть все 20 сундуков за один забег', souls: 50,
+  },
+};
 
 export const PLAYER = {
   hp: 100,
@@ -119,7 +138,7 @@ export const BOSS = {
   3: {
     key: 'beast', hp: 300, speed: 2.6, radius: 0.75,
     delay: 22, swipeDamage: 16, swipeWindup: 0.5, swipeRange: 2.8, swipeCooldown: 1.5,
-    dashDamage: 18, dashWindup: 0.65, dashSpeed: 12, dashTime: 0.5,
+    dashDamage: 18, dashWindup: 0.65, dashSpeed: 12, dashTime: 0.5, dashCooldown: 4.8,
     slamDamage: 24, slamWindup: 0.8, slamRadius: 3.8,
     leapDamage: 16, leapWindup: 0.55, leapSpeed: 9, leapTime: 0.5, leapRadius: 2.4,
     retreatTime: 20, retreatReward: 100, bar: true,
@@ -127,7 +146,7 @@ export const BOSS = {
   4: {
     key: 'fifth', hp: 420, speed: 2.8, radius: 0.8,
     delay: 2.5, swipeDamage: 18, swipeWindup: 0.45, swipeRange: 2.9, swipeCooldown: 1.35,
-    dashDamage: 20, dashWindup: 0.6, dashSpeed: 12.5, dashTime: 0.5,
+    dashDamage: 20, dashWindup: 0.6, dashSpeed: 12.5, dashTime: 0.5, dashCooldown: 4.2,
     slamDamage: 26, slamWindup: 0.75, slamRadius: 4.0,
     leapDamage: 18, leapWindup: 0.5, leapSpeed: 9.5, leapTime: 0.5, leapRadius: 2.6,
     rageSpeedMul: 1.25, rageCooldownMul: 0.65,

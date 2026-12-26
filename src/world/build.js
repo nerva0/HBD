@@ -107,7 +107,7 @@ export class WorldView {
     this.animated = [];
     this.seal = null;
     this.cache = null;
-    this.exitGroup = null;
+    this.exitGroups = [];
     this._time = 0;
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
   }
@@ -278,18 +278,18 @@ export class WorldView {
       this.animated.push(item);
     }
 
-    // ---- выход ----
-    if (zone.content.exit) {
-      const ex = zone.content.exit;
-      const g = createExitModel();
+    // ---- выходы: вперёд (голубой портал) и назад (янтарный портал) ----
+    this.exitGroups = [];
+    const addExit = (ex, isBack) => {
+      if (!ex) return;
+      const g = createExitModel(isBack ? 0xffd28a : 0x9fd8ff, isBack ? 0xffe6b0 : 0xa8ddff);
       g.position.set(ex.x, 0, ex.z);
       g.rotation.y = Math.atan2(zone.content.spawn.x - ex.x, zone.content.spawn.z - ex.z);
       root.add(g);
-      this.exitGroup = g;
-      this.exitData = ex;
-    } else {
-      this.exitGroup = null;
-    }
+      this.exitGroups.push(g);
+    };
+    addExit(zone.content.exit, false);
+    addExit(zone.content.backExit, true);
 
     // ---- барьеры ----
     for (const b of zone.content.barriers) {
@@ -457,9 +457,9 @@ export class WorldView {
         c.lidPivot.rotation.x = -c.anim * 1.9;
       }
     }
-    // портал
-    if (this.exitGroup) {
-      const ud = this.exitGroup.userData;
+    // порталы
+    for (const g of this.exitGroups) {
+      const ud = g.userData;
       ud.veilMat.opacity = 0.22 + Math.sin(time * 2.2) * 0.08;
     }
     // алтари
@@ -511,7 +511,7 @@ export class WorldView {
     this.zone = null;
     this.chests.clear(); this.altars.clear(); this.statues.clear(); this.pickups.clear(); this.barriers.clear();
     this.animated = [];
-    this.cache = null; this.seal = null; this.exitGroup = null;
+    this.cache = null; this.seal = null; this.exitGroups = [];
     this.torchPositions = [];
     for (const l of this.torchLights) { l.intensity = 0; l.userData.on = false; }
   }
