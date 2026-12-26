@@ -1,8 +1,8 @@
 // Враги HBD: Тени, Гончие, Стражи, Алхимики (дальний бой), Ледяные духи (телепорт/рывок).
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=042';
-import { assets } from '../world/assets.js?v=042';
-import { attachBlobShadow } from '../world/shadows.js?v=042';
+import { ENEMIES } from '../data/config.js?v=043';
+import { assets } from '../world/assets.js?v=043';
+import { attachBlobShadow } from '../world/shadows.js?v=043';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {

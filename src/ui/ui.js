@@ -1,7 +1,7 @@
 // UI-контроллер: экраны, HUD, журнал, алтарь, настройки, миникарта, эффекты интерфейса.
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=042';
-import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=042';
-import { ZONES } from '../data/zones.js?v=042';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=043';
+import { ENDINGS, ALTAR_STOCK, ALTAR_MAX_PURCHASES } from '../data/config.js?v=043';
+import { ZONES } from '../data/zones.js?v=043';
 
 const $ = (id) => document.getElementById(id);
 

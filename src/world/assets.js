@@ -1,8 +1,8 @@
 // Загрузчик ассетов HBD 0.4.0: PBR-текстуры (ambientCG CC0, обработаны) и GLB-модели Blender.
 // Все пути локальные (./assets/...), без CDN и сборщика.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=042';
-import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=042';
+import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=043';
+import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=043';
 
 const BASE = new URL('../../assets/', import.meta.url);
 

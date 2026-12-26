@@ -5,28 +5,28 @@ import {
   ALTAR_UPGRADES, ALTAR_SERVICES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   SUBTITLES, SEAL_LOCKED_LINES, MEMORY_LOCKED_LINE, ZONE_LIGHTS,
   CHESTS_TOTAL, BOSS_SENSES,
-} from '../data/config.js?v=042';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=042';
-import { sealGateState, unlockAchievements } from './rules.js?v=042';
-import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=042';
-import { makeZoneStreams, Rng } from '../core/rng.js?v=042';
+} from '../data/config.js?v=043';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../data/notes.js?v=043';
+import { sealGateState, unlockAchievements } from './rules.js?v=043';
+import { ZONE_BY_ID, STATUE_ORDER } from '../data/zones.js?v=043';
+import { makeZoneStreams, Rng } from '../core/rng.js?v=043';
 import {
   loadSettings, saveSettings, loadArchive, saveArchive, loadRun, saveRun, clearRun, clearAllProgress,
   defaultArchive, clone, deploymentName, freshRun as makeFreshRun, SAVE_VERSION,
-} from '../core/save.js?v=042';
-import { Progress } from './progress.js?v=042';
-import { generateZone } from '../world/map.js?v=042';
-import { Nav } from '../world/nav.js?v=042';
-import { WorldView } from '../world/build.js?v=042';
-import { createWeaponModel } from '../world/models.js?v=042';
-import { createViewModel } from '../world/viewmodel.js?v=042';
-import { makeBlobShadow } from '../world/shadows.js?v=042';
-import { assets } from '../world/assets.js?v=042';
-import { Enemy } from '../entities/enemies.js?v=042';
-import { Boss } from '../entities/boss.js?v=042';
-import { FX } from './fx.js?v=042';
-import { RandomEvents } from './events.js?v=042';
-import { SCENES } from '../data/scenes.js?v=042';
+} from '../core/save.js?v=043';
+import { Progress } from './progress.js?v=043';
+import { generateZone } from '../world/map.js?v=043';
+import { Nav } from '../world/nav.js?v=043';
+import { WorldView } from '../world/build.js?v=043';
+import { createWeaponModel } from '../world/models.js?v=043';
+import { createViewModel } from '../world/viewmodel.js?v=043';
+import { makeBlobShadow } from '../world/shadows.js?v=043';
+import { assets } from '../world/assets.js?v=043';
+import { Enemy } from '../entities/enemies.js?v=043';
+import { Boss } from '../entities/boss.js?v=043';
+import { FX } from './fx.js?v=043';
+import { RandomEvents } from './events.js?v=043';
+import { SCENES } from '../data/scenes.js?v=043';
 
 const STEP = 1 / 60;
 const WEAPON_SLOTS = ['file', 'hammer', 'sword', 'katana', 'gun'];
@@ -1417,8 +1417,8 @@ export class Game {
   startCinematic(id, onDone = null) {
     const sc = SCENES[id];
     if (!sc || this.skipCinematics) { if (onDone) onDone(); return; }
-    const lineMs = sc.lineMs || 2300;
-    this.cinematic = { id, lines: sc.lines, lineMs, t: 0, onDone, dur: sc.lines.length * lineMs };
+    const lineSec = (sc.lineMs || 2300) / 1000;
+    this.cinematic = { id, lines: sc.lines, lineSec, t: 0, onDone, dur: sc.lines.length * lineSec };
     this._cinematicLastLine = -1;
     this.state = 'cinematic'; document.body.dataset.state = 'cinematic';
     this.input.enabled = false; this.input.reset();
@@ -1442,7 +1442,7 @@ export class Game {
   updateCinematic(dt) {
     const c = this.cinematic; if (!c) return;
     c.t += dt;
-    const idx = Math.min(c.lines.length - 1, Math.floor(c.t / c.lineMs));
+    const idx = Math.min(c.lines.length - 1, Math.floor(c.t / c.lineSec));
     if (idx !== this._cinematicLastLine) this._cinematicLastLine = idx;
     this.ui.setCinematicText(c.lines[idx], c.t / c.dur);
     if (c.t >= c.dur) this.finishCinematic();

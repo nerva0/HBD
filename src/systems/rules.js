@@ -1,7 +1,7 @@
 // Чистые правила игры (без DOM и Three.js): восприятие химеры, печать в руинах,
 // обнажение финальной печати, достижения, выбор точек появления/следа/обыска.
-import { MAIN_NOTE_IDS } from '../data/notes.js?v=042';
-import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS, CELL, BOSS_ALTAR_AVOID_RADIUS } from '../data/config.js?v=042';
+import { MAIN_NOTE_IDS } from '../data/notes.js?v=043';
+import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS, CELL, BOSS_ALTAR_AVOID_RADIUS } from '../data/config.js?v=043';
 
 export const BEAST_STAGE = 3;
 

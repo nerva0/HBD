@@ -1,7 +1,7 @@
 # HBD v2 — план и регламент (ветка `v2`)
 
-Статус: сборка **0.4.1** — патч плавности, утечек, синхронизации ударов и пересветов к 0.4.0 («Мрачная готика в детализированном low-poly»); опубликована в ветке `v2`, ждём проверки ревьюером/командой. `main` (v1, 0.2.1) не тронут до одобрения.
-Тестовый адрес: https://nerva0.github.io/HBD/v2/ · автотесты: `/tests.html` (292 проверки; в CI — job `test`)
+Статус: сборка **0.5.0** — аудит 0.4.1 и крупное обновление (высоты и перестроенные 5 зон, Алхимик и Ледяной дух, события зон, услуги алтаря, руки/хват для 5 оружий, контактные и динамические тени, обновлённая химера, атмосфера зон, сцены и финал в два этапа); опубликована в ветке `v2`, ждём проверки ревьюером/командой. `main` (v1, 0.2.1) не тронут до одобрения.
+Тестовый адрес: https://nerva0.github.io/HBD/v2/ · автотесты: `/tests.html` (339 проверок; в CI — job `test`)
 Архив v1: https://nerva0.github.io/HBD/ (основной) и `v1/index.html` в этой ветке.
 
 ## 1. Игра
@@ -42,8 +42,8 @@
 - Структура: `index.html`, `styles.css`, `src/core/` (rng, events, save, input), `src/data/` (zones, rooms, notes, config), `src/world/` (map, build, nav, collision), `src/entities/` (player, enemies, boss), `src/systems/` (audio, combat, fx, director, game), `src/ui/ui.js`, `src/main.js`, `vendor/three/`, `tests.html`, `docs/`.
 - Фиксированный шаг симуляции 60 Гц + интерполяция рендера (`prev → curr`, сброс при телепортах/паузах/респавне); мышь/колесо обрабатываются один раз за кадр рендера; состояния: menu → playing → paused/journal/altar/narration → dead/victory.
 - RNG-потоки: `map/loot/spawns` — от сида; `ai/fx/audio` — отдельные.
-- Тесты: `tests.html` (логика: генерация зон, достижимость, спавн химеры и запретные зоны алтарей на 1000 сидах, лут, формулы, концовки, сейв; правила и реальный `Boss`; длительные симуляции движения/обыска/патруля и обход алтарей; интеграционные сценарии с настоящим `Game` без рендера; ассеты 0.4.0: PBR-текстуры, GLB, скелеты, клипы, оружие; 0.4.1: ввод раз в кадр, интерполяция 60/120 Гц, сбросы, утечки скелетов/материалов, синхронизация Swipe/Slam/Reach/Slash/Lunge, уклонение, Block, один меш ореолов, общие PBR-материалы) — 292 проверки; CI — job `test` в `pages.yml` запускает `tests/ci.mjs` (Playwright, headless Chromium) на пушах в `v2`.
-- Структура: `assets/models/*.glb` (Blender), `assets/textures/*.jpg` (PBR CC0 + обработка), `assets/img/*.jpg` (рендеры меню/финалов), `vendor/three/addons/` (GLTFLoader, SkeletonUtils, BufferGeometryUtils), `src/world/assets.js`, `src/world/models.js` (`bakeStatic`, общие материалы), `tools/` (Blender-скрипты, сборка текстур/арта).
+- Тесты: `tests.html` (логика: 300 сидов × 5 зон с высотами, достижимость, спавн химеры, лут, формулы, концовки, сейв v2/миграция/профиль; правила и реальный `Boss`; длительные симуляции ИИ; интеграционные сценарии с настоящим `Game` без рендера; ассеты 0.4.0; 0.5.0: колесо, сейвы/повторы/архив, смерти, дуга Swipe 120°, рендер в меню/паузе, сердцебиение, высоты/рампы, секретные комнаты, Алхимик/Ледяной дух/снаряды, события, услуги алтаря, журнал, сцены, руки/хват, тени) — 339 проверок; CI — job `test` в `pages.yml` запускает `tests/ci.mjs` (Playwright, headless Chromium) на пушах в `v2`.
+- Структура: `assets/models/*.glb` (Blender), `assets/textures/*.jpg` (PBR CC0 + обработка), `assets/img/*.jpg` (рендеры меню/финалов), `vendor/three/addons/` (GLTFLoader, SkeletonUtils, BufferGeometryUtils), `src/world/assets.js`, `src/world/models.js` (`bakeStatic`, общие материалы), `src/world/viewmodel.js` (руки/хват 5 оружий), `src/world/shadows.js` (blob-тени), `src/systems/events.js` (события зон), `src/systems/progress.js` (запись/повторы/предупреждение), `src/data/scenes.js` (сцены), `tools/` (Blender-скрипты, сборка текстур/арта).
 - Отладка: `?seed=`, `?debug=1`; `window.__HBD__` для автотестов.
 
 ## 5. GitHub, версии, деплой

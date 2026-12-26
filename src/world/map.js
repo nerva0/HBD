@@ -1,7 +1,7 @@
 // Генерация карты HBD 0.5.0: комнаты с высотами/потолками, сдвиги по сиду, коридоры-рампы,
 // обходные связи, секретные комнаты, барьеры на коридорах, факелы и лут.
-import { CELL, WALL_H } from '../data/config.js?v=042';
-import { roomCell } from '../data/zones.js?v=042';
+import { CELL, WALL_H } from '../data/config.js?v=043';
+import { roomCell } from '../data/zones.js?v=043';
 
 export const SOLID = 0;
 export const FLOOR = 1;

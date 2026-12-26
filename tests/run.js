@@ -1,25 +1,26 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=042';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=042';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=042';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=042';
+import * as THREE from '../vendor/three/three.module.min.js?v=043';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=043';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=043';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=043';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=042';
-import { generateZone } from '../src/world/map.js?v=042';
-import { Nav } from '../src/world/nav.js?v=042';
-import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=042';
-import { Input } from '../src/core/input.js?v=042';
-import { UI } from '../src/ui/ui.js?v=042';
+} from '../src/data/config.js?v=043';
+import { generateZone } from '../src/world/map.js?v=043';
+import { Nav } from '../src/world/nav.js?v=043';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=043';
+import { Input } from '../src/core/input.js?v=043';
+import { UI } from '../src/ui/ui.js?v=043';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=042';
-import { Boss } from '../src/entities/boss.js?v=042';
-import { Enemy } from '../src/entities/enemies.js?v=042';
-import { assets } from '../src/world/assets.js?v=042';
-import { Game } from '../src/systems/game.js?v=042';
+} from '../src/systems/rules.js?v=043';
+import { Boss } from '../src/entities/boss.js?v=043';
+import { Enemy } from '../src/entities/enemies.js?v=043';
+import { assets } from '../src/world/assets.js?v=043';
+import { Game } from '../src/systems/game.js?v=043';
+import { SCENES } from '../src/data/scenes.js?v=043';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -1515,7 +1516,7 @@ section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, д�
         playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
 
       // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
-      const { AudioSys } = await import('../src/systems/audio.js?v=042');
+      const { AudioSys } = await import('../src/systems/audio.js?v=043');
       const a = new AudioSys();
       a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
       a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;
@@ -1800,10 +1801,17 @@ section('0.5.0: новые враги, события, услуги алтаря
       let done = 0;
       g.startCinematic('awake', () => { done++; });
       const started = g.state === 'cinematic' && events.cin.length === 1;
-      g.updateCinematic(0.1); g.updateCinematic(2.4);
-      const multi = events.lines.length >= 2;
+      g.updateCinematic(0.1);
+      const firstLine = events.lines[events.lines.length - 1];
+      g.updateCinematic(2.35);
+      const secondLine = events.lines[events.lines.length - 1];
+      const lineChanged = firstLine !== secondLine && secondLine === SCENES.awake.lines[1];
+      const durOk = Math.abs(g.cinematic.dur - SCENES.awake.lines.length * SCENES.awake.lineMs / 1000) < 1e-6;
+      g.updateCinematic(4.6);
+      const naturalEnd = g.state === 'playing' && done === 1 && !g.cinematic && events.hidden === 1;
+      g.startCinematic('awake', () => { done++; });
       g.skipCinematic();
-      check('0.5.0 сцена: стартует, обновляет строки, пропускается и возвращает игру', started && multi && done === 1 && g.state === 'playing' && events.hidden === 1, `started=${started} multi=${multi} done=${done} state=${g.state}`);
+      check('0.5.0 сцена: стартует, строки меняются по времени, сама завершается за ~6.9 с и пропускается', started && lineChanged && durOk && naturalEnd && done === 2 && g.state === 'playing' && events.hidden === 2, `started=${started} lineChanged=${lineChanged} durOk=${durOk} natural=${naturalEnd} done=${done} state=${g.state}`);
     }
   } finally {
     restore();

@@ -1,12 +1,12 @@
 // Сборка Three.js-сцены зоны: инстансинг стен/полов/потолков, факелы, пул света, пропсы.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=042';
+import { CELL, WALL_H, PALETTES, ZONE_LIGHTS } from '../data/config.js?v=043';
 import {
   createChestModel, createAltarModel, createStatueModel, createExitModel, createBarrierModel,
   createPickupModel, createCacheModel, createThroneModel, createSealModel,
-} from './models.js?v=042';
-import { assets } from './assets.js?v=042';
-import { Rng, hashSeed } from '../core/rng.js?v=042';
+} from './models.js?v=043';
+import { assets } from './assets.js?v=043';
+import { Rng, hashSeed } from '../core/rng.js?v=043';
 
 // Общие материалы сцены: переживают смену зоны, чтобы не перекомпилировать WebGL-программы каждый переход.
 const _stdCache = new Map();
