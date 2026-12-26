@@ -12,6 +12,7 @@ import { Nav } from '../src/world/nav.js';
 import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
+  pickBossSpawn, pickScentPoint,
 } from '../src/systems/rules.js';
 import { Boss } from '../src/entities/boss.js';
 import { Game } from '../src/systems/game.js';
@@ -160,6 +161,64 @@ for (let i = 0; i < SEEDS; i++) {
 }
 check('Карты: нет ошибок размещения/связности', mapErrors.length === 0, mapErrors.slice(0, 6).join(' | '));
 check('Детерминизм: одинаковый сид → одинаковая карта и лут', determinismOk);
+
+// ================= СПАВН ХИМЕРЫ: ДОСТИЖИМОСТЬ НА 1000 СИДАХ =================
+section('Спавн химеры: достижимость на 1000 сидах (зоны 1–3)');
+{
+  const t0 = performance.now();
+  const N = 1000;
+  let bad = 0, total = 0, firstBad = '';
+  const cases = [
+    { def: ZONE_BY_ID[1], note: 'm3' },
+    { def: ZONE_BY_ID[2], note: 'm6' },
+    { def: ZONE_BY_ID[3], note: 'm8' },
+  ];
+  for (const cs of cases) {
+    for (let i = 0; i < N; i++) {
+      const seed = `spawn-${cs.def.id}-${i}`;
+      const streams = makeZoneStreams(seed, cs.def.id);
+      const zone = generateZone(cs.def, streams);
+      const nav = new Nav(zone);
+      // все барьеры зоны ещё активны, как при обычном появлении химеры
+      nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
+      const pk = zone.content.pickups.find((p) => p.ref === cs.note);
+      const player = { x: pk.x, z: pk.z };
+      const target = pickBossSpawn(zone, nav, player, streams.spawns);
+      total++;
+      if (!nav.reachableFrom(player.x, player.z, [{ x: target.x, z: target.z }])) {
+        bad++; if (!firstBad) firstBad = `${seed} → (${target.x.toFixed(1)}, ${target.z.toFixed(1)})`;
+      }
+      if (cs.def.id === 3) {
+        // вторая позиция — у закрытой печати (за ней лестница в тронный зал, недоступная до победы над Зверем)
+        const seal = zone.content.barriers.find((b) => b.id === 'b_seal');
+        const pc = nav.cellCenter(seal.cx - 1, seal.cy);
+        const target2 = pickBossSpawn(zone, nav, pc, streams.spawns);
+        total++;
+        if (!nav.reachableFrom(pc.x, pc.z, [{ x: target2.x, z: target2.z }])) {
+          bad++; if (!firstBad) firstBad = `${seed}@seal → (${target2.x.toFixed(1)}, ${target2.z.toFixed(1)})`;
+        }
+      }
+    }
+  }
+  const ms = Math.round(performance.now() - t0);
+  check(`Спавн химеры: все точки появления достижимы от игрока (${total} проверок, ${ms} мс)`, bad === 0, `недостижимых ${bad}${firstBad ? ' · ' + firstBad : ''}`);
+  check('Спавн химеры: проверка 1000 сидов укладывается в разумное время', ms < 20000, `${ms} мс`);
+}
+
+// ================= СЛЕД ИГРОКА =================
+section('Приблизительный след игрока');
+{
+  const zone = generateZone(ZONE_BY_ID[3], makeZoneStreams('scent-1', 3));
+  const nav = new Nav(zone);
+  nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
+  const pk = zone.content.pickups.find((p) => p.ref === 'm8');
+  const player = { x: pk.x, z: pk.z };
+  const scent = pickScentPoint(zone, nav, player, new Rng(123));
+  const man = Math.abs(Math.floor(scent.x / CELL) - Math.floor(player.x / CELL)) + Math.abs(Math.floor(scent.z / CELL) - Math.floor(player.z / CELL));
+  const exact = Math.abs(scent.x - player.x) < 0.05 && Math.abs(scent.z - player.z) < 0.05;
+  check('След: не точные координаты игрока, а клетка в 2–6 клетках от него', !exact && man >= BOSS_SENSES.scentMinCells && man <= BOSS_SENSES.scentMaxCells, `man=${man}, точное=${exact}`);
+  check('След: точка достижима от игрока с учётом барьеров', nav.reachableFrom(player.x, player.z, [{ x: scent.x, z: scent.z }]));
+}
 // разные сиды дают разные карты (хотя бы где-то)
 {
   const a = generateZone(ZONE_BY_ID[1], makeZoneStreams('seed-A', 1));
@@ -235,7 +294,7 @@ section('Правила: печать, химера, достижения');
       check(`Стадия ${stage}: ${k} задан`, Number.isFinite(BOSS[stage][k]));
     }
   }
-  check('BOSS_SENSES: радиусы и сектор заданы', BOSS_SENSES.touchRadius > 0 && BOSS_SENSES.sightRange > BOSS_SENSES.touchRadius && BOSS_SENSES.facingDot > 0);
+  check('BOSS_SENSES: радиусы, сектор и тайминги заданы', BOSS_SENSES.touchRadius > 0 && BOSS_SENSES.sightRange > BOSS_SENSES.touchRadius && BOSS_SENSES.facingDot > 0 && BOSS_SENSES.searchRadiusCells > 0 && BOSS_SENSES.searchDuration > BOSS_SENSES.searchInterval && BOSS_SENSES.searchInterval > 0 && BOSS_SENSES.searchMaxDist >= 12 && BOSS_SENSES.patrolInterval > 0);
   check('Печать обнажена: IV стадия, 25% HP, жив', sealIsExposed(4, true, 'roam', 105, 420) === true);
   check('Печать скрыта: >25% HP', sealIsExposed(4, true, 'roam', 106, 420) === false);
   check('Печать скрыта: dying (даже с HP > 0)', sealIsExposed(4, true, 'dying', 50, 420) === false && sealIsExposed(4, true, 'dying', 0, 420) === false);
@@ -255,7 +314,8 @@ section('Правила: печать, химера, достижения');
   check('Зрение химеры: видит впереди в радиусе 20 м', bossSeesPlayer(12, true, 0.5) === true);
   check('Зрение химеры: не видит за спиной на 12 м', bossSeesPlayer(12, true, -0.5) === false);
   check('Зрение химеры: не видит сквозь стену', bossSeesPlayer(12, false, 0.9) === false);
-  check('Зрение химеры: замечает вплотную даже со спины', bossSeesPlayer(BOSS_SENSES.touchRadius - 0.5, false, -1) === true);
+  check('Зрение химеры: в открытую замечает вплотную даже со спины', bossSeesPlayer(BOSS_SENSES.touchRadius - 0.5, true, -1) === true);
+  check('Зрение химеры: сквозь стену не замечает даже вплотную', bossSeesPlayer(BOSS_SENSES.touchRadius - 0.5, false, 1) === false);
   check('Зрение химеры: не видит дальше 20 м', bossSeesPlayer(BOSS_SENSES.sightRange + 5, true, 1) === false);
 
   const ar = defaultArchive();
@@ -281,7 +341,7 @@ section('Химера: отступление, печать, рывок, слу�
       fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
       rng: { ai: new Rng(7), spawns: new Rng(8) },
       settings: { hints: false }, state: 'playing', run,
-      zone: { bossStart: { x: 60, z: 0 }, floorCells: Array.from({ length: 9 }, (_, i) => ({ x: 2 + (i % 3) * 2, y: 8 + Math.floor(i / 3) * 2 })) },
+      zone: { bossStart: { x: 60, z: 0 }, floorCells: Array.from({ length: 13 * 13 }, (_, i) => ({ x: i % 13, y: Math.floor(i / 13) })) },
       damagePlayer: (a, s, t) => { calls.dmg.push([a, t]); return true; },
       isNearAltar: () => false, addCameraShake: noop, screamer: noop,
       revealBoss: () => { calls.reveals++; if (ctx._boss) ctx._boss.revealed = true; },
@@ -361,8 +421,45 @@ section('Химера: отступление, печать, рывок, слу�
     boss.update(0.1, ctx);
     check('Химера идёт к последнему следу, а не к текущей позиции игрока', boss.x < x0 && boss.x > 5 && boss.moving === true, `x ${x0} -> ${boss.x}`);
     boss.x = 5.5; boss.z = 0.2; boss.lastKnown = { x: 5, z: 0 };
-    boss.update(0.1, ctx);
-    check('Химера на месте следа переходит к обыску рядом', !!boss.searchPos && Math.hypot(boss.searchPos.x - 5, boss.searchPos.z - 0) <= (BOSS_SENSES.searchRadiusCells + 2) * CELL, `search=${boss.searchPos && JSON.stringify(boss.searchPos)}`);
+    boss.update(0.1, ctx); // кадр 1: на месте следа → начало обыска
+    boss.update(0.1, ctx); // кадр 2: выбрана первая точка обыска
+    check('Химера на месте следа переходит к обыску рядом', boss.searching === true && !!boss.searchPos && Math.hypot(boss.searchPos.x - 5, boss.searchPos.z - 0) <= (BOSS_SENSES.searchRadiusCells + 2) * CELL, `searching=${boss.searching} search=${boss.searchPos && JSON.stringify(boss.searchPos)}`);
+    boss.dispose();
+  }
+
+  // длительная симуляция обыска: зверь не должен зацикливаться у границы 1,2 м от старого следа
+  {
+    const run = { flags: { rewards: [] } };
+    const { ctx } = makeBossCtx(run);
+    const cells = [];
+    for (let y = 2; y <= 18; y++) for (let x = 2; x <= 18; x++) cells.push({ x, y });
+    ctx.zone = { bossStart: null, floorCells: cells };
+    ctx.player.x = 200; ctx.player.z = 200; // игрок далеко, LOS=false, не виден и не слышен
+    const boss = new Boss(3); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    // ставим зверя в центр открытой площадки, след — прямо под ним
+    boss.x = 30; boss.z = 30; boss.yaw = 0; boss.state = 'roam'; boss.kind = null;
+    boss.lastKnown = { x: 30, z: 30 };
+    boss.investigate = null; boss.investigateTimer = 0;
+    boss.searching = false; boss.searchPos = null; boss.searchTimer = 0; boss.searchLeft = 0;
+    boss.patrolPos = null; boss.patrolTimer = 0;
+    const start = { x: boss.x, z: boss.z };
+    const dt = 1 / 30;
+    let maxD = 0, newPoints = 0, reachedPoints = 0, lastPoint = null;
+    for (let i = 0; i < 15 * 30; i++) {
+      boss.update(dt, ctx);
+      maxD = Math.max(maxD, Math.hypot(boss.x - start.x, boss.z - start.z));
+      if (boss.searchPos !== lastPoint) {
+        if (lastPoint && Math.hypot(lastPoint.x - boss.x, lastPoint.z - boss.z) < 1.3) reachedPoints++;
+        lastPoint = boss.searchPos;
+        if (boss.searching && lastPoint) newPoints++;
+      }
+    }
+    check('Химера: 15 с обыска — уходит дальше 1,2 м от следа и выбирает несколько точек', maxD > 4 && boss.searching === true && newPoints >= 2, `maxD=${maxD.toFixed(1)} м, точек=${newPoints}, достигнуто=${reachedPoints}, searching=${boss.searching}`);
+    check('Химера: за время обыска реально доходит до выбранных точек', reachedPoints >= 2, `достигнуто ${reachedPoints} из ${newPoints}, maxD=${maxD.toFixed(1)} м`);
+    // после 16 с поиска — теряет интерес и медленно патрулирует, а не идёт к игроку
+    for (let i = 0; i < 12 * 30; i++) boss.update(dt, ctx);
+    check('Химера: после окончания обыска теряет интерес и патрулирует', boss.searching === false && boss.lastKnown === null && !!boss.patrolPos, `searching=${boss.searching} lastKnown=${JSON.stringify(boss.lastKnown)} patrol=${!!boss.patrolPos}`);
     boss.dispose();
   }
 }
@@ -543,6 +640,14 @@ try {
       g.archive.achievements.crypt_keeper === true && storedArchive.achievements && storedArchive.achievements.crypt_keeper === true &&
       g.run.souls === ch.loot.souls + ACHIEVEMENTS.crypt_keeper.souls && lastToast(g).includes('Хранитель крипты'),
       `souls=${g.run.souls} toast=${lastToast(g)}`);
+    // смерть после 20-го сундука не должна откатывать награду за достижение
+    const soulsAfter = g.run.souls;
+    g.run.hp = 10; g.player.invulnTimer = 0; g.player.dodgeTimer = 0;
+    g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+    g.respawn();
+    check('Сундуки: после смерти награда за достижение не теряется (чекпоинт сразу после выдачи)',
+      g.state === 'playing' && g.run.flags.chests.length === CHESTS_TOTAL && g.run.souls === soulsAfter && g.archive.achievements.crypt_keeper === true,
+      `state=${g.state} chests=${g.run.flags.chests.length} souls=${g.run.souls}/${soulsAfter}`);
   }
 
   // ---- 6. Шум и слух химеры в игре ----
