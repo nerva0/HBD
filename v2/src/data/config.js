@@ -9,7 +9,7 @@ export const ZONE_LIGHTS = {
   throne: { lanternI: 48, lanternD: 32, torchI: 42, torchD: 30 },
 };
 
-export const APP_VERSION = '0.3.2';
+export const APP_VERSION = '0.3.3';
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
@@ -171,6 +171,9 @@ export const ALTAR_UPGRADES = [
 export const ALTAR_STOCK = 2;       // покупок на один алтарь
 export const ALTAR_MAX_PURCHASES = 4; // всего за забег
 export const ALTAR_SAFE_RADIUS = 3.5; // радиус безопасной зоны, м
+// Химера не входит в ALTAR_SAFE_RADIUS + BOSS_ALTAR_MARGIN (7.5 м); точки спавна/маршрута/обыска — ещё с запасом.
+export const BOSS_ALTAR_MARGIN = 4.0;
+export const BOSS_ALTAR_AVOID_RADIUS = ALTAR_SAFE_RADIUS + BOSS_ALTAR_MARGIN + 1.5; // 9.0 м
 
 export const MEMORY_SLOTS_BASE = 2;
 

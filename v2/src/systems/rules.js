@@ -1,7 +1,7 @@
 // Чистые правила игры (без DOM и Three.js): восприятие химеры, печать в руинах,
 // обнажение финальной печати, достижения, выбор точек появления/следа/обыска.
 import { MAIN_NOTE_IDS } from '../data/notes.js';
-import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS, CELL } from '../data/config.js';
+import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS, CELL, BOSS_ALTAR_AVOID_RADIUS } from '../data/config.js';
 
 export const BEAST_STAGE = 3;
 
@@ -55,6 +55,26 @@ export function unlockAchievements(run, archive) {
   return unlocked;
 }
 
+// Точка внутри запретной для химеры зоны алтаря (с запасом для спавна/маршрута/обыска).
+export function altarBlocked(zone, x, z, radius = BOSS_ALTAR_AVOID_RADIUS) {
+  const altars = (zone && zone.content && zone.content.altars) || [];
+  for (const a of altars) if (Math.hypot(a.x - x, a.z - z) < radius) return true;
+  return false;
+}
+
+// Клетки, которые химера обходит при поиске пути (радиус обхода алтарей).
+export function altarAvoidCells(zone) {
+  const set = new Set();
+  const cells = (zone && zone.floorCells) || [];
+  const altars = (zone && zone.content && zone.content.altars) || [];
+  if (!cells.length || !altars.length) return set;
+  for (const c of cells) {
+    const x = c.x * CELL + CELL / 2, z = c.y * CELL + CELL / 2;
+    if (altarBlocked(zone, x, z)) set.add(`${c.x},${c.y}`);
+  }
+  return set;
+}
+
 // Маска клеток, достижимых от точки (с учётом активных барьеров навигации).
 function reachMask(nav, x, z) {
   return nav && typeof nav.reachableMask === 'function' ? nav.reachableMask(x, z) : null;
@@ -73,12 +93,15 @@ export function pickBossSpawn(zone, nav, player, rng) {
   const w = nav && nav.w;
   const reach = reachMask(nav, player.x, player.z);
   const okCell = (cx, cy) => !reach || !!(w && reach[cy * w + cx]);
-  if (zone.bossStart) {
+  if (zone.bossStart && !altarBlocked(zone, zone.bossStart.x, zone.bossStart.z)) {
     const bs = cellOf(zone.bossStart);
     if (okCell(bs.cx, bs.cy)) return { x: zone.bossStart.x, z: zone.bossStart.z };
   }
   const cells = zone.floorCells || [];
-  const pool = reach ? cells.filter((c) => reach[c.y * w + c.x]) : cells;
+  const reachable = reach ? cells.filter((c) => reach[c.y * w + c.x]) : cells;
+  // клетки у алтарей исключаем: химера не может туда войти и застряла бы на спавне
+  const safeCells = reachable.filter((c) => !altarBlocked(zone, c.x * CELL + CELL / 2, c.y * CELL + CELL / 2));
+  const pool = safeCells.length ? safeCells : reachable;
   if (!pool.length) return { x: player.x, z: player.z };
   const far = [];
   for (let i = 0; i < 160 && far.length < 6; i++) {
@@ -125,7 +148,9 @@ export function pickScentPoint(zone, nav, player, rng) {
     if (reach && !reach[c.y * w + c.x]) continue;
     const d = Math.abs(c.x - pc.cx) + Math.abs(c.y - pc.cy);
     if (d < minD || d > maxD) continue;
-    cands.push({ x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 });
+    const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
+    if (altarBlocked(zone, wx, wz)) continue;
+    cands.push({ x: wx, z: wz });
   }
   if (cands.length) return cands[Math.floor(rng.float() * cands.length)];
   let best = null, bd = 1e9;
@@ -133,7 +158,9 @@ export function pickScentPoint(zone, nav, player, rng) {
     if (reach && !reach[c.y * w + c.x]) continue;
     const d = Math.abs(c.x - pc.cx) + Math.abs(c.y - pc.cy);
     if (d < 1 || d >= bd) continue;
-    bd = d; best = { x: c.x * CELL + CELL / 2, z: c.y * CELL + CELL / 2 };
+    const wx = c.x * CELL + CELL / 2, wz = c.y * CELL + CELL / 2;
+    if (altarBlocked(zone, wx, wz)) continue;
+    bd = d; best = { x: wx, z: wz };
   }
   return best || { x: player.x, z: player.z };
 }
