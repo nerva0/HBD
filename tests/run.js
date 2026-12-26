@@ -4,15 +4,15 @@ import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js';
 import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js';
 import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js';
 import {
-  WEAPONS, WEAPON_BY_ID, BOSS, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, CELL, PALETTES,
-  CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE,
+  WEAPONS, WEAPON_BY_ID, BOSS, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
+  CELL, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
 } from '../src/data/config.js';
 import { generateZone } from '../src/world/map.js';
 import { Nav } from '../src/world/nav.js';
 import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
-  pickBossSpawn, pickScentPoint,
+  pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
 } from '../src/systems/rules.js';
 import { Boss } from '../src/entities/boss.js';
 import { Game } from '../src/systems/game.js';
@@ -162,47 +162,59 @@ for (let i = 0; i < SEEDS; i++) {
 check('Карты: нет ошибок размещения/связности', mapErrors.length === 0, mapErrors.slice(0, 6).join(' | '));
 check('Детерминизм: одинаковый сид → одинаковая карта и лут', determinismOk);
 
-// ================= СПАВН ХИМЕРЫ: ДОСТИЖИМОСТЬ НА 1000 СИДАХ =================
-section('Спавн химеры: достижимость на 1000 сидах (зоны 1–3)');
+// ================= СПАВН ХИМЕРЫ: ДОСТИЖИМОСТЬ И АЛТАРИ НА 1000 СИДАХ =================
+section('Спавн химеры: достижимость и запретные зоны алтарей (1000 сидов × 8 сценариев)');
 {
   const t0 = performance.now();
   const N = 1000;
-  let bad = 0, total = 0, firstBad = '';
-  const cases = [
-    { def: ZONE_BY_ID[1], note: 'm3' },
-    { def: ZONE_BY_ID[2], note: 'm6' },
-    { def: ZONE_BY_ID[3], note: 'm8' },
+  const FORBIDDEN = ALTAR_SAFE_RADIUS + BOSS_ALTAR_MARGIN; // 7.5 м — ближе химера не может сделать шаг
+  const scenarios = [
+    { name: 'начало склепов', zoneId: 1, at: 'spawn' },
+    { name: '3-я записка (склепы)', zoneId: 1, at: 'm3' },
+    { name: 'начало катакомб', zoneId: 2, at: 'spawn' },
+    { name: '6-я записка (катакомбы)', zoneId: 2, at: 'm6' },
+    { name: 'начало руин', zoneId: 3, at: 'spawn' },
+    { name: 'возле 7-й записки (руины)', zoneId: 3, at: 'm7' },
+    { name: 'возле 8-й записки (руины)', zoneId: 3, at: 'm8' },
+    { name: 'у печати (руины)', zoneId: 3, at: 'seal' },
   ];
-  for (const cs of cases) {
+  let total = 0, unreachable = 0, nearAltar = 0, tooClose = 0, firstBad = '';
+  for (const sc of scenarios) {
+    const def = ZONE_BY_ID[sc.zoneId];
     for (let i = 0; i < N; i++) {
-      const seed = `spawn-${cs.def.id}-${i}`;
-      const streams = makeZoneStreams(seed, cs.def.id);
-      const zone = generateZone(cs.def, streams);
+      const seed = `spawn-${sc.zoneId}-${i}`;
+      const streams = makeZoneStreams(seed, def.id);
+      const zone = generateZone(def, streams);
       const nav = new Nav(zone);
       // все барьеры зоны ещё активны, как при обычном появлении химеры
       nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
-      const pk = zone.content.pickups.find((p) => p.ref === cs.note);
-      const player = { x: pk.x, z: pk.z };
+      let player;
+      if (sc.at === 'spawn') player = { x: zone.content.spawn.x, z: zone.content.spawn.z };
+      else if (sc.at === 'seal') {
+        const seal = zone.content.barriers.find((b) => b.id === 'b_seal');
+        player = nav.cellCenter(seal.cx - 1, seal.cy);
+      } else {
+        const pk = zone.content.pickups.find((p) => p.ref === sc.at);
+        player = { x: pk.x, z: pk.z };
+      }
       const target = pickBossSpawn(zone, nav, player, streams.spawns);
       total++;
       if (!nav.reachableFrom(player.x, player.z, [{ x: target.x, z: target.z }])) {
-        bad++; if (!firstBad) firstBad = `${seed} → (${target.x.toFixed(1)}, ${target.z.toFixed(1)})`;
+        unreachable++; if (!firstBad) firstBad = `${sc.name} ${seed}: недостижим`;
       }
-      if (cs.def.id === 3) {
-        // вторая позиция — у закрытой печати (за ней лестница в тронный зал, недоступная до победы над Зверем)
-        const seal = zone.content.barriers.find((b) => b.id === 'b_seal');
-        const pc = nav.cellCenter(seal.cx - 1, seal.cy);
-        const target2 = pickBossSpawn(zone, nav, pc, streams.spawns);
-        total++;
-        if (!nav.reachableFrom(pc.x, pc.z, [{ x: target2.x, z: target2.z }])) {
-          bad++; if (!firstBad) firstBad = `${seed}@seal → (${target2.x.toFixed(1)}, ${target2.z.toFixed(1)})`;
-        }
+      const dAlt = Math.min(Infinity, ...zone.content.altars.map((a) => Math.hypot(a.x - target.x, a.z - target.z)));
+      if (dAlt < FORBIDDEN - 1e-9) {
+        nearAltar++; if (!firstBad) firstBad = `${sc.name} ${seed}: в зоне алтаря (${dAlt.toFixed(1)} м)`;
+      } else if (dAlt < BOSS_ALTAR_AVOID_RADIUS - 1e-9) {
+        tooClose++; if (!firstBad) firstBad = `${sc.name} ${seed}: ближе радиуса обхода (${dAlt.toFixed(1)} м)`;
       }
     }
   }
   const ms = Math.round(performance.now() - t0);
-  check(`Спавн химеры: все точки появления достижимы от игрока (${total} проверок, ${ms} мс)`, bad === 0, `недостижимых ${bad}${firstBad ? ' · ' + firstBad : ''}`);
-  check('Спавн химеры: проверка 1000 сидов укладывается в разумное время', ms < 20000, `${ms} мс`);
+  check(`Спавн химеры: ${scenarios.length} сценариев × 1000 сидов — все точки достижимы от игрока (${total} проверок, ${ms} мс)`, unreachable === 0, `недостижимых ${unreachable}${firstBad ? ' · ' + firstBad : ''}`);
+  check('Спавн химеры: ни одна точка не внутри запретной зоны алтарей (7.5 м)', nearAltar === 0, `внутри ${nearAltar} из ${total}${firstBad ? ' · ' + firstBad : ''}`);
+  check('Спавн химеры: запас от алтарей не меньше радиуса обхода (9 м)', tooClose === 0, `ближе ${tooClose} из ${total}${firstBad ? ' · ' + firstBad : ''}`);
+  check('Спавн химеры: 8000 проверок укладываются в разумное время', ms < 20000, `${ms} мс`);
 }
 
 // ================= СЛЕД ИГРОКА =================
@@ -460,6 +472,170 @@ section('Химера: отступление, печать, рывок, слу�
     // после 16 с поиска — теряет интерес и медленно патрулирует, а не идёт к игроку
     for (let i = 0; i < 12 * 30; i++) boss.update(dt, ctx);
     check('Химера: после окончания обыска теряет интерес и патрулирует', boss.searching === false && boss.lastKnown === null && !!boss.patrolPos, `searching=${boss.searching} lastKnown=${JSON.stringify(boss.lastKnown)} patrol=${!!boss.patrolPos}`);
+    boss.dispose();
+  }
+}
+
+// ================= ХИМЕРА: РЕАЛЬНОЕ ПЕРЕМЕЩЕНИЕ, АЛТАРИ, ЗАСТРЕВАНИЕ =================
+section('Химера: алтари, реальное перемещение, сиды ревью 19/10/28');
+{
+  const noop = () => {};
+  const audioStub = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+  const distAltars = (zone, x, z) => Math.min(Infinity, ...zone.content.altars.map((a) => Math.hypot(a.x - x, a.z - z)));
+  const FORBIDDEN = ALTAR_SAFE_RADIUS + BOSS_ALTAR_MARGIN; // 7.5 м
+  const makeAltarCtx = (zone, px, pz) => {
+    const nav = new Nav(zone);
+    nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
+    const run = { flags: { rewards: [] } };
+    const ctx = {
+      nav, player: { x: px, z: pz, inSafeZone: false }, zone, audio: audioStub,
+      fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
+      rng: { ai: new Rng(77), spawns: new Rng(123) },
+      settings: { hints: false }, state: 'playing', run,
+      damagePlayer: () => true,
+      isNearAltar: (x, z, extra = 0) => zone.content.altars.some((a) => Math.hypot(a.x - x, a.z - z) < ALTAR_SAFE_RADIUS + extra),
+      addCameraShake: noop, screamer: noop,
+      revealBoss: () => { if (ctx._boss) ctx._boss.revealed = true; },
+      onBossRetreat: noop, onBossRepelled: noop, onBossPhase: noop, onBossDyingDone: noop, bossSummon: noop,
+    };
+    ctx.player.inSafeZone = ctx.isNearAltar(px, pz, 0);
+    return { ctx, nav };
+  };
+
+  // Правила алтарей: радиус запрета и набор клеток обхода
+  {
+    const zone = generateZone(ZONE_BY_ID[2], makeZoneStreams('altar-rule', 2));
+    const a = zone.content.altars[0];
+    check('Алтарь: центр и граница 7.5 м запретны для спавна', altarBlocked(zone, a.x, a.z) === true && altarBlocked(zone, a.x + FORBIDDEN - 0.2, a.z) === true);
+    check('Алтарь: точка в 12 м свободна', altarBlocked(zone, a.x + 12, a.z) === false);
+    const avoid = altarAvoidCells(zone);
+    let avoidOk = avoid.size > 0;
+    for (const key of avoid) {
+      const [cx, cy] = key.split(',').map(Number);
+      if (Math.hypot(a.x - (cx * CELL + CELL / 2), a.z - (cy * CELL + CELL / 2)) >= BOSS_ALTAR_AVOID_RADIUS) avoidOk = false;
+    }
+    check('Клетки обхода алтаря: непустой набор строго внутри радиуса обхода (9 м)', avoidOk, `клеток ${avoid.size}`);
+  }
+
+  // 1. Реальные сиды из ревью: 19 (катакомбы), 10 (руины), 28 (руины у 7-й записки)
+  const repro = [
+    { seed: '19', zoneId: 2, stage: 2, at: 'spawn', label: 'сид 19, катакомбы' },
+    { seed: '10', zoneId: 3, stage: 3, at: 'spawn', label: 'сид 10, руины' },
+    { seed: '28', zoneId: 3, stage: 3, at: 'm7', label: 'сид 28, руины у 7-й записки' },
+  ];
+  for (const sc of repro) {
+    const def = ZONE_BY_ID[sc.zoneId];
+    const streams = makeZoneStreams(sc.seed, sc.zoneId);
+    const zone = generateZone(def, streams);
+    const at = sc.at === 'spawn' ? zone.content.spawn : zone.content.pickups.find((p) => p.ref === sc.at);
+    const { ctx } = makeAltarCtx(zone, at.x, at.z);
+    ctx.rng.spawns = streams.spawns;
+    const boss = new Boss(sc.stage); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    const sx = boss.x, sz = boss.z;
+    const spawnAltarDist = distAltars(zone, sx, sz);
+    let travelled = 0, lastX = sx, lastZ = sz;
+    const dt = 1 / 30;
+    for (let i = 0; i < 60 * 30; i++) {
+      boss.update(dt, ctx);
+      travelled += Math.hypot(boss.x - lastX, boss.z - lastZ);
+      lastX = boss.x; lastZ = boss.z;
+    }
+    const net = Math.hypot(boss.x - sx, boss.z - sz);
+    check(`Химера (${sc.label}): спавн вне зоны алтаря, за 60 с реально сдвигается и не застревает`,
+      spawnAltarDist >= BOSS_ALTAR_AVOID_RADIUS - 1e-6 && travelled > 15 && net > 5,
+      `до алтаря ${spawnAltarDist.toFixed(1)} м, путь ${travelled.toFixed(1)} м, смещение ${net.toFixed(1)} м`);
+    boss.dispose();
+  }
+
+  // 2. Маршрут в обход алтаря (катакомбы: алтарь в Мёрзлом зале)
+  {
+    const zone = generateZone(ZONE_BY_ID[2], makeZoneStreams('route-1', 2));
+    const nav = new Nav(zone);
+    nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
+    const a = zone.content.altars[0];
+    const A = nav.cellCenter(a.cx - 4, a.cy); // 12 м слева от алтаря
+    const B = nav.cellCenter(a.cx + 4, a.cy); // 12 м справа
+    check('Маршрут: тестовая геометрия у алтаря корректна', !nav.isWallAt(A.x, A.z, 0.5) && !nav.isWallAt(B.x, B.z, 0.5) && distAltars(zone, A.x, A.z) > BOSS_ALTAR_AVOID_RADIUS && distAltars(zone, B.x, B.z) > BOSS_ALTAR_AVOID_RADIUS);
+    const avoid = altarAvoidCells(zone);
+    const path = nav.findPath(A.x, A.z, B.x, B.z, avoid);
+    let pathAvoidsAltar = path.length > 0;
+    for (const wp of path) if (distAltars(zone, wp.x, wp.z) < BOSS_ALTAR_AVOID_RADIUS - 0.01) pathAvoidsAltar = false;
+    check('Маршрут: путь в обход алтаря не входит в запретную зону', pathAvoidsAltar, `точек пути ${path.length}, avoid-клеток ${avoid.size}`);
+    const { ctx } = makeAltarCtx(zone, B.x, B.z);
+    const boss = new Boss(2); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    boss.x = A.x; boss.z = A.z; boss.lastKnown = { x: B.x, z: B.z }; boss.yaw = Math.atan2(B.x - A.x, B.z - A.z);
+    boss.state = 'roam'; boss.kind = null; boss.timer = 0; boss.path = []; boss.pathTimer = 0;
+    boss._stuckRef = { x: A.x, z: A.z }; boss.stuckTime = 0;
+    const dt = 1 / 30; let minDistB = 1e9, minDistAltar = 1e9;
+    for (let i = 0; i < 30 * 30; i++) {
+      boss.update(dt, ctx);
+      minDistB = Math.min(minDistB, Math.hypot(boss.x - B.x, boss.z - B.z));
+      minDistAltar = Math.min(minDistAltar, distAltars(zone, boss.x, boss.z));
+    }
+    check('Химера: обходит алтарь и доходит до цели с другой стороны (не застревает на границе)', minDistB < 3.5 && minDistAltar >= FORBIDDEN - 0.05, `min до цели ${minDistB.toFixed(1)} м, min до алтаря ${minDistAltar.toFixed(1)} м`);
+    boss.dispose();
+  }
+
+  // 3. Точки обыска и патруля вне зоны алтаря; зверь перемещается, а не стоит
+  {
+    const zone = generateZone(ZONE_BY_ID[2], makeZoneStreams('search-altar', 2));
+    const nav = new Nav(zone);
+    nav.setBlocked(zone.content.barriers.map((b) => `${b.cx},${b.cy}`));
+    const a = zone.content.altars[0];
+    const S = nav.cellCenter(a.cx - 4, a.cy); // 12 м от алтаря
+    const ex = zone.content.exit;
+    const { ctx } = makeAltarCtx(zone, ex.x, ex.z);
+    const boss = new Boss(2); ctx._boss = boss;
+    boss.spawn(ctx.player, ctx);
+    boss.x = S.x; boss.z = S.z; boss.lastKnown = { x: S.x, z: S.z };
+    boss.state = 'roam'; boss.kind = null; boss.timer = 0;
+    boss.searching = false; boss.searchPos = null; boss.searchTimer = 0; boss.searchLeft = 0;
+    boss.patrolPos = null; boss.patrolTimer = 0; boss.investigate = null; boss.investigateTimer = 0;
+    boss.seesPlayer = false; boss.path = []; boss.pathTimer = 0;
+    boss._stuckRef = { x: S.x, z: S.z }; boss.stuckTime = 0;
+    const dt = 1 / 30; const seenPoints = new Set(); let badPoint = 0, travel = 0, lastX = S.x, lastZ = S.z;
+    for (let i = 0; i < 30 * 30; i++) {
+      boss.update(dt, ctx);
+      for (const p of [boss.searchPos, boss.patrolPos]) {
+        if (!p) continue;
+        const key = `${p.x.toFixed(1)},${p.z.toFixed(1)}`;
+        if (seenPoints.has(key)) continue;
+        seenPoints.add(key);
+        if (distAltars(zone, p.x, p.z) < BOSS_ALTAR_AVOID_RADIUS - 0.01) badPoint++;
+      }
+      travel += Math.hypot(boss.x - lastX, boss.z - lastZ);
+      lastX = boss.x; lastZ = boss.z;
+    }
+    check('Обыск и патруль: точки не попадают в зону алтаря', seenPoints.size >= 2 && badPoint === 0, `точек ${seenPoints.size}, в зоне алтаря ${badPoint}`);
+    check('Обыск и патруль у алтаря: зверь реально перемещается и не застревает', travel > 8, `пройдено ${travel.toFixed(1)} м, searching=${boss.searching}`);
+    boss.dispose();
+  }
+
+  // 4. Детектор застревания: при полной блокировке шагов moving=false и цель меняется
+  {
+    const cells = Array.from({ length: 13 * 13 }, (_, i) => ({ x: i % 13, y: Math.floor(i / 13) }));
+    const run = { flags: { rewards: [] } };
+    const ctx = {
+      nav: { lineOfSight: () => false, isWallAt: () => true, isBlockedCell: () => false, findPath: () => [] },
+      player: { x: 200, z: 200, inSafeZone: false }, zone: { bossStart: { x: 60, z: 0 }, floorCells: cells },
+      audio: audioStub, fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
+      rng: { ai: new Rng(7), spawns: new Rng(8) }, settings: { hints: false }, state: 'playing', run,
+      damagePlayer: () => true, isNearAltar: () => false, addCameraShake: noop, screamer: noop,
+      revealBoss: noop, onBossRetreat: noop, onBossRepelled: noop, onBossPhase: noop, onBossDyingDone: noop, bossSummon: noop,
+    };
+    const boss = new Boss(3);
+    boss.spawn(ctx.player, ctx);
+    boss.x = 30; boss.z = 30; boss.yaw = 0; boss.state = 'roam'; boss.kind = null;
+    boss.lastKnown = { x: 50, z: 30 };
+    boss.investigate = null; boss.investigateTimer = 0;
+    boss.searching = false; boss.searchPos = null; boss.searchTimer = 0; boss.searchLeft = 0;
+    boss.patrolPos = null; boss.patrolTimer = 0; boss.path = []; boss.pathTimer = 0;
+    let movingSeen = false;
+    for (let i = 0; i < 90; i++) { boss.update(0.1, ctx); if (boss.moving) movingSeen = true; }
+    check('Застревание: заблокированный шаг не считается движением (moving=false)', movingSeen === false);
+    check('Застревание: через ~1.6 с зверь меняет цель и уходит в обыск, а не стоит вечно', boss.searching === true || boss.lastKnown === null, `searching=${boss.searching} lastKnown=${JSON.stringify(boss.lastKnown)}`);
     boss.dispose();
   }
 }
