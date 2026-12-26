@@ -60,7 +60,7 @@ jobs:
           copy_site() {
             local dest="$1"
             cp index.html .nojekyll VERSION "$dest"/
-            for item in styles.css src vendor tests.html tests favicon.svg; do
+            for item in styles.css src vendor tests.html tests favicon.svg assets tools; do
               if [ -e "$item" ]; then cp -R "$item" "$dest"/; fi
             done
           }

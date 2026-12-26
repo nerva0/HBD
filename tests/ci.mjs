@@ -14,6 +14,10 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json',
   '.md': 'text/plain; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.glb': 'model/gltf-binary',
 };
 
 const server = http.createServer(async (req, res) => {

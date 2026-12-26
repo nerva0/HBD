@@ -1,21 +1,22 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js';
+import * as THREE from '../vendor/three/three.module.min.js?v=040';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=040';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=040';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=040';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
   CELL, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js';
-import { generateZone } from '../src/world/map.js';
-import { Nav } from '../src/world/nav.js';
-import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js';
+} from '../src/data/config.js?v=040';
+import { generateZone } from '../src/world/map.js?v=040';
+import { Nav } from '../src/world/nav.js?v=040';
+import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js?v=040';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js';
-import { Boss } from '../src/entities/boss.js';
-import { Game } from '../src/systems/game.js';
+} from '../src/systems/rules.js?v=040';
+import { Boss } from '../src/entities/boss.js?v=040';
+import { assets } from '../src/world/assets.js?v=040';
+import { Game } from '../src/systems/game.js?v=040';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -849,6 +850,57 @@ try {
   check('Интеграционные тесты без исключений', false, String((e && e.stack) || e).slice(0, 400));
 } finally {
   _restoreStorage();
+}
+
+// ================= АССЕТЫ 0.4.0: PBR-ТЕКСТУРЫ И GLB =================
+section('Ассеты 0.4.0: PBR-текстуры, GLB, скелеты, анимации');
+try {
+  const _t0 = performance.now();
+  await assets.load();
+  const _ms = Math.round(performance.now() - _t0);
+  check(`Ассеты: загрузка без ошибок (${_ms} мс)`, assets.errors.length === 0, assets.errors.join(', '));
+  check('Текстуры PBR: wall/floor/ruins/wood/metal (color+normal+rough)', ['wall', 'floor', 'ruins', 'wood', 'metal'].every((n) => assets.hasTextures(n, 'color', 'normal', 'rough')));
+  check('Текстура paper и иллюстрации меню/концовок на месте', await (async () => {
+    const urls = ['textures/paper.jpg', 'img/menu_bg.jpg', 'img/ending_destroy.jpg', 'img/ending_free.jpg'].map((p) => new URL(`../../assets/${p}`, import.meta.url).href);
+    const res = await Promise.all(urls.map((u) => fetch(u, { method: 'HEAD' }).then((r) => r.ok).catch(() => false)));
+    return res.every(Boolean);
+  })());
+  const _reqClips = {
+    chimera: ['Idle', 'Walk', 'Run', 'Dash', 'Roar', 'Swipe', 'Slam', 'Leap', 'Dying'],
+    shadow: ['Idle', 'Move', 'Reach'],
+    hound: ['Idle', 'Move', 'Run', 'Crouch', 'Lunge', 'Recover'],
+    guard: ['Idle', 'Walk', 'Slash', 'Block'],
+  };
+  for (const [name, clips] of Object.entries(_reqClips)) {
+    const g = assets.gltfs[name];
+    check(`GLB ${name}: загружен`, !!g);
+    if (!g) continue;
+    const names = (g.animations || []).map((a) => a.name);
+    check(`GLB ${name}: клипы ${clips.join('/')}`, clips.every((c) => names.includes(c)), names.join(', '));
+    let skinned = 0, meshes = 0;
+    g.scene.traverse((o) => { if (o.isSkinnedMesh) skinned++; if (o.isMesh) meshes++; });
+    check(`GLB ${name}: скелетная модель (SkinnedMesh), меши`, skinned > 0 && meshes > 0, `skinned=${skinned}, meshes=${meshes}`);
+    const cl = assets.cloneModel(name);
+    let cSkinned = 0;
+    if (cl) cl.scene.traverse((o) => { if (o.isSkinnedMesh) cSkinned++; });
+    check(`GLB ${name}: клон с собственным скелетом`, !!cl && cl.scene !== g.scene && cSkinned > 0 && cl.animations.length === g.animations.length);
+  }
+  const w = assets.gltfs.weapons;
+  check('GLB weapons: части File/Hammer/Sword/Katana/Gun', !!w && ['File', 'Hammer', 'Sword', 'Katana', 'Gun'].every((n) => !!w.scene.getObjectByName(n)));
+  for (const id of ['file', 'hammer', 'sword', 'katana', 'gun']) {
+    const wp = assets.weapon(id);
+    let meshes = 0;
+    if (wp) wp.traverse((o) => { if (o.isMesh) meshes++; });
+    check(`Оружие ${id}: GLB-клон с мешами и материалом`, !!wp && meshes > 0 && !!wp.userData.sharedAssets, `meshes=${meshes}`);
+  }
+  const b3 = new Boss(3);
+  check('Химера GLB: Boss использует GLB, 9 клипов и микшер', b3.usingGltf === true && Object.keys(b3.clips).length === 9 && !!b3.mixer && b3.model.children.length === 1);
+  b3.dispose();
+  const b4 = new Boss(4);
+  check('Химера GLB: стадия IV собирается на том же GLB без ошибок', b4.usingGltf === true && b4.stage === 4);
+  b4.dispose();
+} catch (e) {
+  check('Ассеты 0.4.0: тесты без исключений', false, String((e && e.stack) || e).slice(0, 400));
 }
 
 // ================= ИТОГ =================
