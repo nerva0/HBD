@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - preview
+      - v2
   workflow_dispatch:
 
 permissions:
@@ -27,20 +28,43 @@ jobs:
           ref: gh-pages
           path: .publish
 
-      - name: Update published files
+      - name: Publish site
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${GITHUB_REF_NAME}" = "main" ]; then
-            # Основной сайт: корень gh-pages, папку preview/ не трогаем
-            find .publish -mindepth 1 -maxdepth 1 ! -name .git ! -name preview -exec rm -rf {} +
-            cp index.html .nojekyll VERSION .publish/
-          else
-            # Тестовый сайт: папка preview/
-            rm -rf .publish/preview
-            mkdir -p .publish/preview
-            cp index.html .nojekyll VERSION .publish/preview/
-          fi
+
+          copy_site() {
+            local dest="$1"
+            cp index.html .nojekyll VERSION "$dest"/
+            for item in styles.css src vendor; do
+              if [ -e "$item" ]; then cp -R "$item" "$dest"/; fi
+            done
+          }
+
+          case "${GITHUB_REF_NAME}" in
+            main)
+              # Корень: основной сайт. Папки preview/, v2/, v1/ принадлежат другим сборкам.
+              find .publish -mindepth 1 -maxdepth 1 \
+                ! -name .git ! -name preview ! -name v2 ! -name v1 \
+                -exec rm -rf {} +
+              copy_site .publish
+              if [ -d v1 ]; then cp -R v1 .publish/v1; fi
+              ;;
+            preview)
+              rm -rf .publish/preview
+              mkdir -p .publish/preview
+              copy_site .publish/preview
+              ;;
+            v2)
+              rm -rf .publish/v2
+              mkdir -p .publish/v2
+              copy_site .publish/v2
+              ;;
+            *)
+              echo "Неизвестная ветка: ${GITHUB_REF_NAME}"
+              exit 1
+              ;;
+          esac
 
       - name: Commit and push
         shell: bash
