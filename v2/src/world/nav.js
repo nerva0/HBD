@@ -1,5 +1,5 @@
 // Навигация и коллизии по сетке. Клетка 3 м; все проверки в мировых координатах.
-import { CELL } from '../data/config.js?v=041';
+import { CELL } from '../data/config.js?v=043';
 
 export class Nav {
   constructor(zone) {
@@ -47,6 +47,24 @@ export class Nav {
     return { x: cx * CELL + CELL * 0.5, z: cy * CELL + CELL * 0.5 };
   }
 
+  // Высота пола в мире: комнаты плоские, коридоры-рампы линейно интерполируются по градиенту клетки.
+  heightAt(x, z) {
+    const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
+    if (!this.inBounds(cx, cy)) return 0;
+    const i = cy * this.w + cx;
+    const z0 = this.zone;
+    if (!z0 || !z0.floorY) return 0;
+    let y = z0.floorY[i] || 0;
+    if (this.grid[i] !== 1) return y;
+    const gx = z0.gradX ? z0.gradX[i] : 0;
+    const gz = z0.gradZ ? z0.gradZ[i] : 0;
+    if (gx || gz) {
+      const fx = x - (cx * CELL + CELL * 0.5), fz = z - (cy * CELL + CELL * 0.5);
+      y += gx * fx + gz * fz;
+    }
+    return y;
+  }
+
   // Линия видимости по прямой (шаг 0.4 м).
   lineOfSight(ax, az, bx, bz) {
     const dx = bx - ax, dz = bz - az;
@@ -59,6 +77,28 @@ export class Nav {
       if (this.isBlockedCell(cx, cy)) return false;
     }
     return true;
+  }
+
+  nearestFree(x, z, maxR = 24) {
+    const w = this.w, h = this.h;
+    let cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
+    cx = Math.max(0, Math.min(w - 1, cx)); cy = Math.max(0, Math.min(h - 1, cy));
+    const ok = (ax, ay) => ax >= 0 && ay >= 0 && ax < w && ay < h && this.isFloorCell(ax, ay) && !(this.blocked && this.blocked.has(`${ax},${ay}`));
+    if (Number.isFinite(cx) && Number.isFinite(cy) && ok(cx, cy)) return { cx, cy, ...this.cellCenter(cx, cy) };
+    let best = null, bd = Infinity;
+    for (let r = 1; r <= maxR && !best; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const nx = cx + dx, ny = cy + dy;
+          if (!ok(nx, ny)) continue;
+          const c = this.cellCenter(nx, ny);
+          const d = Math.hypot(c.x - x, c.z - z);
+          if (d < bd) { bd = d; best = { cx: nx, cy: ny, ...c }; }
+        }
+      }
+    }
+    return best;
   }
 
   nearestFloorCell(cx, cy, maxR = 8) {

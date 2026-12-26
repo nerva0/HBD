@@ -1,56 +1,219 @@
-// Генерация карты зоны: комнаты вручную + процедурные коридоры/лут/декор по сиду.
-import { CELL } from '../data/config.js?v=041';
-import { roomCell } from '../data/zones.js?v=041';
+// Генерация карты HBD 0.5.0: комнаты с высотами/потолками, сдвиги по сиду, коридоры-рампы,
+// обходные связи, секретные комнаты, барьеры на коридорах, факелы и лут.
+import { CELL, WALL_H } from '../data/config.js?v=043';
+import { roomCell } from '../data/zones.js?v=043';
 
 export const SOLID = 0;
 export const FLOOR = 1;
 
 export function idxOf(w, cx, cy) { return cy * w + cx; }
 
+function roomsOverlap(a, b, margin = 1) {
+  return a.x < b.x + b.w + margin && a.x + a.w + margin > b.x && a.y < b.y + b.h + margin && a.y + a.h + margin > b.y;
+}
+
+function roomElev(r) { return Number.isFinite(r.elev) ? r.elev : 0; }
+function roomCeilAbs(r) { return roomElev(r) + (Number.isFinite(r.ceil) ? r.ceil : WALL_H); }
+
+// Сдвиг не-фиксированных комнат на ±1 клетку по сиду (с зазором в стену между комнатами).
+function layoutRooms(def, streams) {
+  const rooms = def.rooms.map((r) => ({ ...r }));
+  const shifts = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+  for (let i = 0; i < rooms.length; i++) {
+    const r = rooms[i];
+    if (r.fixed || r.locked || r.w >= (def.w - 6) || r.h >= (def.h - 6)) continue;
+    // Перемешиваем порядок сдвигов сидом.
+    const order = shifts.slice();
+    for (let k = order.length - 1; k > 0; k--) {
+      const j = Math.floor(streams.map.float() * (k + 1));
+      [order[k], order[j]] = [order[j], order[k]];
+    }
+    const base = { x: r.x, y: r.y };
+    for (const [dx, dy] of order) {
+      if (!dx && !dy) continue;
+      const nx = base.x + dx, ny = base.y + dy;
+      if (nx < 1 || ny < 1 || nx + r.w > def.w - 1 || ny + r.h > def.h - 1) continue;
+      const cand = { ...r, x: nx, y: ny };
+      let clash = false;
+      for (let j = 0; j < rooms.length; j++) {
+        if (j === i) continue;
+        if (roomsOverlap(cand, rooms[j], 1)) { clash = true; break; }
+      }
+      if (!clash) { r.x = nx; r.y = ny; break; }
+    }
+  }
+  return rooms;
+}
+
+function chooseSecretRoom(def, rooms, streams) {
+  const cands = def.secretRooms || [];
+  if (!cands.length) return null;
+  const start = Math.floor(streams.map.float() * cands.length);
+  for (let k = 0; k < cands.length; k++) {
+    const c = cands[(start + k) % cands.length];
+    if (c.x < 1 || c.y < 1 || c.x + c.w > def.w - 1 || c.y + c.h > def.h - 1) continue;
+    if (rooms.some((r) => roomsOverlap(c, r, 1))) continue;
+    return { ...c, isSecret: true };
+  }
+  return null;
+}
+
 export function generateZone(def, streams) {
   const w = def.w, h = def.h;
-  const grid = new Uint8Array(w * h); // 0 = стена, 1 = пол
-  const roomById = {};
-  for (const r of def.rooms) roomById[r.id] = r;
+  const grid = new Uint8Array(w * h);
+  const floorY = new Float32Array(w * h);
+  const ceilY = new Float32Array(w * h);
+  const gradX = new Float32Array(w * h);
+  const gradZ = new Float32Array(w * h);
+  const roomAt = new Int16Array(w * h).fill(-1);
+  const secretMask = new Uint8Array(w * h);
+  const cellSecret = new Int16Array(w * h).fill(-1);
+  for (let i = 0; i < w * h; i++) ceilY[i] = WALL_H;
 
-  // 1. Комнаты
-  for (const r of def.rooms) {
+  const warnings = [];
+  const rooms = layoutRooms(def, streams);
+  const roomById = {};
+  for (const r of rooms) roomById[r.id] = r;
+
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+  const idx = (x, y) => y * w + x;
+  const isFloor = (x, y) => inBounds(x, y) && grid[idx(x, y)] === FLOOR;
+  const roomAtCell = (x, y) => (inBounds(x, y) ? roomAt[idx(x, y)] : -1);
+
+  function carveRoom(r, ri, isSecret = false, sIdx = -1) {
+    const gy = roomElev(r), cy = roomCeilAbs(r);
     for (let y = r.y; y < r.y + r.h; y++) {
       for (let x = r.x; x < r.x + r.w; x++) {
-        if (x > 0 && y > 0 && x < w - 1 && y < h - 1) grid[idxOf(w, x, y)] = FLOOR;
+        if (!inBounds(x, y) || x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1) continue;
+        const i = idx(x, y);
+        grid[i] = FLOOR;
+        roomAt[i] = ri;
+        floorY[i] = gy;
+        ceilY[i] = cy;
+        gradX[i] = 0; gradZ[i] = 0;
+        if (isSecret) { secretMask[i] = 1; cellSecret[i] = sIdx; }
       }
     }
   }
 
-  // 2. Коридоры между комнатами (маршрут H-first / V-first — процедурно)
-  const corridorCells = [];
-  for (const link of def.links) {
-    const a = roomById[link[0]], b = roomById[link[1]];
-    const pref = link[2];
-    const ax = a.x + (a.w >> 1), ay = a.y + (a.h >> 1);
-    const bx = b.x + (b.w >> 1), by = b.y + (b.h >> 1);
+  // 1. Основные комнаты
+  rooms.forEach((r, i) => carveRoom(r, i));
+
+  const pathCells = (a, b, pref) => {
+    const ax = a.x + Math.floor(a.w / 2), ay = a.y + Math.floor(a.h / 2);
+    const bx = b.x + Math.floor(b.w / 2), by = b.y + Math.floor(b.h / 2);
     const hFirst = pref === 'h' ? true : pref === 'v' ? false : streams.map.chance(0.5);
     const path = [];
     if (hFirst) {
-      for (let x = Math.min(ax, bx); x <= Math.max(ax, bx); x++) path.push([x, ay]);
-      for (let y = Math.min(ay, by); y <= Math.max(ay, by); y++) path.push([bx, y]);
+      const sx = Math.sign(bx - ax), sy = Math.sign(by - ay);
+      for (let x = ax; ; x += sx) { path.push([x, ay]); if (x === bx) break; }
+      for (let y = ay + sy; ; y += sy) { if (sy === 0) break; path.push([bx, y]); if (y === by) break; }
     } else {
-      for (let y = Math.min(ay, by); y <= Math.max(ay, by); y++) path.push([ax, y]);
-      for (let x = Math.min(ax, bx); x <= Math.max(ax, bx); x++) path.push([x, by]);
+      const sx = Math.sign(bx - ax), sy = Math.sign(by - ay);
+      for (let y = ay; ; y += sy) { path.push([ax, y]); if (y === by) break; }
+      for (let x = ax + sx; ; x += sx) { if (sx === 0) break; path.push([x, by]); if (x === bx) break; }
     }
-    for (const [x, y] of path) {
-      if (x > 0 && y > 0 && x < w - 1 && y < h - 1) {
-        if (grid[idxOf(w, x, y)] !== FLOOR) {
-          grid[idxOf(w, x, y)] = FLOOR;
-          corridorCells.push({ x, y, link: `${link[0]}-${link[1]}` });
-        }
+    return path;
+  };
+
+  const carvedLinks = [];
+  const linkCells = new Map();
+
+  function carveLink(a, b, pref, key, secret = false, sIdx = -1) {
+    if (!a || !b) return [];
+    const path = pathCells(a, b, pref);
+    const n = Math.max(1, path.length - 1);
+    const eA = roomElev(a), eB = roomElev(b);
+    const cA = roomCeilAbs(a), cB = roomCeilAbs(b);
+    const cells = [];
+    path.forEach(([x, y], k) => {
+      if (!inBounds(x, y) || x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1) return;
+      const i = idx(x, y);
+      if (roomAtCell(x, y) >= 0) return; // внутри комнаты — её собственный пол/высота
+      const t = k / n;
+      cells.push({ x, y });
+      if (grid[i] !== FLOOR) {
+        grid[i] = FLOOR;
+        const fy = eA + (eB - eA) * t;
+        const cy = Math.max(fy + 2.6, cA + (cB - cA) * t);
+        floorY[i] = fy; ceilY[i] = cy;
+        if (secret) { secretMask[i] = 1; cellSecret[i] = sIdx; }
       }
+    });
+    if (key) linkCells.set(key, cells);
+    return cells;
+  }
+
+  // 2. Коридоры основных связей (часть связей — обходные, включаются по сиду)
+  const activeLinks = [];
+  for (const lk of def.links) {
+    const [aId, bId, pref, chance] = lk;
+    if (chance != null && streams.map.float() >= chance) continue;
+    const a = roomById[aId], b = roomById[bId];
+    if (!a || !b) continue;
+    carveLink(a, b, pref, `${aId}|${bId}`, false);
+    activeLinks.push([aId, bId]);
+  }
+
+  // 3. Секретная комната (выбор из кандидатов по сиду) + узкий скрытый проход
+  const secretRooms = [];
+  const secretPick = chooseSecretRoom(def, rooms, streams);
+  if (secretPick) {
+    rooms.push(secretPick);
+    const ri = rooms.length - 1;
+    roomById[secretPick.id] = secretPick;
+    const sIdx = secretRooms.length;
+    carveRoom(secretPick, ri, true, sIdx);
+    const parent = roomById[secretPick.parent];
+    if (parent) carveLink(parent, secretPick, undefined, `${parent.id}|${secretPick.id}`, true, sIdx);
+    secretRooms.push({
+      index: sIdx, id: secretPick.id, name: secretPick.name || 'Секретная комната',
+      parent: secretPick.parent, cx: secretPick.x + Math.floor(secretPick.w / 2), cy: secretPick.y + Math.floor(secretPick.h / 2),
+      x: secretPick.x, y: secretPick.y, w: secretPick.w, h: secretPick.h,
+    });
+  }
+
+  // 4. Градиенты пола в коридорах-рампах
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = idx(x, y);
+      if (grid[i] !== FLOOR || roomAt[i] >= 0) continue;
+      const hC = floorY[i];
+      const hL = isFloor(x - 1, y) ? floorY[idx(x - 1, y)] : null;
+      const hR = isFloor(x + 1, y) ? floorY[idx(x + 1, y)] : null;
+      const hN = isFloor(x, y - 1) ? floorY[idx(x, y - 1)] : null;
+      const hS = isFloor(x, y + 1) ? floorY[idx(x, y + 1)] : null;
+      if (hL != null && hR != null) gradX[i] = (hR - hL) / (2 * CELL);
+      else if (hR != null) gradX[i] = (hR - hC) / CELL;
+      else if (hL != null) gradX[i] = (hC - hL) / CELL;
+      if (hN != null && hS != null) gradZ[i] = (hS - hN) / (2 * CELL);
+      else if (hS != null) gradZ[i] = (hS - hC) / CELL;
+      else if (hN != null) gradZ[i] = (hC - hN) / CELL;
+      if (Math.abs(gradX[i]) < 1e-5) gradX[i] = 0;
+      if (Math.abs(gradZ[i]) < 1e-5) gradZ[i] = 0;
     }
   }
 
+  function heightAt(x, z) {
+    const cx = Math.floor(x / CELL), cy = Math.floor(z / CELL);
+    if (!isFloor(cx, cy)) return 0;
+    const i = idx(cx, cy);
+    let y = floorY[i];
+    if (gradX[i] || gradZ[i]) {
+      const fx = x - (cx * CELL + CELL / 2), fz = z - (cy * CELL + CELL / 2);
+      y += gradX[i] * fx + gradZ[i] * fz;
+    }
+    return y;
+  }
+
   const occupied = new Set();
-  const warnings = [];
   const inRoom = (r, cx, cy) => cx >= r.x && cx < r.x + r.w && cy >= r.y && cy < r.y + r.h;
+
+  // Особые пропсы занимают клетки заранее
+  for (const pr of def.props || []) {
+    const [px, py] = pr.cell;
+    occupied.add(`${px},${py}`);
+  }
 
   // Свободная клетка внутри комнаты рядом с желаемой (без пересечений с другими объектами).
   function freeCell(roomId, fx, fy, label) {
@@ -71,7 +234,8 @@ export function generateZone(def, streams) {
     return [best.x, best.y];
   }
   function pos(cx, cy) {
-    return { cx, cy, x: cx * CELL + CELL * 0.5, z: cy * CELL + CELL * 0.5 };
+    const x = cx * CELL + CELL * 0.5, z = cy * CELL + CELL * 0.5;
+    return { cx, cy, x, z, y: heightAt(x, z) };
   }
 
   const content = {
@@ -79,29 +243,29 @@ export function generateZone(def, streams) {
     statues: [], cache: null, props: [], barriers: [], torches: [],
   };
 
-  // 3. Спавн
+  // 5. Спавн
   {
     const [cx, cy] = freeCell(def.spawn.room, def.spawn.fx, def.spawn.fy, 'spawn');
-    content.spawn = { ...pos(cx, cy), cx, cy };
+    content.spawn = { ...pos(cx, cy), room: def.spawn.room };
   }
 
-  // 4. Выходы: вперёд (к следующей зоне) и назад (к предыдущей, если есть)
+  // 6. Выходы
   if (def.exit) {
     const [cx, cy] = freeCell(def.exit.room, def.exit.fx, def.exit.fy, 'exit');
-    content.exit = { ...pos(cx, cy), cx, cy, toZone: def.exit.toZone, label: def.exit.label, dir: 'forward' };
+    content.exit = { ...pos(cx, cy), room: def.exit.room, toZone: def.exit.toZone, label: def.exit.label, dir: 'forward' };
   }
   if (def.backExit) {
     const [cx, cy] = freeCell(def.backExit.room, def.backExit.fx, def.backExit.fy, 'backExit');
-    content.backExit = { ...pos(cx, cy), cx, cy, toZone: def.backExit.toZone, label: def.backExit.label, dir: 'back' };
+    content.backExit = { ...pos(cx, cy), room: def.backExit.room, toZone: def.backExit.toZone, label: def.backExit.label, dir: 'back' };
   }
 
-  // 5. Находки
+  // 7. Находки
   for (const p of def.pickups) {
     const [cx, cy] = freeCell(p.room, p.fx, p.fy, p.id);
     content.pickups.push({ ...p, ...pos(cx, cy) });
   }
 
-  // 6. Сундуки + лут (по сиду)
+  // 8. Сундуки + лут (по сиду)
   let chestCounter = 0;
   for (const c of def.chests) {
     const [cx, cy] = freeCell(c.room, c.fx, c.fy, c.id);
@@ -113,83 +277,103 @@ export function generateZone(def, streams) {
     const souls = streams.loot.int(12, 28);
     content.chests.push({ ...c, ...pos(cx, cy), loot: { souls, item, amount } });
   }
-  // выравниваем число сундуков (тест: ровно 20 на весь мир)
 
-  // 7. Алтари
+  // 9. Алтари
   for (const a of def.altars) {
     const [cx, cy] = freeCell(a.room, a.fx, a.fy, a.id);
     content.altars.push({ ...a, ...pos(cx, cy) });
   }
 
-  // 8. Статуи
+  // 10. Статуи
   for (const s of def.statues) {
     const [cx, cy] = freeCell(s.room, s.fx, s.fy, s.id);
     content.statues.push({ ...s, ...pos(cx, cy), active: false });
   }
 
-  // 9. Тайник короля
+  // 11. Тайник короля
   if (def.cache) {
     const [cx, cy] = freeCell(def.cache.room, def.cache.fx, def.cache.fy, def.cache.id);
     content.cache = { ...def.cache, ...pos(cx, cy) };
   }
 
-  // 10. Особые пропсы (трон, печать)
+  // 12. Особые пропсы (трон, печать)
   for (const pr of def.props || []) {
     const [cx, cy] = pr.cell;
-    occupied.add(`${cx},${cy}`);
     content.props.push({ ...pr, ...pos(cx, cy) });
   }
 
-  // 11. Враги
+  // 13. Враги
   for (const e of def.enemies) {
     const [cx, cy] = freeCell(e.room, e.fx, e.fy, e.id);
     content.enemies.push({ ...e, ...pos(cx, cy) });
   }
 
-  // 12. Барьеры (явные клетки)
+  // 14. Барьеры: явная клетка или коридор связи (первая/последняя клетка)
   for (const b of def.barriers || []) {
-    const [cx, cy] = b.cell;
-    if (grid[idxOf(w, cx, cy)] !== FLOOR) warnings.push(`барьер ${b.id} не на полу (${cx},${cy})`);
-    content.barriers.push({ ...b, ...pos(cx, cy) });
+    let cx, cy;
+    if (Array.isArray(b.cell)) { [cx, cy] = b.cell; }
+    else if (Array.isArray(b.link)) {
+      const cells = linkCells.get(`${b.link[0]}|${b.link[1]}`) || [];
+      const pick = b.side === 'from' ? cells[0] : cells[cells.length - 1];
+      if (pick) { cx = pick.x; cy = pick.y; }
+    }
+    if (cx == null || cy == null || !isFloor(cx, cy)) {
+      warnings.push(`барьер ${b.id} не на полу`);
+      const r = rooms[0];
+      cx = r.x + Math.floor(r.w / 2); cy = r.y + Math.floor(r.h / 2);
+    }
+    content.barriers.push({ id: b.id, type: b.type, ...pos(cx, cy) });
   }
 
-  // 13. Стартовая точка босса (если задана)
+  // 15. Добыча секретной комнаты (необязательная, не влияет на 20 сундуков и сюжет)
+  if (secretRooms.length && def.secretLoot) {
+    const sr = secretRooms[0];
+    const key = `${sr.cx},${sr.cy}`;
+    if (!occupied.has(key)) occupied.add(key);
+    const amount = def.secretLoot.amount || 30;
+    content.pickups.push({
+      id: `p_secret_${def.id}`, kind: 'souls', ref: 'souls', amount,
+      room: sr.id, secretRoom: sr.id, ...pos(sr.cx, sr.cy),
+    });
+  }
+
+  // 16. Стартовая точка босса
   let bossStart = null;
   if (def.bossStart) {
     const [cx, cy] = def.bossStart;
-    bossStart = { ...pos(cx, cy), cx, cy };
+    if (!isFloor(cx, cy)) warnings.push('bossStart не на полу');
+    bossStart = { ...pos(cx, cy) };
   }
 
-  // 14. Факелы: на клетках пола у стен, узор (x+y)%4==0 с небольшим сидовым шумом
+  // 17. Факелы на клетках пола у стен (кроме секретных комнат/проходов)
   for (let y = 1; y < h - 1; y++) {
-    for (let x = 0; x < w - 1; x++) {
-      if (grid[idxOf(w, x, y)] !== FLOOR) continue;
+    for (let x = 1; x < w - 1; x++) {
+      const i = idx(x, y);
+      if (grid[i] !== FLOOR || secretMask[i]) continue;
       if ((x + y) % 4 !== 0) continue;
-      // стена-сосед
       let wx = 0, wy = 0;
-      if (grid[idxOf(w, x + 1, y)] !== FLOOR) { wx = 1; }
-      else if (grid[idxOf(w, x - 1, y)] !== FLOOR) { wx = -1; }
-      else if (grid[idxOf(w, x, y + 1)] !== FLOOR) { wy = 1; }
-      else if (grid[idxOf(w, x, y - 1)] !== FLOOR) { wy = -1; }
+      if (!isFloor(x + 1, y)) wx = 1;
+      else if (!isFloor(x - 1, y)) wx = -1;
+      else if (!isFloor(x, y + 1)) wy = 1;
+      else if (!isFloor(x, y - 1)) wy = -1;
       else continue;
       if (streams.map.float() < 0.18) continue;
-      const c = pos(x, y);
+      const p = pos(x, y);
+      const tx = p.x + wx * (CELL * 0.5 - 0.22), tz = p.z + wy * (CELL * 0.5 - 0.22);
       content.torches.push({
-        cx: x, cy: y,
-        x: c.x + wx * (CELL * 0.5 - 0.22),
-        z: c.z + wy * (CELL * 0.5 - 0.22),
-        wx, wy, y2: 2.55,
+        cx: x, cy: y, x: tx, z: tz, wx, wy, y2: heightAt(tx, tz) + 2.55, y: heightAt(tx, tz),
       });
     }
   }
 
-  // 15. Список полов и коридоров
+  // 18. Список клеток пола
   const floorCells = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (grid[idxOf(w, x, y)] === FLOOR) floorCells.push({ x, y });
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (grid[idx(x, y)] === FLOOR) floorCells.push({ x, y });
 
   return {
     def, id: def.id, key: def.key, name: def.name, palette: def.palette,
-    w, h, grid, rooms: def.rooms, roomById, corridorCells, floorCells,
-    content, bossStart, warnings, chestCount: chestCounter,
+    w, h, grid, floorY, ceilY, gradX, gradZ, roomAt, secretMask, cellSecret,
+    rooms, roomById, activeLinks, secretRooms,
+    floorCells, content, bossStart, warnings, chestCount: chestCounter,
   };
 }

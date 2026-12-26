@@ -1,6 +1,6 @@
 // Процедурные 3D-модели: оружие, статуи духов, сундуки, алтари, барьеры, порталы, трон, печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=041';
+import { mergeGeometries } from '../../vendor/three/addons/utils/BufferGeometryUtils.js?v=043';
 
 // Общие материалы пропсов (переживают смену зоны вместе с WebGL-программами).
 const _matCache = new Map();
@@ -395,6 +395,18 @@ export function createPickupModel(kind, ref) {
     bakeStatic(g, [m, halo]);
     g.userData = { spin: m, halo };
     void ped;
+  } else if (kind === 'souls') {
+    const spinMat = basic(0xaef0ff);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), spinMat);
+    core.position.y = 1.05; g.add(core);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.022, 6, 22), basic(0x8fe8ff, { transparent: true, opacity: 0.7 }));
+    halo.rotation.x = Math.PI / 2 - 0.35; halo.position.y = 1.05; g.add(halo);
+    const glowM = basic(0x8fe8ff, { transparent: true, opacity: 0.16, side: THREE.DoubleSide });
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.62, 20), glowM);
+    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.03; g.add(disc);
+    cyl(g, 0.15, 0.23, 0.42, 0, 0.21, 0, lam(0x2f3a42), 0, 0, 8);
+    bakeStatic(g, [core, halo]);
+    g.userData = { spin: core, halo };
   } else {
     // записка / секрет
     const isSecret = kind === 'secret';

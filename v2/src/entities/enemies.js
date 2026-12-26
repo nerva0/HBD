@@ -1,13 +1,16 @@
-// Обычные враги: Тени, Гончие, Стражи. Процедурные модели + конечные автоматы.
+// Враги HBD: Тени, Гончие, Стражи, Алхимики (дальний бой), Ледяные духи (телепорт/рывок).
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { ENEMIES } from '../data/config.js?v=041';
-import { assets } from '../world/assets.js?v=041';
+import { ENEMIES } from '../data/config.js?v=043';
+import { assets } from '../world/assets.js?v=043';
+import { attachBlobShadow } from '../world/shadows.js?v=043';
 
 // GLB-модели врагов 0.4.0: масштаб и одноразовые клипы.
 const ENEMY_GLB = {
   shadow: { scale: 0.95, once: ['Reach'] },
   hound: { scale: 0.82, once: ['Crouch', 'Lunge', 'Recover'] },
   guard: { scale: 0.9, once: ['Slash', 'Block'] },
+  wraith: { model: 'shadow', scale: 1.0, once: ['Reach'], tint: { color: 0x9fe8ff, emissive: 0x1b6ea0 } },
+  alchemist: { model: 'guard', scale: 0.84, once: ['Slash', 'Block'], tint: { color: 0x9fd49a, emissive: 0x1f6a3a } },
 };
 
 function lam(c, e) { return new THREE.MeshLambertMaterial(e ? { color: c, emissive: e } : { color: c }); }
@@ -130,14 +133,28 @@ export class Enemy {
     this.mixer = null; this.clips = {}; this.curClip = null;
     this.model = null;
     const cfgGlb = ENEMY_GLB[type];
-    if (cfgGlb && assets.hasModel(type)) {
-      const g = assets.cloneModel(type);
+    this._ownMats = null;
+    if (cfgGlb && assets.hasModel(cfgGlb.model || type)) {
+      const g = assets.cloneModel(cfgGlb.model || type);
       if (g) {
         this.usingGltf = true;
         const wrap = new THREE.Group();
         wrap.userData.sharedAssets = true;
         g.scene.scale.setScalar(cfgGlb.scale);
         g.scene.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+        if (cfgGlb.tint) {
+          // Новые типы используют те же GLB-модели, но с собственными тонированными материалами.
+          const tint = new THREE.Color(cfgGlb.tint.color);
+          this._ownMats = [];
+          g.scene.traverse((o) => {
+            if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+            const m = o.material.clone();
+            m.color.multiply(tint);
+            if (cfgGlb.tint.emissive && m.emissive) { m.emissive.setHex(cfgGlb.tint.emissive); m.emissiveIntensity = 1.15; }
+            o.material = m;
+            this._ownMats.push(m);
+          });
+        }
         wrap.add(g.scene);
         this.model = wrap;
         this.mixer = new THREE.AnimationMixer(g.scene);
@@ -152,8 +169,12 @@ export class Enemy {
       }
     }
     if (!this.model) this.model = buildEnemyModel(type);
-    this.model.position.set(this.x, 0, this.z);
-    this.prevX = this.x; this.prevZ = this.z; this.prevFacing = this.facing;
+    this.model.traverse((o) => { if (o.isMesh && !(o.userData && o.userData.noDispose)) { o.castShadow = true; o.receiveShadow = true; } });
+    const shadowScale = type === 'guard' || type === 'alchemist' ? 1.35 : type === 'hound' ? 1.35 : 1.15;
+    this.blobShadow = attachBlobShadow(this.model, shadowScale, shadowScale, 0.035);
+    this.groundY = Number.isFinite(spawn.y) ? spawn.y : 0;
+    this.model.position.set(this.x, this.groundY, this.z);
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.groundY; this.prevFacing = this.facing;
     this.heardCooldown = 0;
   }
 
@@ -210,6 +231,14 @@ export class Enemy {
       // Slash: удар в кадре 11 из 24 (смещение 10 кадров, доля 10/23 длительности).
       else if (this.state === 'windup') this._setClip('Slash', this._contactScale('Slash', cfg.windupTime, 10 / 23));
       else this._setClip('Walk', 1.1);
+    } else if (this.type === 'wraith') {
+      if (!this.aggro) this._setClip('Idle');
+      else if (this.state === 'windup') this._setClip('Reach', this._contactScale('Reach', cfg.windupTime, 9 / 23));
+      else this._setClip('Move', 1.35);
+    } else if (this.type === 'alchemist') {
+      if (!this.aggro) this._setClip('Idle', 1.0);
+      else if (this.state === 'windup') this._setClip('Slash', this._contactScale('Slash', cfg.windupTime, 10 / 23));
+      else this._setClip('Walk', 1.15);
     }
   }
 
@@ -229,10 +258,12 @@ export class Enemy {
           o.skeleton.dispose();
         }
       });
+      if (this._ownMats) { for (const m of this._ownMats) { try { m.dispose(); } catch (e) { /* ignore */ } } this._ownMats = null; }
       this.clips = {}; this.curClip = null;
       return;
     }
     this.model.traverse((o) => {
+      if (o === this.blobShadow || (o.userData && o.userData.noDispose)) return;
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
     });
@@ -294,8 +325,15 @@ export class Enemy {
     return this.moveToward(tx, tz, speed, dt, ctx, stopDist);
   }
 
+  _syncGround(ctx) {
+    if (ctx && ctx.nav && typeof ctx.nav.heightAt === 'function') {
+      this.groundY = ctx.nav.heightAt(this.x, this.z);
+    }
+  }
+
   update(dt, ctx) {
     if (!this.alive) return;
+    this._syncGround(ctx);
     if (this.blockTimer > 0) this.blockTimer -= dt;
     if (this.mixer) { this._syncClip(); this.mixer.update(dt); }
     const cfg = this.cfg;
@@ -329,7 +367,7 @@ export class Enemy {
         ctx.audio.enemyAlert(this.type, { x: this.x, z: this.z });
       } else {
         // лёгкое покачивание дома
-        this.model.position.y = Math.sin(this.animT * 1.3) * 0.015;
+        this.model.position.set(this.x, this.groundY + Math.sin(this.animT * 1.3) * 0.015, this.z);
         return;
       }
     }
@@ -339,7 +377,8 @@ export class Enemy {
       this.safeTimer += dt;
       if (this.safeTimer > 1.2) {
         this.aggro = false; this.state = 'idle'; this.path = [];
-        this.model.position.set(this.x, 0, this.z);
+        this._syncGround(ctx);
+        this.model.position.set(this.x, this.groundY, this.z);
         return;
       }
       return;
@@ -363,10 +402,15 @@ export class Enemy {
       this._updateShadow(dt, ctx, player, dist, los, target);
     } else if (this.type === 'hound') {
       this._updateHound(dt, ctx, player, dist, los, target);
+    } else if (this.type === 'wraith') {
+      this._updateWraith(dt, ctx, player, dist, los, target);
+    } else if (this.type === 'alchemist') {
+      this._updateAlchemist(dt, ctx, player, dist, los, target);
     } else {
       this._updateGuard(dt, ctx, player, dist, los, target);
     }
-    this.model.position.set(this.x, 0, this.z);
+    this._syncGround(ctx);
+    this.model.position.set(this.x, this.groundY, this.z);
     this.model.rotation.y = this.facing;
   }
 
@@ -387,7 +431,9 @@ export class Enemy {
     }
     const speed = inLight ? cfg.speed * cfg.lightSpeedFactor : cfg.speed;
     if (dist < cfg.attackRange && los && this.cooldown <= 0 && !inLight) {
-      this.state = 'windup'; this.timer = cfg.windup; return;
+      this.state = 'windup'; this.timer = cfg.windup;
+      ctx.audio.enemyTelegraph('shadow', { x: this.x, z: this.z });
+      return;
     }
     if (this.sawTimer > 0 && los && dist < cfg.detect && !inLight && this.cooldown <= 0 && dist < cfg.attackRange + 3) {
       // сближение
@@ -432,6 +478,7 @@ export class Enemy {
     if (dist < 3.8 && los && this.cooldown <= 0) {
       this.state = 'windup'; this.timer = cfg.lungeWindup;
       ctx.audio.enemyAlert('hound', { x: this.x, z: this.z }, 0.8);
+      ctx.audio.enemyTelegraph('hound', { x: this.x, z: this.z });
       return;
     }
     this.followPath(target, cfg.speed, dt, ctx, 2.4);
@@ -454,9 +501,87 @@ export class Enemy {
     }
     if (dist < cfg.attackRange && los && this.cooldown <= 0) {
       this.blockTimer = 0;
-      this.state = 'windup'; this.timer = cfg.windupTime; return;
+      this.state = 'windup'; this.timer = cfg.windupTime;
+      ctx.audio.enemyTelegraph('guard', { x: this.x, z: this.z });
+      return;
     }
     this.followPath(target, cfg.speed, dt, ctx, cfg.attackRange - 0.5);
+  }
+
+  _updateWraith(dt, ctx, player, dist, los, target) {
+    const cfg = this.cfg;
+    const inLight = ctx.isInTorchLight ? ctx.isInTorchLight(this.x, this.z) : false;
+    if (this.state === 'windup') {
+      this.timer -= dt;
+      this.faceTo(player.x, player.z, dt, 8);
+      if (this.timer <= 0) {
+        if (dist < cfg.attackRange + 0.35 && los) {
+          ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'wraith');
+        }
+        ctx.audio.enemyAttack('wraith', { x: this.x, z: this.z });
+        ctx.fx.burst(new THREE.Vector3(this.x, (this.groundY || 0) + 1.1, this.z), 0x8fe6ff, 10, 4.2, 0.45);
+        // Телепорт-рывок в сторону от игрока (если есть свободный пол) — меняет рисунок боя.
+        const rngAi = ctx.rng && (ctx.rng.ai || ctx.rng);
+        const baseA = Math.atan2(this.x - player.x, this.z - player.z);
+        for (let k = 0; k < 8; k++) {
+          const a = baseA + (k - 3.5) * 0.34 + (rngAi ? (rngAi.float() - 0.5) * 0.3 : 0);
+          const nx = player.x + Math.sin(a) * cfg.blinkDist, nz = player.z + Math.cos(a) * cfg.blinkDist;
+          if (ctx.nav.isWallAt(nx, nz, cfg.radius)) continue;
+          this.x = nx; this.z = nz;
+          this._syncGround(ctx);
+          this.prevX = this.x; this.prevZ = this.z; this.prevY = this.groundY;
+          ctx.fx.burst(new THREE.Vector3(nx, this.groundY + 1.1, nz), 0xb8f0ff, 9, 3.6, 0.4);
+          break;
+        }
+        this.state = 'chase'; this.cooldown = cfg.cooldown;
+      }
+      return;
+    }
+    const speed = inLight ? cfg.speed * cfg.lightSpeedFactor : cfg.speed;
+    if (dist < cfg.attackRange && los && this.cooldown <= 0 && !inLight) {
+      this.state = 'windup'; this.timer = cfg.windupTime;
+      ctx.audio.enemyAlert('wraith', { x: this.x, z: this.z }, 0.8);
+      ctx.audio.enemyTelegraph('wraith', { x: this.x, z: this.z });
+      return;
+    }
+    this.followPath(target, speed, dt, ctx, cfg.attackRange - 0.45);
+  }
+
+  _updateAlchemist(dt, ctx, player, dist, los, target) {
+    const cfg = this.cfg;
+    if (this.state === 'windup') {
+      this.timer -= dt;
+      this.faceTo(player.x, player.z, dt, 4);
+      if (this.timer <= 0) {
+        if (los && dist <= cfg.range + 1.6) {
+          if (ctx.spawnProjectile) ctx.spawnProjectile(this.x, this.z, player.x, player.z, cfg.damage, cfg.projectileSpeed, 'alchemist');
+          else if (dist < cfg.range) ctx.damagePlayer(cfg.damage, { x: this.x, z: this.z }, 'alchemist');
+          ctx.audio.enemyAttack('alchemist', { x: this.x, z: this.z });
+        }
+        this.state = 'chase'; this.cooldown = cfg.cooldown;
+      }
+      return;
+    }
+    if (this.cooldown <= 0 && los && dist <= cfg.range) {
+      this.state = 'windup'; this.timer = cfg.windupTime;
+      ctx.audio.enemyAlert('alchemist', { x: this.x, z: this.z }, 0.8);
+      ctx.audio.enemyTelegraph('alchemist', { x: this.x, z: this.z });
+      return;
+    }
+    if (dist < cfg.minRange) {
+      const dx = this.x - player.x, dz = this.z - player.z, l = Math.hypot(dx, dz) || 1;
+      const ax = player.x + (dx / l) * cfg.minRange * 1.15, az = player.z + (dz / l) * cfg.minRange * 1.15;
+      if (!ctx.nav.isWallAt(ax, az, cfg.radius)) this.moveToward(ax, az, cfg.retreatSpeed, dt, ctx);
+      else {
+        const sx = this.x - (dz / l) * 1.6, sz = this.z + (dx / l) * 1.6;
+        if (!ctx.nav.isWallAt(sx, sz, cfg.radius)) { this.x = sx; this.z = sz; }
+        this.faceTo(player.x, player.z, dt, 6);
+      }
+    } else if (dist > cfg.preferredMax) {
+      this.followPath(target, cfg.speed, dt, ctx, cfg.preferredMax - 0.5);
+    } else {
+      this.faceTo(player.x, player.z, dt, 5);
+    }
   }
 
   _applyRawDamage(amount, ctx, silent = false) {

@@ -1,19 +1,20 @@
-// Зоны, комнаты и наполнение. Координаты комнат — в клетках (CELL=3 м).
-// Координаты комнат заданы вручную; коридоры, лут, враги и часть декора — процедурно по сиду.
+// Зоны 0.5.0: ручные комнаты с высотами/сводами, процедурные коридоры-рампы, обходы и секреты по сиду.
+// Координаты комнат — в клетках (CELL = 3 м). Комнаты без fixed могут сдвигаться на ±1 клетку по сиду.
 
 export const ZONES = [
   // ===================== 0. ТЕМНИЦА =====================
   {
     id: 0, key: 'dungeon', name: 'ТЕМНИЦА', palette: 'dungeon', zoneTitle: 'ТЕМНИЦА',
-    w: 30, h: 20, bossStage: 0,
+    w: 32, h: 24, bossStage: 0,
     spawn: { room: 'cell', fx: 0.5, fy: 0.5 },
     rooms: [
-      { id: 'cell', name: 'Камера', x: 2, y: 7, w: 4, h: 4 },
-      { id: 'guard', name: 'Караульня', x: 10, y: 6, w: 9, h: 6 },
-      { id: 'lockup', name: 'Карцер', x: 10, y: 15, w: 6, h: 4 },
-      { id: 'exit', name: 'Лестница', x: 22, y: 12, w: 6, h: 5 },
+      { id: 'cell', name: 'Камера', x: 2, y: 9, w: 4, h: 4, elev: -0.35, ceil: 3.0, fixed: true, kind: 'cell' },
+      { id: 'guard', name: 'Караульня', x: 10, y: 7, w: 11, h: 8, elev: 0, ceil: 4.4, vault: 0.9, fixed: true, kind: 'guard' },
+      { id: 'lockup', name: 'Карцер', x: 11, y: 17, w: 7, h: 4, elev: -0.9, ceil: 3.0, fixed: true, kind: 'cells' },
+      { id: 'cells', name: 'Дальние камеры', x: 3, y: 16, w: 6, h: 4, elev: -0.35, ceil: 2.9, kind: 'cells' },
+      { id: 'exit', name: 'Лестница', x: 25, y: 9, w: 5, h: 6, elev: 0.55, ceil: 5.0, fixed: true, kind: 'stairs' },
     ],
-    links: [['cell', 'guard'], ['guard', 'lockup'], ['guard', 'exit']],
+    links: [['cell', 'guard', 'h'], ['guard', 'lockup'], ['guard', 'exit'], ['guard', 'cells', 'v'], ['cells', 'lockup', 'h', 0.55]],
     pickups: [
       { id: 'p_file', kind: 'weapon', ref: 'file', room: 'cell', fx: 0.5, fy: 0.25 },
       { id: 'p_o1', kind: 'note', ref: 'o1', room: 'lockup', fx: 0.5, fy: 0.75 },
@@ -27,23 +28,33 @@ export const ZONES = [
       { id: 'e_dun_1', type: 'shadow', room: 'guard', fx: 0.8, fy: 0.5 },
     ],
     altars: [], statues: [], cache: null, props: [],
-    barriers: [{ id: 'b_cell', type: 'chain', cell: [6, 9] }],
+    barriers: [{ id: 'b_cell', type: 'chain', cell: [6, 11] }],
     exit: { room: 'exit', fx: 0.5, fy: 0.5, toZone: 1, label: 'Спуститься в склепы' },
+    secretRooms: [
+      { id: 'dungeon_cache', name: 'Забытая камера', x: 24, y: 2, w: 5, h: 4, parent: 'exit', elev: 0.2, ceil: 2.8 },
+      { id: 'dungeon_well', name: 'Старый колодец', x: 2, y: 2, w: 5, h: 4, parent: 'guard', elev: -0.5, ceil: 3.4 },
+    ],
+    secretLoot: { kind: 'souls', amount: 30 },
   },
 
   // ===================== 1. СТАРЫЕ СКЛЕПЫ =====================
   {
     id: 1, key: 'crypts', name: 'СТАРЫЕ СКЛЕПЫ', palette: 'crypts', zoneTitle: 'СТАРЫЕ СКЛЕПЫ',
-    w: 46, h: 36, bossStage: 1,
+    w: 52, h: 40, bossStage: 1,
     spawn: { room: 'entry', fx: 0.5, fy: 0.75 },
     rooms: [
-      { id: 'entry', name: 'Вход', x: 2, y: 14, w: 5, h: 6 },
-      { id: 'hall', name: 'Зал саркофагов', x: 11, y: 10, w: 14, h: 12 },
-      { id: 'storage', name: 'Хранилище', x: 30, y: 5, w: 11, h: 8 },
-      { id: 'tomb', name: 'Усыпальница', x: 30, y: 20, w: 11, h: 9 },
-      { id: 'exit', name: 'Спуск', x: 12, y: 28, w: 8, h: 5 },
+      { id: 'entry', name: 'Вход', x: 2, y: 17, w: 5, h: 6, elev: -0.55, ceil: 3.6, fixed: true },
+      { id: 'hall', name: 'Зал саркофагов', x: 11, y: 12, w: 15, h: 14, elev: 0, ceil: 6.2, vault: 1.8, fixed: true, kind: 'hall' },
+      { id: 'storage', name: 'Хранилище', x: 35, y: 6, w: 10, h: 9, elev: 0.6, ceil: 4.2, fixed: true },
+      { id: 'tomb', name: 'Усыпальница', x: 35, y: 23, w: 11, h: 9, elev: -0.85, ceil: 4.0, fixed: true },
+      { id: 'niches', name: 'Погребальные ниши', x: 2, y: 29, w: 7, h: 6, elev: -0.5, ceil: 3.0, kind: 'niches' },
+      { id: 'ossuary', name: 'Костница', x: 35, y: 16, w: 8, h: 5, elev: 0.3, ceil: 3.2, kind: 'niches' },
+      { id: 'exit', name: 'Спуск', x: 17, y: 32, w: 9, h: 5, elev: -1.25, ceil: 3.4, fixed: true, kind: 'stairs' },
     ],
-    links: [['entry', 'hall'], ['hall', 'storage'], ['hall', 'tomb'], ['hall', 'exit']],
+    links: [
+      ['entry', 'hall'], ['hall', 'storage', 'v'], ['hall', 'tomb'], ['hall', 'exit'],
+      ['hall', 'niches', 'v'], ['niches', 'exit', 'h', 0.55], ['storage', 'ossuary', 'v'], ['tomb', 'ossuary', 'v', 0.5],
+    ],
     pickups: [
       { id: 'p_m1', kind: 'note', ref: 'm1', room: 'hall', fx: 0.2, fy: 0.2 },
       { id: 'p_m2', kind: 'note', ref: 'm2', room: 'tomb', fx: 0.2, fy: 0.2 },
@@ -67,29 +78,39 @@ export const ZONES = [
       { id: 'e_cr_3', type: 'shadow', room: 'tomb', fx: 0.5, fy: 0.5 },
       { id: 'e_cr_4', type: 'shadow', room: 'tomb', fx: 0.3, fy: 0.3 },
       { id: 'e_cr_5', type: 'guard', room: 'storage', fx: 0.7, fy: 0.4 },
+      { id: 'e_cr_6', type: 'shadow', room: 'niches', fx: 0.5, fy: 0.5 },
+      { id: 'e_cr_7', type: 'wraith', room: 'ossuary', fx: 0.5, fy: 0.5 },
     ],
     altars: [{ id: 'altar_crypts', name: 'Алтарь склепов', room: 'hall', fx: 0.88, fy: 0.7 }],
     statues: [], cache: null, props: [],
     barriers: [],
     exit: { room: 'exit', fx: 0.5, fy: 0.6, toZone: 2, label: 'Спуститься в катакомбы' },
     backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 0, label: 'Подняться в темницу' },
+    secretRooms: [
+      { id: 'crypts_hidden', name: 'Забытая усыпальница', x: 45, y: 34, w: 5, h: 4, parent: 'tomb', elev: -1.2, ceil: 3.0 },
+      { id: 'crypts_alcove', name: 'Тайная ниша', x: 2, y: 4, w: 5, h: 4, parent: 'entry', elev: -0.4, ceil: 2.9 },
+    ],
+    secretLoot: { kind: 'souls', amount: 35 },
   },
 
   // ===================== 2. ЛЕДЯНЫЕ КАТАКОМБЫ =====================
   {
     id: 2, key: 'catacombs', name: 'ЛЕДЯНЫЕ КАТАКОМБЫ', palette: 'catacombs', zoneTitle: 'ЛЕДЯНЫЕ КАТАКОМБЫ',
-    w: 48, h: 38, bossStage: 2,
+    w: 58, h: 44, bossStage: 2,
     spawn: { room: 'entry', fx: 0.5, fy: 0.8 },
     rooms: [
-      { id: 'entry', name: 'Спуск', x: 2, y: 14, w: 5, h: 6 },
-      { id: 'lab', name: 'Лаборатория', x: 10, y: 7, w: 13, h: 11 },
-      { id: 'armory', name: 'Оружейная', x: 28, y: 4, w: 10, h: 8 },
-      { id: 'icehall', name: 'Мёрзлый зал', x: 10, y: 21, w: 14, h: 10 },
-      { id: 'tomb2', name: 'Крипта алхимика', x: 30, y: 20, w: 12, h: 10 },
-      { id: 'exit', name: 'Подъём', x: 12, y: 33, w: 8, h: 4 },
-      { id: 'alcove', name: 'Тайник у лестницы', x: 24, y: 33, w: 6, h: 4 },
+      { id: 'entry', name: 'Спуск', x: 2, y: 19, w: 5, h: 6, elev: -0.7, ceil: 3.5, fixed: true },
+      { id: 'lab', name: 'Лаборатория', x: 10, y: 8, w: 14, h: 11, elev: 0.25, ceil: 5.4, vault: 0.8, fixed: true, kind: 'lab' },
+      { id: 'armory', name: 'Оружейная', x: 32, y: 5, w: 11, h: 9, elev: 0.95, ceil: 4.2 },
+      { id: 'icehall', name: 'Мёрзлый зал', x: 12, y: 25, w: 16, h: 11, elev: -0.35, ceil: 6.0, vault: 1.6, fixed: true, kind: 'hall' },
+      { id: 'tomb2', name: 'Крипта алхимика', x: 36, y: 21, w: 13, h: 10, elev: -1.05, ceil: 4.2 },
+      { id: 'exit', name: 'Подъём', x: 24, y: 37, w: 9, h: 5, elev: 0.45, ceil: 3.6, fixed: true, kind: 'stairs' },
+      { id: 'alcove', name: 'Тайник у лестницы', x: 42, y: 36, w: 7, h: 4, elev: -0.9, ceil: 3.0, fixed: true },
     ],
-    links: [['entry', 'lab'], ['lab', 'armory'], ['lab', 'icehall'], ['icehall', 'tomb2'], ['icehall', 'exit'], ['exit', 'alcove', 'h']],
+    links: [
+      ['entry', 'lab'], ['lab', 'armory'], ['lab', 'icehall'], ['icehall', 'tomb2'], ['icehall', 'exit'],
+      ['exit', 'alcove', 'h'], ['lab', 'tomb2', undefined, 0.45], ['armory', 'tomb2', undefined, 0.3],
+    ],
     pickups: [
       { id: 'p_sword', kind: 'weapon', ref: 'sword', room: 'lab', fx: 0.15, fy: 0.8 },
       { id: 'p_gun', kind: 'weapon', ref: 'gun', room: 'armory', fx: 0.5, fy: 0.25 },
@@ -120,28 +141,40 @@ export const ZONES = [
       { id: 'e_ca_6', type: 'shadow', room: 'icehall', fx: 0.6, fy: 0.25 },
       { id: 'e_ca_7', type: 'shadow', room: 'tomb2', fx: 0.7, fy: 0.7 },
       { id: 'e_ca_8', type: 'hound', room: 'tomb2', fx: 0.3, fy: 0.4 },
+      { id: 'e_ca_9', type: 'alchemist', room: 'lab', fx: 0.3, fy: 0.55 },
+      { id: 'e_ca_10', type: 'wraith', room: 'icehall', fx: 0.42, fy: 0.52 },
+      { id: 'e_ca_11', type: 'alchemist', room: 'armory', fx: 0.65, fy: 0.55 },
+      { id: 'e_ca_12', type: 'wraith', room: 'tomb2', fx: 0.55, fy: 0.3 },
     ],
     altars: [{ id: 'altar_catacombs', name: 'Алтарь катакомб', room: 'icehall', fx: 0.5, fy: 0.85 }],
     statues: [], cache: null, props: [],
-    barriers: [{ id: 'b_cracked', type: 'cracked', cell: [21, 35] }],
+    barriers: [{ id: 'b_cracked', type: 'cracked', link: ['exit', 'alcove'] }],
     exit: { room: 'exit', fx: 0.7, fy: 0.3, toZone: 3, label: 'Подняться к руинам' },
     backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 1, label: 'Подняться в старые склепы' },
+    secretRooms: [
+      { id: 'ice_vault', name: 'Мёрзлый архив', x: 45, y: 9, w: 6, h: 5, parent: 'armory', elev: 0.5, ceil: 3.4 },
+      { id: 'frozen_cell', name: 'Вымерзшая келья', x: 2, y: 34, w: 5, h: 4, parent: 'entry', elev: -0.8, ceil: 3.0 },
+    ],
+    secretLoot: { kind: 'souls', amount: 40 },
   },
 
   // ===================== 3. ЗАБРОШЕННЫЕ РУИНЫ =====================
   {
     id: 3, key: 'ruins', name: 'ЗАБРОШЕННЫЕ РУИНЫ', palette: 'ruins', zoneTitle: 'ЗАБРОШЕННЫЕ РУИНЫ',
-    w: 52, h: 38, bossStage: 3,
+    w: 58, h: 42, bossStage: 3,
     spawn: { room: 'entry', fx: 0.5, fy: 0.75 },
     rooms: [
-      { id: 'entry', name: 'Провал', x: 2, y: 14, w: 5, h: 6 },
-      { id: 'spirits', name: 'Зал духов', x: 10, y: 8, w: 14, h: 12 },
-      { id: 'chambers', name: 'Разрушенные покои', x: 28, y: 6, w: 11, h: 9 },
-      { id: 'preddverie', name: 'Преддверие', x: 10, y: 24, w: 12, h: 8 },
-      { id: 'barracks', name: 'Казармы', x: 30, y: 22, w: 11, h: 9 },
-      { id: 'stairs', name: 'Лестница к тронному залу', x: 44, y: 7, w: 6, h: 7 },
+      { id: 'entry', name: 'Провал', x: 2, y: 18, w: 5, h: 6, elev: -0.6, ceil: 3.7, fixed: true },
+      { id: 'spirits', name: 'Зал духов', x: 10, y: 10, w: 18, h: 16, elev: 0.25, ceil: 7.4, vault: 2.2, fixed: true, kind: 'spirits' },
+      { id: 'chambers', name: 'Разрушенные покои', x: 36, y: 7, w: 12, h: 10, elev: 0.85, ceil: 4.6, fixed: true, kind: 'ruined' },
+      { id: 'preddverie', name: 'Преддверие', x: 14, y: 30, w: 12, h: 7, elev: -0.15, ceil: 4.0, fixed: true },
+      { id: 'barracks', name: 'Казармы', x: 36, y: 24, w: 12, h: 10, elev: -0.45, ceil: 3.8, kind: 'ruined' },
+      { id: 'stairs', name: 'Лестница к тронному залу', x: 49, y: 7, w: 6, h: 9, elev: 1.35, ceil: 5.2, fixed: true, kind: 'stairs' },
     ],
-    links: [['entry', 'spirits'], ['spirits', 'chambers'], ['spirits', 'preddverie'], ['chambers', 'barracks'], ['chambers', 'stairs']],
+    links: [
+      ['entry', 'spirits'], ['spirits', 'chambers'], ['spirits', 'preddverie'], ['chambers', 'barracks'],
+      ['chambers', 'stairs', 'h'], ['preddverie', 'barracks', undefined, 0.5], ['spirits', 'barracks', undefined, 0.25],
+    ],
     pickups: [
       { id: 'p_m7', kind: 'note', ref: 'm7', room: 'spirits', fx: 0.15, fy: 0.2 },
       { id: 'p_m8', kind: 'note', ref: 'm8', room: 'chambers', fx: 0.8, fy: 0.25 },
@@ -168,6 +201,9 @@ export const ZONES = [
       { id: 'e_ru_6', type: 'hound', room: 'barracks', fx: 0.8, fy: 0.35 },
       { id: 'e_ru_7', type: 'guard', room: 'preddverie', fx: 0.5, fy: 0.6 },
       { id: 'e_ru_8', type: 'shadow', room: 'preddverie', fx: 0.7, fy: 0.7 },
+      { id: 'e_ru_9', type: 'wraith', room: 'spirits', fx: 0.3, fy: 0.55 },
+      { id: 'e_ru_10', type: 'alchemist', room: 'chambers', fx: 0.35, fy: 0.55 },
+      { id: 'e_ru_11', type: 'wraith', room: 'preddverie', fx: 0.4, fy: 0.4 },
     ],
     altars: [{ id: 'altar_ruins', name: 'Алтарь руин', room: 'preddverie', fx: 0.7, fy: 0.3 }],
     statues: [
@@ -176,20 +212,25 @@ export const ZONES = [
       { id: 'statue_medved', spirit: 'medved', name: 'Медведь', attr: 'ярость', room: 'spirits', fx: 0.3, fy: 0.75 },
       { id: 'statue_sobaka', spirit: 'sobaka', name: 'Собака', attr: 'верность', room: 'spirits', fx: 0.7, fy: 0.75 },
     ],
-    cache: { id: 'king_cache', name: 'Тайник короля', room: 'spirits', fx: 0.85, fy: 0.85, memory: 'mem_crown', secret: 's2' },
+    cache: { id: 'king_cache', name: 'Тайник короля', room: 'spirits', fx: 0.5, fy: 0.5, memory: 'mem_crown', secret: 's2' },
     props: [],
-    barriers: [{ id: 'b_seal', type: 'seal', cell: [42, 10] }],
+    barriers: [{ id: 'b_seal', type: 'seal', link: ['chambers', 'stairs'] }],
     exit: { room: 'stairs', fx: 0.5, fy: 0.5, toZone: 4, label: 'Войти в тронный зал' },
     backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 2, label: 'Спуститься в ледяные катакомбы' },
+    secretRooms: [
+      { id: 'ruins_apse', name: 'Разрушенная апсида', x: 1, y: 4, w: 6, h: 5, parent: 'spirits', elev: 0.1, ceil: 3.4 },
+      { id: 'ruins_sacristy', name: 'Ризница', x: 50, y: 28, w: 6, h: 6, parent: 'barracks', elev: -0.5, ceil: 3.0 },
+    ],
+    secretLoot: { kind: 'souls', amount: 45 },
   },
 
   // ===================== 4. ТРОННЫЙ ЗАЛ =====================
   {
     id: 4, key: 'throne', name: 'ТРОННЫЙ ЗАЛ', palette: 'throne', zoneTitle: 'ТРОННЫЙ ЗАЛ',
-    w: 24, h: 22, bossStage: 4,
+    w: 32, h: 30, bossStage: 4,
     spawn: { room: 'throne', fx: 0.5, fy: 0.88 },
     rooms: [
-      { id: 'throne', name: 'Тронный зал', x: 3, y: 3, w: 18, h: 15 },
+      { id: 'throne', name: 'Тронный зал', x: 4, y: 2, w: 24, h: 17, elev: 0, ceil: 11.5, vault: 3.2, fixed: true, kind: 'throne' },
     ],
     links: [],
     pickups: [], chests: [], enemies: [],
@@ -202,13 +243,17 @@ export const ZONES = [
     ],
     cache: null,
     props: [
-      { type: 'seal', cell: [12, 10] },
-      { type: 'throne', cell: [12, 4] },
+      { type: 'seal', cell: [16, 11] },
+      { type: 'throne', cell: [16, 4] },
     ],
     barriers: [],
     exit: null,
-    backExit: { room: 'throne', fx: 0.5, fy: 0.97, toZone: 3, label: 'Выйти в заброшенные руины' },
-    bossStart: [12, 7],
+    backExit: { room: 'throne', fx: 0.5, fy: 0.95, toZone: 3, label: 'Выйти в заброшенные руины' },
+    bossStart: [16, 8],
+    secretRooms: [
+      { id: 'royal_reliquary', name: 'Королевская ризница', x: 1, y: 3, w: 2, h: 4, parent: 'throne', elev: 0.1, ceil: 3.2 },
+    ],
+    secretLoot: { kind: 'souls', amount: 50 },
   },
 ];
 

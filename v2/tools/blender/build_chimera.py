@@ -118,13 +118,20 @@ for sx, bn in ((1, "earL"), (-1, "earR")):
 # рога (костяные, витые)
 for sx in (-1, 1):
     p0 = (sx * 0.12, -1.62, 2.80)
-    p1 = (sx * 0.26, -1.50, 3.06)
-    p2 = (sx * 0.34, -1.30, 3.22)
-    p3 = (sx * 0.26, -1.12, 3.20)
-    b.seg(f"hornA{sx}", p0, p1, 0.078, 0.056, bone, "head", 6)
-    b.seg(f"hornB{sx}", p1, p2, 0.056, 0.036, bone, "head", 6)
-    b.seg(f"hornC{sx}", p2, p3, 0.036, 0.008, bone, "head", 5)
-    b.spike(f"hornTine{sx}", p1, (sx * 0.44, -1.46, 3.18), 0.034, bone, "head", 5)
+    p1 = (sx * 0.28, -1.48, 3.12)
+    p2 = (sx * 0.40, -1.24, 3.38)
+    p3 = (sx * 0.30, -1.02, 3.44)
+    b.seg(f"hornA{sx}", p0, p1, 0.086, 0.060, bone, "head", 6)
+    b.seg(f"hornB{sx}", p1, p2, 0.060, 0.038, bone, "head", 6)
+    b.seg(f"hornC{sx}", p2, p3, 0.038, 0.008, bone, "head", 5)
+    b.spike(f"hornTine{sx}", p1, (sx * 0.48, -1.42, 3.24), 0.036, bone, "head", 5)
+    b.spike(f"hornTine2{sx}", p2, (sx * 0.56, -1.20, 3.30), 0.028, bone, "head", 5)
+    # костяные нащечные шипы — силуэт головы становится шире и агрессивнее
+    b.spike(f"cheekSpikeA{sx}", (sx * 0.22, -1.70, 2.55), (sx * 0.44, -1.74, 2.68), 0.050, bone, "head", 5)
+    b.spike(f"cheekSpikeB{sx}", (sx * 0.20, -1.84, 2.46), (sx * 0.38, -1.96, 2.52), 0.038, bone, "head", 5)
+    for j in range(2):
+        y = -2.08 - j * 0.07
+        b.spike(f"toothU2_{sx}_{j}", (sx * 0.115, y, 2.34 - j * 0.02), (sx * 0.115, y, 2.20 - j * 0.02), 0.020, bone, "head", 4)
 # трещины-угольки на морде
 b.ico("muzzleEmberL", (0.10, -2.02, 2.52), (0.03, 0.10, 0.035), ember, "head", 1, rot=(0, 0, 18))
 b.ico("muzzleEmberR", (-0.10, -2.02, 2.52), (0.03, 0.10, 0.035), ember, "head", 1, rot=(0, 0, -18))

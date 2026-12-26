@@ -291,3 +291,83 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 #screen-victory.ending-free .victory-panel {
   background-image: linear-gradient(180deg, rgba(12,9,6,.85), rgba(8,6,5,.94)), url('./assets/img/ending_free.jpg');
 }
+
+/* ===================== 0.5.0: предупреждение записи, подтверждение, сцена ===================== */
+#save-warning {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 90;
+  max-width: min(620px, 92vw); padding: 8px 16px; border-radius: 3px; text-align: center;
+  background: rgba(72, 18, 10, 0.94); border: 1px solid #d07a3a; color: #ffe0b0;
+  font-size: 12px; letter-spacing: .04em; box-shadow: 0 6px 22px rgba(0,0,0,.75);
+}
+#cinematic {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  padding: 28px; background: radial-gradient(ellipse at center, rgba(10,7,5,.88) 0%, rgba(2,2,2,.98) 75%);
+  color: #e6d6b8; text-align: center;
+}
+#cinematic-inner { max-width: 760px; width: 100%; position: relative; }
+#cinematic-art { width: min(560px, 78vw); height: min(240px, 34vh); margin: 0 auto 18px; background-position: center; background-size: cover; border: 1px solid rgba(190,150,90,.35); box-shadow: 0 12px 44px rgba(0,0,0,.8); }
+#cinematic-kicker { font-size: 10.5px; letter-spacing: .32em; color: #b9894f; margin-bottom: 8px; }
+#cinematic-title { font-size: clamp(26px, 4.6vw, 44px); letter-spacing: .16em; color: #e3b464; text-shadow: 0 4px 18px #000; margin-bottom: 14px; }
+#cinematic-text { font-size: clamp(14.5px, 1.7vw, 18px); line-height: 1.75; color: #d8c8aa; min-height: 3.4em; max-width: 620px; margin: 0 auto; white-space: pre-line; }
+#cinematic-progress { width: 160px; height: 2px; background: rgba(170,130,70,.25); margin: 18px auto 16px; overflow: hidden; }
+#cinematic-progress span { display: block; height: 100%; width: 0%; background: #d6a04c; transition: width .18s linear; }
+#btn-cinematic-skip { pointer-events: auto; background: rgba(15,11,8,.72); }
+#modal-confirm-new { z-index: 45; }
+#confirm-new-info { margin: 14px auto 6px; }
+
+/* ===================== 0.5.0: журнал (сейчас/архив), алтарь-услуги, финал в два этапа ===================== */
+.jentry .jstatus { display: inline-block; margin-left: 6px; padding: 1px 5px; font-size: 9px; letter-spacing: .04em; border: 1px solid rgba(170,130,70,.35); border-radius: 2px; color: #bda57e; vertical-align: middle; }
+.jentry.in-run .jstatus { color: #9de0a8; border-color: rgba(110,200,130,.5); }
+.jentry.archive-only .jstatus { color: #a9b7c9; border-color: rgba(130,160,190,.45); }
+.jentry .jzone { display: block; color: #a78e6d; font-size: 10px; margin-top: 2px; }
+.altar-services-title { font-size: 10.5px; letter-spacing: .16em; color: #c59a52; margin: 12px 0 6px; text-align: center; }
+.altar-services .altar-item { border-color: rgba(120,170,180,.3); }
+#screen-victory:not(.show-stats) .victory-panel { background: rgba(8,6,5,.56); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+#screen-victory:not(.show-stats) #victory-lines { margin-top: 10px; }
+#screen-victory.show-stats .victory-panel { background: rgba(11,8,6,.86); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+#screen-victory.show-stats .ending-art-hint { display: none; }
+
+/* ===================== 0.5.0: меню — текст слева, химера справа ===================== */
+#screen-start { background-position: 74% center; justify-content: flex-start; padding-left: clamp(20px, 5vw, 84px); }
+#screen-start::before {
+  background:
+    linear-gradient(90deg, rgba(4,3,3,.94) 0%, rgba(4,3,3,.82) 30%, rgba(4,3,3,.36) 58%, rgba(4,3,3,.08) 100%),
+    linear-gradient(180deg, rgba(0,0,0,.50) 0%, rgba(0,0,0,.05) 42%, rgba(0,0,0,.55) 100%);
+}
+#screen-start .start-inner { margin: 0; text-align: left; max-width: min(540px, 48vw); }
+#screen-start .logo { font-size: clamp(56px, 8.2vw, 108px); letter-spacing: .22em; padding-left: 0; }
+#screen-start .logo-sub { letter-spacing: .28em; }
+#screen-start .logo-sub::before, #screen-start .logo-sub::after { content: none; }
+#start-buttons { align-items: flex-start; margin: 22px 0 14px; }
+#screen-start .btn-primary, #screen-start .btn-secondary { min-width: 250px; }
+#screen-start .controls-card { text-align: left; padding: 12px 16px; }
+@media (max-width: 860px), (max-aspect-ratio: 11/10) {
+  #screen-start { justify-content: center; padding: 18px; background-position: 66% center; }
+  #screen-start::before { background: linear-gradient(180deg, rgba(3,2,2,.80) 0%, rgba(3,2,2,.66) 48%, rgba(3,2,2,.90) 100%); }
+  #screen-start .start-inner { margin: 0 auto; text-align: center; max-width: 620px; }
+  #screen-start .logo { letter-spacing: .28em; }
+  #start-buttons { align-items: center; }
+}
+
+/* 0.5.0 fix: меню остаётся двухколоночным и в узком desktop-окне (777×888), мобильная раскладка — только <640px */
+#screen-start { background-position: 18% center; justify-content: flex-start; padding-left: clamp(18px, 4vw, 72px); }
+#screen-start::before {
+  background:
+    linear-gradient(90deg, rgba(4,3,3,.95) 0%, rgba(4,3,3,.86) 32%, rgba(4,3,3,.38) 52%, rgba(4,3,3,.04) 78%, rgba(4,3,3,.02) 100%),
+    linear-gradient(180deg, rgba(0,0,0,.45) 0%, rgba(0,0,0,.02) 40%, rgba(0,0,0,.42) 100%);
+}
+#screen-start .start-inner { margin: 0; text-align: left; max-width: min(460px, 46vw); }
+#screen-start .logo { font-size: clamp(48px, 7vw, 96px); letter-spacing: .22em; padding-left: 0; }
+#screen-start .logo-sub { letter-spacing: .24em; font-size: 10.5px; }
+#start-buttons { align-items: flex-start; margin: 18px 0 12px; }
+#screen-start .btn-primary, #screen-start .btn-secondary { min-width: 220px; padding-left: 26px; padding-right: 26px; }
+#screen-start .controls-card { padding: 10px 13px; }
+#screen-start .controls-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 10px; font-size: 11px; line-height: 1.5; }
+#screen-start .warning-line, #screen-start .credits-line { font-size: 10px; }
+@media (max-width: 640px) {
+  #screen-start { justify-content: center; padding: 16px; background-position: 55% center; }
+  #screen-start::before { background: linear-gradient(180deg, rgba(3,2,2,.82) 0%, rgba(3,2,2,.70) 48%, rgba(3,2,2,.92) 100%); }
+  #screen-start .start-inner { margin: 0 auto; text-align: center; max-width: 560px; }
+  #screen-start .logo { letter-spacing: .26em; }
+  #start-buttons { align-items: center; }
+}

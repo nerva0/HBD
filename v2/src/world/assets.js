@@ -1,8 +1,8 @@
 // Загрузчик ассетов HBD 0.4.0: PBR-текстуры (ambientCG CC0, обработаны) и GLB-модели Blender.
 // Все пути локальные (./assets/...), без CDN и сборщика.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=041';
-import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=041';
+import { GLTFLoader } from '../../vendor/three/addons/loaders/GLTFLoader.js?v=043';
+import { clone as cloneSkeleton } from '../../vendor/three/addons/utils/SkeletonUtils.js?v=043';
 
 const BASE = new URL('../../assets/', import.meta.url);
 
@@ -135,10 +135,14 @@ class AssetLib {
       const adj = src.map((m) => {
         let cm = this._weaponMats.get(m);
         if (!cm) {
-          // Оружие в руках — отдельный «несветовой» слой: базовый материал, чтобы фонарь у камеры не выжигал клинок.
-          const col = (m.color ? m.color.clone() : new THREE.Color(0x808080)).multiplyScalar(0.5);
-          if (m.emissive) col.add(m.emissive.clone().multiplyScalar(Math.min(1, (m.emissiveIntensity || 3) * 0.28)));
-          cm = new THREE.MeshBasicMaterial({ color: col, fog: false });
+          // Оружие в руках — освещаемый PBR-материал с приглушёнными параметрами (фонарь у камеры не выжигает клинок).
+          const col = (m.color ? m.color.clone() : new THREE.Color(0x808080)).multiplyScalar(0.72);
+          const em = m.emissive ? m.emissive.clone().multiplyScalar(0.22) : new THREE.Color(0x000000);
+          cm = new THREE.MeshStandardMaterial({
+            color: col, roughness: Math.max(0.42, m.roughness ?? 0.6), metalness: Math.min(0.5, m.metalness ?? 0.3),
+            emissive: em, fog: false,
+          });
+          cm.userData.shared = true;
           this._weaponMats.set(m, cm);
         }
         return cm;

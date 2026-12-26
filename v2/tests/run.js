@@ -1,23 +1,26 @@
 // Автотесты логики и интеграции HBD v2. Запуск: /tests.html (или tests/ci.mjs в CI).
-import * as THREE from '../vendor/three/three.module.min.js?v=041';
-import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=041';
-import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=041';
-import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=041';
+import * as THREE from '../vendor/three/three.module.min.js?v=043';
+import { Rng, hashSeed, makeZoneStreams } from '../src/core/rng.js?v=043';
+import { ZONES, ZONE_BY_ID, STATUE_ORDER, roomCell } from '../src/data/zones.js?v=043';
+import { NOTES, MEMORY, MAIN_NOTE_IDS, OPTIONAL_NOTE_IDS, SECRET_NOTE_IDS, MEMORY_IDS } from '../src/data/notes.js?v=043';
 import {
   WEAPONS, WEAPON_BY_ID, BOSS, ENEMIES, PLAYER, ALTAR_UPGRADES, ALTAR_STOCK, ALTAR_MAX_PURCHASES, ALTAR_SAFE_RADIUS,
-  CELL, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
-} from '../src/data/config.js?v=041';
-import { generateZone } from '../src/world/map.js?v=041';
-import { Nav } from '../src/world/nav.js?v=041';
-import { NS, defaultArchive, clone, deploymentName } from '../src/core/save.js?v=041';
+  CELL, WALL_H, PLAYER_RADIUS, PALETTES, CHESTS_TOTAL, ACHIEVEMENTS, BOSS_SENSES, NOISE, BOSS_ALTAR_MARGIN, BOSS_ALTAR_AVOID_RADIUS,
+} from '../src/data/config.js?v=043';
+import { generateZone } from '../src/world/map.js?v=043';
+import { Nav } from '../src/world/nav.js?v=043';
+import { NS, defaultArchive, clone, deploymentName, SAVE_VERSION, migrateRun, freshRun, saveRun, loadRun, saveJSON } from '../src/core/save.js?v=043';
+import { Input } from '../src/core/input.js?v=043';
+import { UI } from '../src/ui/ui.js?v=043';
 import {
   hasRepelled, markRepelled, sealGateState, sealIsExposed, bossSeesPlayer, unlockAchievements,
   pickBossSpawn, pickScentPoint, altarBlocked, altarAvoidCells,
-} from '../src/systems/rules.js?v=041';
-import { Boss } from '../src/entities/boss.js?v=041';
-import { Enemy } from '../src/entities/enemies.js?v=041';
-import { assets } from '../src/world/assets.js?v=041';
-import { Game } from '../src/systems/game.js?v=041';
+} from '../src/systems/rules.js?v=043';
+import { Boss } from '../src/entities/boss.js?v=043';
+import { Enemy } from '../src/entities/enemies.js?v=043';
+import { assets } from '../src/world/assets.js?v=043';
+import { Game } from '../src/systems/game.js?v=043';
+import { SCENES } from '../src/data/scenes.js?v=043';
 
 const results = [];
 function check(name, cond, detail = '') {
@@ -67,7 +70,7 @@ for (const z of ZONES) {
     else check(`Зона ${z.id}: записка ${p.ref} существует`, !!NOTES[p.ref]);
   }
   chestsTotal += z.chests.length;
-  for (const e of z.enemies) check(`Зона ${z.id}: враг ${e.id} имеет тип`, ['shadow', 'hound', 'guard'].includes(e.type));
+  for (const e of z.enemies) check(`Зона ${z.id}: враг ${e.id} имеет тип`, ['shadow', 'hound', 'guard', 'alchemist', 'wraith'].includes(e.type));
   for (const b of z.barriers) check(`Зона ${z.id}: барьер ${b.id} имеет тип`, ['chain', 'cracked', 'seal'].includes(b.type));
 }
 check('Всего сундуков ровно 20', chestsTotal === 20 && chestsTotal === CHESTS_TOTAL, `сейчас ${chestsTotal}`);
@@ -80,8 +83,8 @@ check('4 статуи в руинах и 4 в тронном зале', ZONE_BY_
 check('Тайник короля в руинах', ZONE_BY_ID[3].cache && ZONE_BY_ID[3].cache.memory === 'mem_crown');
 
 // ================= КАРТА И СВЯЗНОСТЬ (много сидов) =================
-section('Генерация карт: 80 сидов × 5 зон');
-const SEEDS = 80;
+section('Генерация карт: 300 сидов × 5 зон');
+const SEEDS = 300;
 let mapErrors = [];
 let determinismOk = true;
 for (let i = 0; i < SEEDS; i++) {
@@ -895,7 +898,7 @@ try {
     check(`Оружие ${id}: GLB-клон с мешами и материалом`, !!wp && meshes > 0 && !!wp.userData.sharedAssets, `meshes=${meshes}`);
   }
   const b3 = new Boss(3);
-  check('Химера GLB: Boss использует GLB, 9 клипов и микшер', b3.usingGltf === true && Object.keys(b3.clips).length === 9 && !!b3.mixer && b3.model.children.length === 1);
+  check('Химера GLB: Boss использует GLB (сцена + контактная тень), 9 клипов и микшер', b3.usingGltf === true && Object.keys(b3.clips).length === 9 && !!b3.mixer && b3.model.children.some((c) => c !== b3.blobShadow) && !!b3.blobShadow);
   b3.dispose();
   const b4 = new Boss(4);
   check('Химера GLB: стадия IV собирается на том же GLB без ошибок', b4.usingGltf === true && b4.stage === 4);
@@ -1266,6 +1269,593 @@ section('0.4.1: ввод, интерполяция, утечки, синхрон
   } finally {
     restoreStorage();
   }
+}
+
+// ================= 0.5.0: АУДИТ 0.4.1, СЕЙВЫ, ВВОД, ОТРИСОВКА, ЗВУК =================
+section('0.5.0: аудит 0.4.1 — колесо, сейвы, смерти, дуга Swipe, рендер, сердцебиение');
+{
+  const noop = () => {};
+  const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+  const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+  const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const makeGame = (inputOverride = null) => {
+    const calls = { renders: 0, heartbeat: [], toasts: [], warnings: [] };
+    const engine = {
+      scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100),
+      ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10),
+      render: () => { calls.renders++; }, setQuality: noop,
+    };
+    let lookQ = [];
+    const input = inputOverride || {
+      enabled: false, keys: new Set(), reset() { this.keys = new Set(); lookQ = []; }, exitLock: noop, requestLock: noop,
+      isDown(c) { return this.keys.has(c); }, consumeLook() { return lookQ.shift() || { dx: 0, dy: 0 }; }, consumeWheel() { return 0; },
+      pushLook(dx, dy) { lookQ.push({ dx, dy }); },
+    };
+    const audio = new Proxy({
+      setHeartbeat(active, level) { calls.heartbeat.push([!!active, level]); },
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({
+      toasts: calls.toasts, warnings: calls.warnings,
+      toast(t) { calls.toasts.push(t); }, setSaveWarning(t) { calls.warnings.push(t); },
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    return { g: new Game({ engine, input, audio, ui }), engine, input, calls };
+  };
+  try {
+    // 1. Колесо: один путь обработки, DOM-событие на настоящем canvas, оба направления и трекпад
+    {
+      const canvas = document.createElement('canvas'); document.body.appendChild(canvas);
+      const realInput = new Input(canvas);
+      const { g } = makeGame(realInput);
+      g.state = 'playing'; g.run = freshRun('wheel-050'); g.run.owned = ['file', 'hammer']; g.run.weapon = 'file';
+      const w = (dy) => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true }));
+      w(100); g.applyFrameInput();
+      const afterDown = g.run.weapon;
+      g.applyFrameInput(); // без нового события оружие не должно вернуться/смениться
+      const afterIdle = g.run.weapon;
+      w(-100); g.applyFrameInput();
+      const afterUp = g.run.weapon;
+      for (let i = 0; i < 4; i++) w(3); // трекпад: четыре мелких события в одном кадре
+      g.applyFrameInput(); const trackpad = g.run.weapon;
+      g.applyFrameInput(); const trackpadIdle = g.run.weapon;
+      check('0.5.0 колесо: одно DOM-событие — одна смена (вниз), без возврата в том же/следующем кадре',
+        afterDown === 'hammer' && afterIdle === 'hammer', `down=${afterDown} idle=${afterIdle}`);
+      check('0.5.0 колесо: обратное направление и трекпад (сумма за кадр, одна смена)',
+        afterUp === 'file' && trackpad === 'hammer' && trackpadIdle === 'hammer', `up=${afterUp} track=${trackpad}/${trackpadIdle}`);
+      canvas.remove();
+    }
+
+    // 2. Смерти за забег сохраняются через «Продолжить» и респавн
+    {
+      const { g } = makeGame();
+      g.startNewGame('deaths-050');
+      const dieOnce = () => {
+        g.state = 'playing'; g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.player.dodgeCooldown = 0;
+        g.run.hp = 1; g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+      };
+      dieOnce(); g.respawn();
+      const d1 = g.run.deaths;
+      dieOnce(); g.respawn();
+      const d2 = g.run.deaths;
+      const { g: g2 } = makeGame();
+      g2.continueGame();
+      const dCont = g2.run.deaths, statRows = g2.captureStats(true);
+      const statRow = statRows.find((r) => r[0] === 'Смертей в забеге');
+      check('0.5.0 смерти: счётчик растёт при респавне и переживает «Продолжить»',
+        d1 === 1 && d2 === 2 && dCont === 2 && g2.deaths === 2 && statRow && statRow[1] === '2',
+        `d1=${d1} d2=${d2} cont=${dCont} row=${statRow && statRow[1]}`);
+      check('0.5.0 сохранение: версия забега 2 и поле deaths записано', loadRun().version === SAVE_VERSION && loadRun().deaths === 2);
+    }
+
+    // 3. Отказ записи: временный чекпоинт, предупреждение, повтор, защита архива
+    {
+      const origSet = Storage.prototype.setItem;
+      let failRun = true, failArchive = true;
+      Storage.prototype.setItem = function patchedSet(k, v) {
+        if (failRun && String(k).endsWith(':run')) throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        if (failArchive && (String(k).endsWith(':archive') || String(k).endsWith(':archive_bak'))) throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+        return origSet.call(this, k, v);
+      };
+      try {
+        localStorage.removeItem(NS + 'run'); localStorage.removeItem(NS + 'archive'); localStorage.removeItem(NS + 'archive_bak');
+        const { g, calls } = makeGame();
+        g.startNewGame('fail-050');
+        const pending = g.progress.pendingRun;
+        const memZone0 = g.lastCheckpoint && g.lastCheckpoint.zone;
+        g.goToZone(1, { from: 'forward' });
+        const memZone1 = g.lastCheckpoint && g.lastCheckpoint.zone;
+        g.run.hp = 1; g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.damagePlayer(999, { x: 0, z: 0 }, 'test'); g.respawn();
+        const memRespawnZone = g.zoneId;
+        const warned = calls.warnings.some((w) => w && w.includes('временное')) && calls.toasts.some((t) => t.includes('временное') || t.includes('не удалась'));
+        const diskWhileFail = loadRun();
+        check('0.5.0 отказ записи: чекпоинт в памяти работает (зона 1, респавн), диск пуст, есть предупреждение',
+          pending === true && memZone0 === 0 && memZone1 === 1 && memRespawnZone === 1 && warned && diskWhileFail === null,
+          `pending=${pending} zones=${memZone0}/${memZone1}/${memRespawnZone} warned=${warned} disk=${!!diskWhileFail}`);
+        failRun = false;
+        g.progress.update(2.1);
+        const saved = loadRun();
+        check('0.5.0 отказ записи: повтор записывает забег на диск и снимает предупреждение',
+          g.progress.pendingRun === false && saved && saved.zone === 1 && saved.deaths === 1 && calls.warnings[calls.warnings.length - 1] === null,
+          `pending=${g.progress.pendingRun} diskZone=${saved && saved.zone} deaths=${saved && saved.deaths}`);
+
+        // Архив: старый валидный архив не портится при отказе, повтор дописывает
+        const oldArchive = defaultArchive(); oldArchive.notes.o1 = true;
+        failArchive = false; saveJSON('archive', oldArchive);
+        const prevRaw = localStorage.getItem(NS + 'archive');
+        failArchive = true;
+        g.archive.notes.o1 = true;
+        g.archive.endings.push('free');
+        const okArc = g._persistArchive();
+        const rawAfterFail = localStorage.getItem(NS + 'archive');
+        const pendingArc = g.progress.pendingArchive;
+        failArchive = false;
+        g.progress.retry();
+        const loadedArc = loadRun() && JSON.parse(localStorage.getItem(NS + 'archive'));
+        check('0.5.0 архив: при отказе старая запись цела, повтор сохраняет новый архив',
+          okArc === false && rawAfterFail === prevRaw && pendingArc === true && g.progress.pendingArchive === false && loadedArc.notes.o1 === true && loadedArc.endings.includes('free'),
+          `ok=${okArc} pending=${pendingArc}/${g.progress.pendingArchive} endings=${loadedArc && loadedArc.endings}`);
+
+        // Финал при отказе записи архива: забег не удаляется до успешной записи
+        const { g: g3 } = makeGame(); g3.startNewGame('fail-end-050');
+        const beforeRun = localStorage.getItem(NS + 'run');
+        failArchive = true;
+        g3.endGame('destroy');
+        const runKept = localStorage.getItem(NS + 'run') === beforeRun && loadRun() !== null && g3.progress.pendingArchive === true;
+        failArchive = false; g3.progress.retry();
+        const arc3 = JSON.parse(localStorage.getItem(NS + 'archive'));
+        check('0.5.0 архив: при отказе в финале забег не стирается, после повтора концовка в архиве',
+          runKept && arc3.endings.includes('destroy') && g3.progress.pendingArchive === false, `kept=${runKept} endings=${arc3 && arc3.endings}`);
+      } finally {
+        Storage.prototype.setItem = origSet;
+      }
+    }
+
+    // 4. Подтверждение «Начать заново» при существующем сейве (реальный UI на DOM-фикстуре)
+    {
+      const ids = ['btn-new', 'btn-confirm-new-yes', 'btn-confirm-new-no', 'modal-confirm-new', 'confirm-new-info'];
+      const els = {};
+      for (const id of ids) { const e = document.createElement('div'); e.id = id; if (id === 'modal-confirm-new') e.classList.add('hidden'); document.body.appendChild(e); els[id] = e; }
+      let started = 0;
+      const stub = {
+        getSaveSummary: () => ({ zone: 2, zoneTitle: 'ЛЕДЯНЫЕ КАТАКОМБЫ', time: '4:20', souls: 85, mainNotes: 4, deaths: 1 }),
+        startNewFromMenu: async () => { started++; },
+      };
+      const ui = new UI(); ui.game = stub;
+      els['btn-new'].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      const shown = !els['modal-confirm-new'].classList.contains('hidden') && els['confirm-new-info'].textContent.includes('ЛЕДЯНЫЕ КАТАКОМБЫ') && started === 0;
+      els['btn-confirm-new-no'].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const cancelled = els['modal-confirm-new'].classList.contains('hidden') && started === 0;
+      els['btn-new'].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      els['btn-confirm-new-yes'].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+      check('0.5.0 новый забег: при сейве показывается зона и подтверждение, отмена сохраняет, подтверждение начинает',
+        shown && cancelled && started === 1, `shown=${shown} cancelled=${cancelled} started=${started}`);
+      for (const id of ids) els[id].remove();
+    }
+
+    // 5. Swipe химеры: фронтальная дуга; бок/спина/стена не получают урон; Slam круговой
+    {
+      const runSwipe = (px, pz, los = true, kind = 'swipe') => {
+        const boss = new Boss(4);
+        boss.active = true; boss.x = 0; boss.z = 0; boss.yaw = 0; boss.model.visible = true;
+        const cfg = BOSS[4];
+        const kindCfg = kind === 'swipe' ? cfg.swipeWindup : cfg.slamWindup;
+        const player = { x: px, z: pz, inSafeZone: false };
+        let dmg = 0;
+        const ctx = {
+          nav: { lineOfSight: () => los, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] },
+          player, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop, shockwave: noop, hintCircle: noop, hintLine: noop },
+          rng: { spawns: new Rng(1), ai: new Rng(2) }, settings: { hints: false }, state: 'playing', run: { flags: { rewards: [] } },
+          damagePlayer: (a) => { dmg += a; return true; }, isNearAltar: () => false, addCameraShake: noop, screamer: noop,
+          revealBoss: noop, onBossRetreat: noop, onBossRepelled: noop, onBossPhase: noop, onBossDyingDone: noop, bossSummon: noop,
+        };
+        boss._beginWindup(kind, kindCfg, ctx, player);
+        // Последний шаг замаха: игрок оказывается в проверяемой точке, доворот yaw ещё ~0°.
+        boss.timer = 1e-9;
+        boss.update(1e-6, ctx);
+        boss.dispose();
+        return dmg;
+      };
+      check('0.5.0 Swipe: фронт (0°) и ±45° в дуге получают 18 урона',
+        runSwipe(0, 2) === 18 && runSwipe(1.4, 1.4) === 18 && runSwipe(-1.4, 1.4) === 18,
+        `front=${runSwipe(0, 2)} diag=${runSwipe(1.4, 1.4)}`);
+      check('0.5.0 Swipe: сбоку (90°), сзади (180°) и 168° урон не проходит',
+        runSwipe(2, 0) === 0 && runSwipe(0, -2) === 0 && runSwipe(0.42, -2) === 0,
+        `side=${runSwipe(2, 0)} back=${runSwipe(0, -2)} 168=${runSwipe(0.42, -2)}`);
+      check('0.5.0 Swipe: стена перекрывает фронтальный удар; Slam остаётся круговым (сзади 26)',
+        runSwipe(0, 2, false) === 0 && runSwipe(0, -2, true, 'slam') === 26,
+        `wall=${runSwipe(0, 2, false)} slamBack=${runSwipe(0, -2, true, 'slam')}`);
+    }
+
+    // 6. Меню не рисует подземелье; пауза держит кадр; resize даёт один кадр; возврат рисует
+    {
+      localStorage.removeItem(NS + 'run');
+      const { g, calls } = makeGame();
+      g.startNewGame('render-050');
+      g.update(1 / 60);
+      const afterPlay = calls.renders;
+      g.pause();
+      const beforePause = calls.renders;
+      g.update(1 / 60); g.update(1 / 60);
+      const pausedNoRender = calls.renders === beforePause;
+      g._forceRender = true;
+      g.update(1 / 60);
+      const resizeRender = calls.renders === beforePause + 1;
+      g.resume();
+      g.update(1 / 60);
+      const resumedRender = calls.renders === beforePause + 2;
+      g.toMenu();
+      const beforeMenu = calls.renders;
+      g.update(1 / 60); g.update(1 / 60);
+      const menuNoRender = calls.renders === beforeMenu && g.world.root.visible === false;
+      await g.startNewFromMenu(); g.update(1 / 60);
+      const returnRender = calls.renders === beforeMenu + 1 && g.world.root.visible === true;
+      check('0.5.0 рендер: игра рисует, пауза и меню не рисуют, resize на паузе даёт 1 кадр, возврат возобновляет',
+        afterPlay >= 1 && pausedNoRender && resizeRender && resumedRender && menuNoRender && returnRender,
+        `play=${afterPlay} pause=${pausedNoRender} resize=${resizeRender} resume=${resumedRender} menu=${menuNoRender} return=${returnRender}`);
+    }
+
+    // 7. Сердцебиение: только в игре, не зависит от выключенной музыки, глохнет на паузе/в меню/смерти
+    {
+      const { g, calls } = makeGame();
+      localStorage.removeItem(NS + 'run');
+      g.startNewGame('heart-050');
+      g.run.hp = 12;
+      g.update(1 / 60);
+      const playingOn = calls.heartbeat.length > 0 && calls.heartbeat[calls.heartbeat.length - 1][0] === true;
+      g.pause();
+      const pausedOff = calls.heartbeat[calls.heartbeat.length - 1][0] === false;
+      g.update(1 / 60);
+      const pausedStillOff = calls.heartbeat[calls.heartbeat.length - 1][0] === false;
+      g.resume(); g.run.hp = 12; g.update(1 / 60);
+      const resumedOn = calls.heartbeat[calls.heartbeat.length - 1][0] === true;
+      g.run.hp = 1; g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.damagePlayer(999, { x: 0, z: 0 }, 'test');
+      const deadOff = calls.heartbeat[calls.heartbeat.length - 1][0] === false;
+      check('0.5.0 сердцебиение: играется при низком HP, молчит на паузе и смерти, возвращается после resume',
+        playingOn && pausedOff && pausedStillOff && resumedOn && deadOff, `play=${playingOn} pause=${pausedOff}/${pausedStillOff} resume=${resumedOn} dead=${deadOff}`);
+
+      // AudioSys.update: пульс идёт при musicEnabled=false, спокойные ноты — нет
+      const { AudioSys } = await import('../src/systems/audio.js?v=043');
+      const a = new AudioSys();
+      a.ready = true; a.ctx = { currentTime: 0 }; a.settings = { master: 0.8, sfx: 0.85, music: 0.7, musicEnabled: false };
+      a.mode = 'calm'; a._heartbeat = true; a._heartbeatGain = 0.5; a._heartTimer = 0;
+      a.calm = { name: 'calm' }; a.fxBus = { name: 'fx' };
+      let tones = 0, calmNotes = 0;
+      a._tone = (o) => { tones++; if (o && o.bus === a.calm) calmNotes++; };
+      a._noise = noop;
+      a.update(0.1);
+      const tonesWithMusicOff = tones, calmWithMusicOff = calmNotes;
+      a.setHeartbeat(false, 0); tones = 0; a.update(10);
+      check('0.5.0 звук: при выключенной музыке сердцебиение звучит, музыкальные ноты не запускаются',
+        tonesWithMusicOff >= 2 && calmWithMusicOff === 0 && tones === 0, `heartTones=${tonesWithMusicOff} calm=${calmWithMusicOff} afterOff=${tones}`);
+    }
+
+    // 8. Миграция старых сохранений (0.3.3 / 0.4.1)
+    {
+      const legacy = {
+        seed: 'old-041', zone: 2, time: 120, hp: 80, maxHp: 100, stamina: 60, staminaMax: 100, exhausted: false, timeSinceDamage: 1,
+        souls: 85, weapon: 'hammer', owned: ['file', 'hammer', 'sword'], ammo: 0, medkits: 1,
+        upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 }, altarsUsed: {},
+        flags: { notes: ['m1', 'm2', 'm3'], secret: [], memory: ['mem_ring', 'mem_decree'], pickups: ['p_m1'], chests: ['c_cr_1'], barriers: ['b_cell', 'b_cracked'], statues: [], puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [], screamer1: false, screamerFinal: false },
+        deadEnemies: ['e_cr_1'], pos: { x: 13.5, z: 55.5 }, yaw: -1.57,
+      };
+      const m = migrateRun(legacy);
+      check('0.5.0 миграция 0.3.3/0.4.1: зона/позиция/оружие/ID находок сохранены, добавлены version/deaths/discovered',
+        m && m.version === SAVE_VERSION && m.zone === 2 && m.pos.x === 13.5 && m.pos.z === 55.5 && m.weapon === 'hammer' &&
+        m.flags.chests.includes('c_cr_1') && m.flags.pickups.includes('p_m1') && m.flags.memory.includes('mem_decree') && m.deadEnemies.includes('e_cr_1') &&
+        m.deaths === 0 && Array.isArray(m.flags.discovered) && m._migratedFrom === 1, JSON.stringify(m && { z: m.zone, v: m.version, deaths: m.deaths }));
+      saveRun(legacy);
+      const loaded = loadRun();
+      check('0.5.0 миграция: loadRun возвращает нормализованный забег версии 2', loaded && loaded.version === SAVE_VERSION && loaded.flags.notes.length === 3 && loaded.owned.includes('sword'));
+    }
+  } finally {
+    restore();
+  }
+}
+
+// ================= 0.5.0: ВЫСОТЫ, СЕКРЕТЫ, ВАРИАТИВНОСТЬ, МИГРАЦИЯ ПОЗИЦИИ =================
+section('0.5.0: высоты/рампы, секретные комнаты, вариативность, безопасная миграция позиции');
+{
+  const noop = () => {};
+  let rampCells = 0, highRooms = 0, lowRooms = 0, secretTotal = 0, finiteOk = true, gradsOk = true;
+  const roomSigs = ZONES.map(() => new Set());
+  const secretSeen = ZONES.map(() => new Set());
+  for (let i = 0; i < 120; i++) {
+    const seed = `h-${i}`;
+    for (const def of ZONES) {
+      const z = generateZone(def, makeZoneStreams(seed, def.id));
+      for (let k = 0; k < z.grid.length; k++) {
+        if (z.grid[k] !== 1) continue;
+        if (!Number.isFinite(z.floorY[k]) || !Number.isFinite(z.ceilY[k]) || z.ceilY[k] <= z.floorY[k] + 2.2) finiteOk = false;
+        if (z.floorY[k] < -0.2) lowRooms++;
+        if (z.ceilY[k] > WALL_H + 1.0) highRooms++;
+        if (Math.abs(z.gradX[k]) + Math.abs(z.gradZ[k]) > 0.01) {
+          rampCells++;
+          if (Math.abs(z.gradX[k]) > 1.5 || Math.abs(z.gradZ[k]) > 1.5) gradsOk = false;
+        }
+      }
+      secretTotal += z.secretRooms.length;
+      for (const sr of z.secretRooms) secretSeen[def.id].add(sr.id);
+      const sig = z.rooms.filter((r) => !r.isSecret).map((r) => `${r.id}:${r.x},${r.y}`).join('|');
+      roomSigs[def.id].add(sig);
+    }
+  }
+  check('0.5.0 карта: у всех клеток пола конечные высоты, потолок выше пола минимум на 2,2 м', finiteOk && lowRooms > 0 && highRooms > 0, `finite=${finiteOk} low=${lowRooms} high=${highRooms}`);
+  check('0.5.0 карта: коридоры-рампы между этажами существуют, градиенты пологие', rampCells > 100 && gradsOk, `rampCells=${rampCells} gradsOk=${gradsOk}`);
+  check('0.5.0 секреты: скрытые комнаты генерируются во всех зонах', ZONES.every((z, i) => secretSeen[i].size > 0) && secretTotal > 100, `всего=${secretTotal} по зонам=${secretSeen.map((s) => s.size).join('/')}`);
+  check('0.5.0 вариативность: не-фиксированные комнаты меняют положение по сиду хотя бы в 3 зонах', roomSigs.filter((s) => s.size > 1).length >= 3, `вариативных зон=${roomSigs.filter((s) => s.size > 1).length}`);
+  {
+    const z = generateZone(ZONE_BY_ID[4], makeZoneStreams('h-throne', 4));
+    const nav = new Nav(z);
+    const tr = z.roomById.throne;
+    const hCenter = nav.heightAt((tr.x + tr.w / 2) * CELL, (tr.y + tr.h / 2) * CELL);
+    let maxCeil = 0; for (let k = 0; k < z.ceilY.length; k++) maxCeil = Math.max(maxCeil, z.ceilY[k]);
+    const visLen = z.content.backExit && z.content.props.find((p) => p.type === 'throne') ? Math.hypot(z.content.backExit.x - z.content.props.find((p) => p.type === 'throne').x, z.content.backExit.z - z.content.props.find((p) => p.type === 'throne').z) : 0;
+    check('0.5.0 тронный зал: высокий свод (≥11 м), трон в прямой видимости от входа, высота пола 0', hCenter === 0 && maxCeil >= 11 && z.content.props.find((p) => p.type === 'throne') && visLen > 20,
+      `ceil=${maxCeil} dist=${visLen.toFixed(1)}`);
+  }
+  {
+    // Миграция позиции 0.4.1/0.3.3 на изменённой карте: точка в стене/вне пола переносится на свободный пол, ID сохраняются
+    const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+    const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+    const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+    const engine = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100), ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10), render: noop, setQuality: noop };
+    const input = { enabled: false, keys: new Set(), reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; } };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({ toast: noop }, { get: (t, p) => (p in t ? t[p] : noop) });
+    try {
+      for (const k of keys) localStorage.removeItem(k);
+      const legacy = {
+        seed: 'old-map', zone: 2, time: 90, hp: 85, maxHp: 100, stamina: 80, staminaMax: 100,
+        souls: 77, weapon: 'hammer', owned: ['file', 'hammer', 'sword'], ammo: 0, medkits: 1,
+        upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 }, altarsUsed: {},
+        flags: { notes: ['m1','m2','m3','m4'], secret: ['s1'], memory: ['mem_ring','mem_decree'], pickups: ['p_m4','p_s1'], chests: ['c_cr_1','c_ca_1'], barriers: ['b_cell'], statues: [], puzzleSolved: false, cacheOpened: false, sealOpened: false, rewards: [], screamer1: false, screamerFinal: false },
+        deadEnemies: ['e_cr_1'], pos: { x: 0.2, z: 0.2 }, yaw: 0.4,
+      };
+      localStorage.setItem(NS + 'run', JSON.stringify(legacy));
+      const g = new Game({ engine, input, audio, ui });
+      g.continueGame();
+      const onFloor = g.zone.grid[Math.floor(g.player.z / CELL) * g.zone.w + Math.floor(g.player.x / CELL)] === 1 && !g.nav.isWallAt(g.player.x, g.player.z, PLAYER_RADIUS);
+      const run = g.run;
+      check('0.5.0 миграция: старая точка (0.2,0.2) вне пола перенесена на свободный пол, зона 2 и все ID сохранены',
+        g.zoneId === 2 && onFloor && g.player.y === g.nav.heightAt(g.player.x, g.player.z) &&
+        run.flags.pickups.includes('p_s1') && run.flags.chests.includes('c_ca_1') && run.deadEnemies.includes('e_cr_1') && run.weapon === 'hammer' && run.deaths === 0,
+        `zone=${g.zoneId} pos=${g.player.x.toFixed(1)},${g.player.z.toFixed(1)} y=${g.player.y.toFixed(2)} floor=${onFloor}`);
+
+      // Валидная точка новой карты сохраняется точно (например, у выхода)
+      const ex = g.zone.content.exit;
+      const valid = { ...run, version: 2, deaths: 2, pos: { x: ex.x, z: ex.z }, yaw: -1.2, flags: { ...run.flags, notes: run.flags.notes.slice() } };
+      localStorage.setItem(NS + 'run', JSON.stringify(valid));
+      const g2 = new Game({ engine, input, audio, ui });
+      g2.continueGame();
+      check('0.5.0 миграция: валидная точка на новой карте сохраняется точно, смерти=2, высота пола учтена',
+        Math.hypot(g2.player.x - ex.x, g2.player.z - ex.z) < 0.01 && g2.run.deaths === 2 && g2.player.y === g2.nav.heightAt(g2.player.x, g2.player.z),
+        `pos=${g2.player.x.toFixed(2)},${g2.player.z.toFixed(2)} vs ${ex.x.toFixed(2)},${ex.z.toFixed(2)} y=${g2.player.y}`);
+    } finally { restore(); }
+  }
+}
+
+// ================= 0.5.0: НОВЫЕ ВРАГИ, СОБЫТИЯ, АЛТАРЬ-УСЛУГИ, ЖУРНАЛ, СЦЕНЫ =================
+section('0.5.0: новые враги, события, услуги алтаря, журнал и постановка');
+{
+  const noop = () => {};
+  const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+  const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+  const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const makeG = () => {
+    const events = { cin: [], lines: [], hidden: 0, warns: [] };
+    const engine = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100), ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10), render: noop, setQuality: noop };
+    const input = { enabled: false, keys: new Set(), reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; } };
+    const audio = new Proxy({ setHeartbeat: noop }, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({
+      toasts: [],
+      toast(t) { this.toasts.push(t); },
+      showCinematic(c) { events.cin.push(c); }, setCinematicText(t) { events.lines.push(t); }, hideCinematic() { events.hidden++; },
+      setSaveWarning: noop, setHudVisible: noop, hideAllOverlays: noop,
+    }, { get: (t, p) => (p in t ? t[p] : noop) });
+    return { g: new Game({ engine, input, audio, ui }), engine, events, ui };
+  };
+  try {
+    // Новые враги: Алхимик (дальний бой, снаряд) и Ледяной дух (свет/телепорт)
+    check('0.5.0 враги: Алхимик и Ледяной дух заданы в конфиге', ENEMIES.alchemist && ENEMIES.wraith && ENEMIES.alchemist.range > 5 && ENEMIES.wraith.blinkDist > 3);
+    {
+      const al = new Enemy({ id: 't_alch', x: 0, z: 0 }, 'alchemist');
+      const player = { x: 0, z: 6, inSafeZone: false };
+      let shots = 0;
+      const ctx = { nav: { lineOfSight: () => true, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] }, player, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop }, rng: { ai: new Rng(1) }, damagePlayer: noop, spawnProjectile: (x, z, tx, tz, d, s, t) => { shots++; return true; }, isInTorchLight: () => false, onEnemyDied: noop };
+      al.aggro = true; al.state = 'chase'; al.sawTimer = 3; al.cooldown = 0;
+      let sawWindup = false;
+      for (let i = 0; i < 70; i++) { al.update(1 / 60, ctx); if (al.state === 'windup') sawWindup = true; }
+      check('0.5.0 Алхимик: держит дистанцию, замахивается и выпускает снаряд после замаха', al.usingGltf && sawWindup && shots === 1 && al.cooldown > 0, `windup=${sawWindup} shots=${shots} cd=${al.cooldown.toFixed(2)}`);
+      al.dispose();
+
+      const wr = new Enemy({ id: 't_wraith', x: 1.5, z: 0 }, 'wraith');
+      const p2 = { x: 0, z: 0, inSafeZone: false };
+      let hits = 0, light = false;
+      const ctxW = { nav: { lineOfSight: () => true, isWallAt: () => false, isBlockedCell: () => false, findPath: () => [] }, player: p2, audio: new Proxy({}, { get: () => noop }), fx: { burst: noop }, rng: { ai: new Rng(2) }, damagePlayer: () => { hits++; return true; }, isInTorchLight: () => light, onEnemyDied: noop };
+      wr.aggro = true; wr.state = 'chase'; wr.sawTimer = 3; wr.cooldown = 0;
+      const sx = wr.x, sz = wr.z;
+      for (let i = 0; i < 70; i++) wr.update(1 / 60, ctxW);
+      const blinked = Math.hypot(wr.x - sx, wr.z - sz) > 2.0 && Math.hypot(wr.x - p2.x, wr.z - p2.z) > 2.0;
+      check('0.5.0 Ледяной дух: замах-удар и телепорт-рывок, урон наносится', wr.usingGltf && hits >= 1 && blinked, `hits=${hits} moved=${blinked}`);
+      // В свете факела не начинает замах и медленнее
+      light = true; wr.cooldown = 0; wr.state = 'chase'; wr.x = p2.x + 1.4; wr.z = p2.z; wr.lastKnown = { x: p2.x, z: p2.z };
+      let attackedInLight = false;
+      for (let i = 0; i < 40; i++) { wr.update(1 / 60, ctxW); if (wr.state === 'windup') attackedInLight = true; }
+      check('0.5.0 Ледяной дух: в свете факела замедлен и не атакует', attackedInLight === false, `state=${wr.state}`);
+      wr.dispose();
+    }
+    {
+      localStorage.removeItem(NS + 'run');
+      const { g } = makeG(); g.startNewGame('proj-050');
+      const p = g.player; const rm = g.zone.roomById.guard;
+      p.x = (rm.x + 2) * CELL + 1.5; p.z = (rm.y + 2) * CELL + 1.5; p.y = g.nav.heightAt(p.x, p.z);
+      p.invulnTimer = 0; p.dodgeTimer = 0; g.run.hp = 100; g.state = 'playing';
+      g.spawnProjectile(p.x - 1.4, p.z, p.x, p.z, 12, 8.5, 'alchemist');
+      for (let i = 0; i < 60 && g.projectiles.length; i++) g.updateProjectiles(1 / 60);
+      const hit1 = g.run.hp === 88;
+      g.run.hp = 100; p.invulnTimer = 0; p.dodgeTimer = 0.22;
+      g.spawnProjectile(p.x - 1.4, p.z, p.x, p.z, 12, 8.5, 'alchemist');
+      for (let i = 0; i < 60 && g.projectiles.length; i++) g.updateProjectiles(1 / 60);
+      check('0.5.0 снаряды Алхимика: попадание снимает 12 HP, рывок (i-frames) уклоняет', hit1 && g.run.hp === 100 && g.projectiles.length === 0, `hit1=${hit1} hp=${g.run.hp}`);
+    }
+
+    // Услуги алтаря: применение избытку душ + оберег
+    {
+      localStorage.removeItem(NS + 'run');
+      const { g } = makeG(); g.startNewGame('altar-050');
+      g.run.souls = 100; g.run.hp = 40; g.run.stamina = 20; g.run.exhausted = true;
+      const r1 = g.buyService('rest');
+      const restOk = r1 && g.run.souls === 85 && g.run.hp === g.run.maxHp && g.run.stamina === g.run.staminaMax && g.run.exhausted === false;
+      const noRepeat = g.buyService('rest') === false && g.run.souls === 85;
+      g.run.souls = 100;
+      const w1 = g.buyService('ward'), w2 = g.buyService('ward'), w3 = g.buyService('ward');
+      const wardOk = w1 && w2 && !w3 && g.run.wardCharges === 2 && g.run.souls === 40;
+      g.player.invulnTimer = 0; g.player.dodgeTimer = 0; g.run.hp = 80;
+      const h1 = g.damagePlayer(20, { x: 0, z: 0 }, 'test');
+      const afterWard = g.run.hp === 80 && g.run.wardCharges === 1;
+      g.player.invulnTimer = 0; g.run.hp = 80;
+      g.damagePlayer(20, { x: 0, z: 0 }, 'test');
+      const afterWard2 = g.run.hp === 80 && g.run.wardCharges === 0;
+      g.player.invulnTimer = 0; g.run.hp = 80;
+      g.damagePlayer(20, { x: 0, z: 0 }, 'test');
+      const afterPlain = g.run.hp === 60;
+      check('0.5.0 алтарь: отдых за 15 душ восстанавливает силы, оберег за 30 душ поглощает 2 удара', restOk && noRepeat && wardOk && h1 === false && afterWard && afterWard2 && afterPlain, `rest=${restOk}/${noRepeat} ward=${wardOk}/${afterWard}/${afterWard2}/${afterPlain}`);
+    }
+
+    // Случайные события и свет
+    {
+      localStorage.removeItem(NS + 'run');
+      const { g, engine, ui } = makeG(); g.startNewGame('events-050'); g.run.flags.events = [];
+      const tag = g.events.trigger('cold', 0, new Rng(1));
+      const dimmed = g.tempMods.lanternMul < 0.6 && engine.playerLight.intensity < g.baseLanternI * 0.6;
+      g.events.update(25);
+      const restored = g.tempMods.lanternMul === 1 && Math.abs(engine.playerLight.intensity - g.baseLanternI) < 1e-6;
+      const tagT = g.events.trigger('tremor', 0, new Rng(2));
+      const shake = g.player.shakeTime > 0;
+      const before = g.enemies.length;
+      const tagS = g.events.trigger('shade', 0, new Rng(3));
+      const added = g.enemies.length === before + 1 && g.enemies.some((e) => e.id.startsWith('evt_shade_'));
+      const again = g.events.trigger('shade', 0, new Rng(3));
+      check('0.5.0 события: холод приглушает фонарь и восстанавливает, толчок трясёт, Тень добавляется один раз', !!tag && dimmed && restored && !!tagT && shake && !!tagS && added && again === null, `cold=${dimmed}/${restored} tremor=${shake} shade=${added} dup=${again}`);
+      // Детерминизм события зоны
+      const { g: ga } = makeG(); ga.startNewGame('evt-det'); const ea = ga.events.onEnterZone(1);
+      const { g: gb } = makeG(); gb.startNewGame('evt-det'); const eb = gb.events.onEnterZone(1);
+      check('0.5.0 события: вход в зону по сиду детерминирован', ea === eb, `${ea} vs ${eb}`);
+    }
+
+    // Журнал: текущие находки vs архив + зона поиска пропущенных основных записок
+    {
+      const ids = ['modal-journal', 'journal-tabs', 'journal-progress', 'journal-hint', 'journal-list', 'journal-text'];
+      const saved = ids.map((id) => document.getElementById(id));
+      const els = {};
+      for (const id of ids) { const e = document.createElement('div'); e.id = id; document.body.appendChild(e); els[id] = e; }
+      try {
+        const ui = new UI();
+        const archive = defaultArchive(); archive.notes = { m1: true, m2: true, o1: true }; archive.memory = { mem_ring: true };
+        const run = freshRun('journal-050'); run.flags.notes = ['m2']; run.flags.memory = [];
+        ui.showJournal(archive, run);
+        const listText = els['journal-list'].textContent;
+        const hint = els['journal-hint'].textContent;
+        const hasRunBadge = listText.includes('СЕЙЧАС') && listText.includes('АРХИВ');
+        const hasZoneHint = hint.includes('Не хватает в забеге') && (hint.includes('СКЛЕПЫ') || hint.includes('КАТАКОМБЫ') || hint.includes('РУИНЫ'));
+        const firstText = els['journal-text'].textContent;
+        // выбрать архивную запись m1 (кнопка с её заголовком)
+        const btns = Array.from(els['journal-list'].querySelectorAll('button'));
+        const bArch = btns.find((b) => b.textContent.includes(NOTES.m1.title));
+        if (bArch) bArch.click();
+        const archText = els['journal-text'].textContent;
+        check('0.5.0 журнал: найденное в забеге и архив различаются, для пропущенной основной записки указана зона',
+          hasRunBadge && hasZoneHint && firstText.includes(NOTES.m2.title) && !!bArch && archText.includes('только в архиве прошлого забега'),
+          `badges=${hasRunBadge} zoneHint=${hasZoneHint} arch=${archText.slice(0, 80)}`);
+        ui.hideJournal();
+      } finally {
+        for (const id of ids) els[id].remove();
+        // восстановить оригинальные элементы, если тест запущен на странице игры (обычно tests.html — их нет)
+        saved.forEach((e, i) => { if (e) document.body.appendChild(e); });
+      }
+    }
+
+    // Финал в два этапа: сначала последствия, потом статистика
+    {
+      const ids = ['screen-victory', 'victory-title', 'victory-lines', 'victory-stats', 'victory-next-row', 'victory-actions'];
+      const els = {};
+      for (const id of ids) { const e = document.createElement('div'); e.id = id; document.body.appendChild(e); els[id] = e; }
+      try {
+        const ui = new UI();
+        ui.showVictory('free', [['Души', '42']]);
+        const phase1 = !els['screen-victory'].classList.contains('show-stats') && els['victory-stats'].classList.contains('hidden') && !els['victory-next-row'].classList.contains('hidden') && els['victory-actions'].classList.contains('hidden') && els['victory-lines'].textContent.length > 30;
+        const lines1 = els['victory-lines'].textContent;
+        ui.showVictoryStats();
+        const phase2 = els['screen-victory'].classList.contains('show-stats') && !els['victory-stats'].classList.contains('hidden') && !els['victory-actions'].classList.contains('hidden') && els['victory-next-row'].classList.contains('hidden') && els['victory-stats'].textContent.includes('42');
+        check('0.5.0 финал: сначала сцена-последствие с текстом, затем по кнопке статистика', phase1 && phase2 && lines1.includes('Вальдхейм'), `p1=${phase1} p2=${phase2}`);
+        ui.hideAllOverlays();
+      } finally { for (const id of ids) els[id].remove(); }
+    }
+
+    // Постановочная сцена и пропуск
+    {
+      localStorage.removeItem(NS + 'run');
+      const { g, events } = makeG(); g.startNewGame('scene-050');
+      let done = 0;
+      g.startCinematic('awake', () => { done++; });
+      const started = g.state === 'cinematic' && events.cin.length === 1;
+      g.updateCinematic(0.1);
+      const firstLine = events.lines[events.lines.length - 1];
+      g.updateCinematic(2.35);
+      const secondLine = events.lines[events.lines.length - 1];
+      const lineChanged = firstLine !== secondLine && secondLine === SCENES.awake.lines[1];
+      const durOk = Math.abs(g.cinematic.dur - SCENES.awake.lines.length * SCENES.awake.lineMs / 1000) < 1e-6;
+      g.updateCinematic(4.6);
+      const naturalEnd = g.state === 'playing' && done === 1 && !g.cinematic && events.hidden === 1;
+      g.startCinematic('awake', () => { done++; });
+      g.skipCinematic();
+      check('0.5.0 сцена: стартует, строки меняются по времени, сама завершается за ~6.9 с и пропускается', started && lineChanged && durOk && naturalEnd && done === 2 && g.state === 'playing' && events.hidden === 2, `started=${started} lineChanged=${lineChanged} durOk=${durOk} natural=${naturalEnd} done=${done} state=${g.state}`);
+    }
+  } finally {
+    restore();
+  }
+}
+
+// ================= 0.5.0: РУКИ/ХВАТ, КОНТАКТНЫЕ ТЕНИ, ОРУЖИЕ =================
+section('0.5.0: руки и хват для 5 оружий, освещаемые материалы, контактные тени');
+{
+  const keys = ['run', 'archive', 'archive_bak', 'settings'].map((k) => NS + k);
+  const backup = keys.map((k) => [k, localStorage.getItem(k)]);
+  const restore = () => { for (const [k, v] of backup) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } } };
+  const noop = () => {};
+  try {
+    for (const k of keys) localStorage.removeItem(k);
+    const engine = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(76, 1, 0.05, 100), ambient: new THREE.AmbientLight(0xffffff, 1), playerLight: new THREE.PointLight(0xffffff, 1, 10), render: noop, setQuality: noop };
+    const input = { enabled: false, keys: new Set(), reset() { this.keys = new Set(); }, exitLock: noop, requestLock: noop, isDown() { return false; }, consumeLook() { return { dx: 0, dy: 0 }; }, consumeWheel() { return 0; } };
+    const audio = new Proxy({}, { get: (t, p) => (p in t ? t[p] : noop) });
+    const ui = new Proxy({ toast: noop }, { get: (t, p) => (p in t ? t[p] : noop) });
+    const g = new Game({ engine, input, audio, ui });
+    g.startNewGame('hands-050');
+    const results = [];
+    for (const id of ['file', 'hammer', 'sword', 'katana', 'gun']) {
+      g.run.owned = ['file', 'hammer', 'sword', 'katana', 'gun'];
+      g.equipWeapon(id, true);
+      const vm = g.viewmodel;
+      let handMeshes = 0, litHands = 0, litWeapon = 0, weaponMeshes = 0;
+      const hands = vm && vm.userData && vm.userData.hands;
+      if (hands) {
+        for (const h of [hands.r, hands.l]) h.traverse((o) => { if (o.isMesh) { handMeshes++; if (o.material && o.material.isMeshStandardMaterial) litHands++; } });
+      }
+      vm.children[0].traverse((o) => { if (o.isMesh) { weaponMeshes++; if (o.material && !o.material.isMeshBasicMaterial) litWeapon++; } });
+      const q0 = hands ? hands.r.quaternion.clone() : null;
+      vm.userData.animate(1.37, 0.5, true);
+      const animated = hands && q0 && hands.r.quaternion.angleTo(q0) > 0.001;
+      results.push({ id, hands: handMeshes >= 8, litHands: litHands === handMeshes, litWeapon: weaponMeshes > 0 && litWeapon === weaponMeshes, animated });
+    }
+    check('0.5.0 руки: у всех 5 оружий есть кисти/пальцы/предплечья, освещаемые материалы и анимация хвата',
+      results.every((r) => r.hands && r.litHands && r.animated), JSON.stringify(results));
+    check('0.5.0 оружие в руках: материалы освещаемые (не MeshBasic)', results.every((r) => r.litWeapon), JSON.stringify(results.map((r) => [r.id, r.litWeapon])));
+    check('0.5.0 тени: контактная тень игрока и blob-тени врагов/химеры созданы',
+      !!g.playerShadow && g.playerShadow.userData.noDispose === true && g.enemies.length > 0 && g.enemies.every((e) => !!e.blobShadow && e.blobShadow.userData.noDispose === true),
+      `player=${!!g.playerShadow} enemies=${g.enemies.filter((e) => e.blobShadow).length}/${g.enemies.length}`);
+  } finally { restore(); }
 }
 
 // ================= ИТОГ =================

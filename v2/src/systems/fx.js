@@ -30,7 +30,7 @@ export class FX {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(pos.x, 0.07, pos.z);
+    m.position.set(pos.x, (Number.isFinite(pos.y) ? pos.y : 0) + 0.07, pos.z);
     this.root.add(m);
     this.items.push({ type: 'wave', mesh: m, life: dur, maxLife: dur, maxR, dur });
   }
@@ -40,7 +40,7 @@ export class FX {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(pos.x, 0.06, pos.z);
+    m.position.set(pos.x, (Number.isFinite(pos.y) ? pos.y : 0) + 0.06, pos.z);
     m.scale.setScalar(radius);
     this.root.add(m);
     this.items.push({ type: 'hint', mesh: m, life: dur, maxLife: dur });
@@ -55,7 +55,8 @@ export class FX {
     const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI / 2;
     m.rotation.z = -Math.atan2(dx, dz);
-    m.position.set((from.x + to.x) / 2, 0.05, (from.z + to.z) / 2);
+    const gy = Number.isFinite(from.y) ? from.y : 0;
+    m.position.set((from.x + to.x) / 2, gy + 0.05, (from.z + to.z) / 2);
     this.root.add(m);
     this.items.push({ type: 'hint', mesh: m, life: dur, maxLife: dur });
   }

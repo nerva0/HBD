@@ -1,9 +1,10 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN } from '../data/config.js?v=041';
+import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN, BOSS_SWIPE_ARC_DEG } from '../data/config.js?v=043';
 import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
-  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=041';
-import { assets } from '../world/assets.js?v=041';
+  altarBlocked, altarAvoidCells } from '../systems/rules.js?v=043';
+import { assets } from '../world/assets.js?v=043';
+import { attachBlobShadow } from '../world/shadows.js?v=043';
 
 function angDiff(a, b) {
   let d = a - b;
@@ -142,6 +143,7 @@ export class Boss {
     this.lastStrike = null;
     this.windupTime = 0;
     this._forceClipRestart = false;
+    this.floorY = 0; this.prevFloorY = 0;
     this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevYaw = this.yaw;
     const glb = assets.hasModel('chimera') ? assets.cloneModel('chimera') : null;
     if (glb) {
@@ -171,6 +173,8 @@ export class Boss {
       this.model.visible = false;
       this.model.userData.eyeMat.color.setHex(0xff2211);
     }
+    this.blobShadow = attachBlobShadow(this.model, 2.4, 2.1, 0.045);
+    this.model.traverse((o) => { if (o.isMesh && !(o.userData && o.userData.noDispose)) { o.castShadow = true; o.receiveShadow = true; } });
     this.rewardGiven = false;
     this.investigate = null;     // точка шума, куда идёт зверь
     this.investigateTimer = 0;
@@ -222,12 +226,13 @@ export class Boss {
       return;
     }
     this.model.traverse((o) => {
+      if (o === this.blobShadow || (o.userData && o.userData.noDispose)) return;
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
     });
   }
 
-  get pos() { return { x: this.x, z: this.z }; }
+  get pos() { return { x: this.x, y: this.floorY || 0, z: this.z }; }
   hpFrac() { return Math.max(0, this.hp / this.maxHp); }
   isSealExposed() { return sealIsExposed(this.stage, this.active, this.state, this.hp, this.maxHp); }
 
@@ -260,9 +265,10 @@ export class Boss {
     this.stuckTime = 0; this._stuckRef = { x: this.x, z: this.z };
     this.yaw = Math.atan2(player.x - this.x, player.z - this.z);
     this.model.visible = true;
-    this.model.position.set(this.x, 0, this.z);
+    this.floorY = ctx.nav && typeof ctx.nav.heightAt === 'function' ? ctx.nav.heightAt(this.x, this.z) : 0;
+    this.model.position.set(this.x, this.floorY, this.z);
     this.model.rotation.y = this.yaw;
-    this.prevX = this.x; this.prevZ = this.z; this.prevY = 0; this.prevYaw = this.yaw;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = 0; this.prevFloorY = this.floorY; this.prevYaw = this.yaw;
     if (this.stage === 4) {
       ctx.audio.bossAwaken(this.pos);
       ctx.screamer('final');
@@ -276,7 +282,7 @@ export class Boss {
     this.revealWas = this.revealed;
     this.revealed = false;
     this.model.visible = false;
-    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevYaw = this.yaw;
+    this.prevX = this.x; this.prevZ = this.z; this.prevY = this.y; this.prevFloorY = this.floorY || 0; this.prevYaw = this.yaw;
     this.seesPlayer = false;
     this.investigate = null; this.investigateTimer = 0;
     this.searching = false; this.searchPos = null; this.searchTimer = 0; this.searchLeft = 0;
@@ -334,6 +340,7 @@ export class Boss {
 
   update(dt, ctx) {
     if (this.done) return;
+    if (this.active && ctx.nav && typeof ctx.nav.heightAt === 'function') this.floorY = ctx.nav.heightAt(this.x, this.z);
     const cfg = this.cfg;
     const player = ctx.player;
 
@@ -710,6 +717,7 @@ export class Boss {
     }
     const snd = kind === 'dash' || kind === 'leap' ? 'roar' : kind === 'slam' ? 'growl' : 'growl';
     if (snd === 'roar') ctx.audio.bossRoar(this.pos); else ctx.audio.bossGrowl(this.pos, 1.15);
+    if (ctx.audio.bossTelegraph) ctx.audio.bossTelegraph(kind, this.pos);
     if (ctx.settings.hints) {
       if (kind === 'slam') ctx.fx.hintCircle(this.pos, cfg.slamRadius, time, 0xff3a22);
       if (kind === 'leap') ctx.fx.hintCircle(this.leapTo, cfg.leapRadius, cfg.leapWindup + 0.5, 0xff7a3a);
@@ -731,8 +739,12 @@ export class Boss {
     if (kind === 'swipe') {
       this.swipeCd = cfg.swipeCooldown * cdMul;
       const los = ctx.nav.lineOfSight(this.x, this.z, player.x, player.z);
-      const d = Math.hypot(player.x - this.x, player.z - this.z);
-      if (d < cfg.swipeRange + 0.9 && los) {
+      const dx = player.x - this.x, dz = player.z - this.z;
+      const d = Math.hypot(dx, dz);
+      // Фронтальная дуга лапы: за спиной/сбоку на 168°/90° взмах не достаёт. Slam остаётся круговым.
+      const facing = d > 0.05 ? (dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw)) / d : 1;
+      const inArc = facing >= Math.cos((BOSS_SWIPE_ARC_DEG * Math.PI / 180) / 2);
+      if (d < cfg.swipeRange + 0.9 && los && inArc) {
         ctx.damagePlayer(cfg.swipeDamage, this.pos, 'boss');
       }
       ctx.audio.bossGrowl(this.pos, 1.3);
@@ -764,7 +776,7 @@ export class Boss {
   }
 
   _syncModel() {
-    this.model.position.set(this.x, this.y, this.z);
+    this.model.position.set(this.x, (this.floorY || 0) + this.y, this.z);
     this.model.rotation.y = this.yaw;
   }
 
@@ -842,6 +854,10 @@ export class Boss {
         eyeM.color.setHex(rage ? 0xff2a08 : 0xff5a1a);
       }
       if (emberM) emberM.emissiveIntensity = (rage ? 1.45 : 0.45 + this.phase * 0.16) * pulse;
+      // Угрожающее дыхание/напряжение силуэта: чуть крупнее в ярости и на замахе
+      const windup = st === 'windup' ? 0.035 : 0;
+      const breathe = 1 + 0.012 * Math.sin(this.animT * (rage ? 8 : 3.2)) + windup;
+      this.model.scale.setScalar(0.9 * breathe);
       return;
     }
     this.animT += dt * (this.moving ? (this.state === 'dash' ? 14 : 6.5) : 2.2);
