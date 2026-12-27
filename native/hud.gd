@@ -1,0 +1,211 @@
+extends CanvasLayer
+
+const GOLD=Color("f4ca89")
+const INK=Color("07141cf5")
+const ICE=Color("a3d8d8")
+const WHITE=Color("f7ead5")
+var g
+var home:Control
+var panel:VBoxContainer
+var title:Label
+var body:Label
+var stats:Label
+var prompt:Label
+var info:Label
+var status:Label
+var bossbar:Label
+var red:ColorRect
+var play:Control
+var hp:ProgressBar
+var energy:ProgressBar
+var scroll:ScrollContainer
+var backdrop:TextureRect
+var dark:ColorRect
+var face=SystemFont.new()
+var chart:Control
+var notice:Label
+
+func full(node,parent):
+	parent.add_child(node)
+	node.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	node.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	return node
+
+func label(parent,text,size=20,color=WHITE):
+	var l=Label.new()
+	l.text=text
+	l.add_theme_font_size_override("font_size",size)
+	l.add_theme_color_override("font_color",color)
+	l.add_theme_constant_override("outline_size",5)
+	l.add_theme_color_override("font_outline_color",Color("03080dc0"))
+	parent.add_child(l)
+	return l
+
+func box(color):
+	var s=StyleBoxFlat.new()
+	s.bg_color=color
+	s.content_margin_left=18
+	s.content_margin_right=18
+	s.content_margin_top=12
+	s.content_margin_bottom=12
+	return s
+
+func at(o,rect):
+	o.position=rect.position
+	o.size=rect.size
+	return o
+
+func meter(y,color):
+	var b=ProgressBar.new()
+	play.add_child(b)
+	b.show_percentage=false
+	b.add_theme_stylebox_override("background",box(Color("020708db")))
+	b.add_theme_stylebox_override("fill",box(color))
+	at(b,Rect2(44,y,275,9))
+	for id in ["fill","background"]:
+		var st=b.get_theme_stylebox(id)
+		for edge in 4:st.set_content_margin(edge,0)
+	b.size.y=9
+	return b
+
+func setup(owner_game):
+	g=owner_game
+	face.font_names=PackedStringArray(["Georgia","Times New Roman","DejaVu Serif"])
+	play=full(Control.new(),self)
+	play.hide()
+	red=full(ColorRect.new(),play)
+	red.color=Color(1,0,0,0)
+	var glass=ColorRect.new()
+	glass.color=Color("031018b9")
+	play.add_child(glass)
+	at(glass,Rect2(25,26,314,117))
+	stats=at(label(play,"",17,GOLD),Rect2(44,40,290,32))
+	hp=meter(80,Color("d2503f"))
+	energy=meter(102,Color("6ed4c6"))
+	info=at(label(play,"",19),Rect2(42,774,850,98))
+	status=at(label(play,"",18,GOLD),Rect2(946,777,450,98))
+	status.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	prompt=at(label(play,"",22,GOLD),Rect2(225,652,990,78))
+	prompt.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	notice=at(label(play,"",21,ICE),Rect2(180,164,1080,68))
+	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	bossbar=at(label(play,"",20,GOLD),Rect2(345,41,750,92))
+	bossbar.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var cross=label(play,"◇",18)
+	cross.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	home=full(Control.new(),self)
+	backdrop=full(TextureRect.new(),home)
+	backdrop.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	backdrop.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	dark=full(ColorRect.new(),home)
+	scroll=ScrollContainer.new()
+	home.add_child(scroll)
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	panel=VBoxContainer.new()
+	scroll.add_child(panel)
+	panel.add_theme_constant_override("separation",13)
+
+func page(mode,headline,description="",art="",wide=false):
+	g.mode=mode
+	get_tree().paused=true
+	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+	play.hide()
+	home.show()
+	for n in panel.get_children():
+		panel.remove_child(n)
+		n.queue_free()
+	backdrop.visible=art!=""
+	if art!="":backdrop.texture=load("res://assets/img/"+art)
+	dark.color=Color("02090d22") if mode=="menu" else Color("010810db")
+	var w=1120 if wide else (485 if mode=="menu" else 790)
+	scroll.position=Vector2(105 if art!="" else (1440-w)*.5,145 if mode=="menu" else 66)
+	scroll.size=Vector2(w+24,746)
+	scroll.scroll_vertical=0
+	panel.custom_minimum_size.x=w
+	label(panel,"В А Л Ь Д Х Е Й М     /     H B D    I V" if mode!="menu" else "П О Д З Е М Е Л Ь Е     В А Л Ь Д Х Е Й М А",15,ICE)
+	title=label(panel,headline,106 if mode=="menu" else 40,WHITE)
+	title.add_theme_font_override("font",face)
+	title.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	body=label(panel,description,30 if mode=="menu" else 23,GOLD if mode=="menu" else WHITE)
+	body.add_theme_font_override("font",face)
+	body.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_constant_override("line_spacing",5)
+	panel.add_child(HSeparator.new())
+
+func option(text,callback):
+	var b=Button.new()
+	b.text="  "+text
+	b.alignment=HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size",20)
+	b.add_theme_color_override("font_color",WHITE)
+	b.add_theme_color_override("font_hover_color",GOLD)
+	var normal=box(Color("0b1924bd"))
+	normal.border_width_left=2
+	normal.border_color=Color("ae8147")
+	b.add_theme_stylebox_override("normal",normal)
+	b.add_theme_stylebox_override("hover",box(Color("21414ae8")))
+	b.add_theme_stylebox_override("pressed",box(Color("735536")))
+	b.pressed.connect(callback)
+	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	panel.add_child(b)
+	return b
+
+func map():
+	page("map",g.zone.name,g.goal(), "", true)
+	chart=Control.new()
+	chart.custom_minimum_size=Vector2(1110,484)
+	panel.add_child(chart)
+	chart.draw.connect(draw_map)
+	chart.gui_input.connect(mark)
+	option("Вернуться    [Tab]",g.resume)
+
+func map_scale():
+	return min(720./g.zone.w,460./g.zone.h)
+
+func mark(ev):
+	if ev is InputEventMouseButton and ev.pressed:
+		var t=(ev.position-Vector2(5,6))/map_scale()*3
+		g.trail=g.path_to(g.player.position,Vector3(t.x,0,t.y)) if ev.button_index==1 else PackedVector3Array()
+		chart.queue_redraw()
+
+func draw_map():
+	var z=g.zone
+	var s=map_scale()
+	var off=Vector2(5,6)
+	for c in z.floorCells:
+		chart.draw_rect(Rect2(off+Vector2(c.x,c.y)*s,Vector2.ONE*(s+.5)),Color("335461"))
+	for it in g.objects:
+		if it.node.visible:
+			var p=off+Vector2(it.x,it.z)*s/3
+			chart.draw_circle(p,4,GOLD if it.what!="exit" else Color.CYAN)
+	for pt in g.trail:chart.draw_circle(off+Vector2(pt.x,pt.z)*s/3,2,GOLD)
+	var v=off+Vector2(g.player.position.x,g.player.position.z)*s/3
+	chart.draw_circle(v,6,Color.WHITE)
+	chart.draw_line(v,v+Vector2.UP.rotated(-g.player.rotation.y)*19,Color.WHITE,3)
+	var i=0
+	for id in g.data.route:
+		chart.draw_string(ThemeDB.fallback_font,Vector2(749,30+i*34),"%02d   %s"%[i+1,g.data.zones[int(id)].name],0,-1,16,GOLD if int(id)==g.id else ICE)
+		i+=1
+	chart.draw_string(ThemeDB.fallback_font,Vector2(749,409),"ЛКМ   проложить маршрут",0,-1,17,WHITE)
+	chart.draw_string(ThemeDB.fallback_font,Vector2(749,436),"ПКМ   убрать",0,-1,17,WHITE)
+
+func update_view():
+	var r=g.r
+	stats.text="%03d / %03d   ·   %d душ   ·   %d апт."%[r.hp,r.maxhp,r.souls,r.meds]
+	hp.max_value=r.maxhp
+	hp.value=r.hp
+	energy.value=r.st
+	red.color.a=g.flash*.36
+	prompt.text=g.action_text
+	notice.text=g.message if g.ttl>0 else ""
+	info.text="%02d   /   %s\n%s\n%s"%[g.data.route.find(float(g.id))+1,g.zone.name,g.goal(),g.route_text()]
+	var spirit=g.data.spirits.get(r.spirit,{}).get("skill","")
+	var echo=("Отзвук [R]  "+("готов" if g.echo<=0 else str(ceili(g.echo)))) if g.done(5) else ""
+	status.text=("%s   %d%%  [G]"%[spirit,r.favor] if spirit!="" else "")+"\n"+echo+"\n"+g.weapon_name()+"   ·   Tab   Карта"
+	bossbar.text=""
+	for e in g.foes:
+		if not is_instance_valid(e):continue
+		if e.kind in ["warden","chimera"]:
+			bossbar.text=("%s    %d / %d"%["СМОТРИТЕЛЬ" if e.kind=="warden" else "ПЯТЫЙ ЗВЕРЬ",max(0,e.hp),e.max_hp])
+			if e.shock>0:bossbar.text+="\nУдар по кругу   ·   прерви Отзвуком"
+			elif e.windup>0:bossbar.text+="\nЗамах   ·   рывок [Пробел]"
