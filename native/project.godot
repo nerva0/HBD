@@ -13,3 +13,4 @@ window/stretch/aspect="expand"
 renderer/rendering_method="forward_plus"
 rendering_device/driver.macos="metal"
 anti_aliasing/quality/screen_space_aa=1
+textures/vram_compression/import_etc2_astc=true

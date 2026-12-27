@@ -2,7 +2,7 @@ extends Node
 const HUD=preload("res://hud.gd")
 const Foe=preload("res://foe.gd")
 const Relic=preload("res://relics.gd")
-const SAVE="user://campaign-v4.json"
+var SAVE="user://campaign-v4.json"
 const OPTIONS="user://preferences.cfg"
 const POSES=[[.33,-.27,-.58,.24,.74],[.4,-.4,-.86,.42,.44],[.4,-.44,-.86,.6,.5],[.4,-.4,-.84,.64,.48],[.27,-.23,-.5,.04,.6]]
 var data:Dictionary
@@ -51,6 +51,7 @@ var sound
 func _ready():
 	process_mode=Node.PROCESS_MODE_ALWAYS
 	qa="--qa" in OS.get_cmdline_user_args()
+	if qa:SAVE="user://test-%d.json"%OS.get_process_id()
 	data=JSON.parse_string(FileAccess.get_file_as_string("res://data.json"))
 	if FileAccess.file_exists(OPTIONS):
 		var s=JSON.parse_string(FileAccess.get_file_as_string(OPTIONS))
@@ -85,12 +86,12 @@ func confirm_new():
 	else:new_game()
 
 func new_game():
+	deaths=0
 	r={"flags":[],"notes":[],"owned":[],"weapon":-1,"hp":100.,"maxhp":100.,"st":100.,"meds":1,"ammo":0,"souls":0,"favor":100,"spirit":"","ward":0,"statues":0,"time":0.,"deaths":0}
 	enter(0)
 	story("Пробуждение","\n\n".join(data.scenes.awake.lines),"tide.png")
 
 func checkpoint():
-	if qa:return
 	r.place=[id,player.position.x,player.position.z,player.rotation.y]
 	var f=FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
 	if not f:
@@ -106,6 +107,8 @@ func restore():
 		story("Сохранение недоступно","Файл не читается.","",menu)
 		return
 	r=saved
+	deaths=max(deaths,r.deaths)
+	r.deaths=deaths
 	enter(int(r.place[0]),false,true)
 
 func pause():
@@ -203,7 +206,7 @@ func path_to(a,b):
 	if not grid.is_in_boundsv(cell(a)) or not grid.is_in_boundsv(cell(b)):return path
 	for pt in grid.get_id_path(cell(a),cell(b)):
 		if pt!=cell(a):path.append(Vector3(pt.x*3+1.5,0,pt.y*3+1.5))
-	if not grid.is_point_solid(cell(b)):path.append(b)
+	if not grid.is_point_solid(cell(b)) and (not path.is_empty() or cell(a)==cell(b)):path.append(b)
 	return path
 
 func enter(n,back=false,restoring=false):
@@ -232,6 +235,12 @@ func enter(n,back=false,restoring=false):
 	answer_time=0
 	chain=0
 	chapter_time=0
+	gallop=0
+	delay=0
+	drown=0
+	breath=0
+	lure=0
+	input_dir=Vector2.ZERO
 	boss_timer=3 if id==4 else 16
 	world=load("res://world.gd").new()
 	world.process_mode=Node.PROCESS_MODE_PAUSABLE
@@ -244,7 +253,7 @@ func enter(n,back=false,restoring=false):
 		for x in int(zone.w):grid.set_point_solid(Vector2i(x,y),zone.grid[int(y*zone.w+x)]==0)
 	player=CharacterBody3D.new()
 	player.collision_layer=4
-	player.collision_mask=1
+	player.collision_mask=3
 	world.add_child(player)
 	var col=CollisionShape3D.new()
 	col.shape=CapsuleShape3D.new()
@@ -505,7 +514,7 @@ func unlock(o):
 func choose(o):
 	var d=data.city[str(id)]
 	var yes=(id==1 and has("cells")) or (id==6 and has("water")) or (id==7 and has("warden_released"))
-	hud.page("choice",d.title,d.text[int(yes)])
+	hud.page("choice",d.title,d.text[int(yes)],"king.png" if id==7 else "")
 	quick=[]
 	for i in 2:
 		var a=d.options[i]
@@ -556,6 +565,7 @@ func buy(k,cost):
 	altar()
 
 func finish(k):
+	result=k
 	var a=data.endings[k]
 	var text="\n".join(a.lines)+"\n\n"
 	var flags=["cells","brace","warden_released","broadcast"]
@@ -567,4 +577,328 @@ func finish(k):
 		var f=FileAccess.open("user://"+k+".txt",FileAccess.WRITE)
 		if f:f.store_string(text)
 		DirAccess.remove_absolute(SAVE)
+	elif FileAccess.file_exists(SAVE):DirAccess.remove_absolute(SAVE)
 	print("ENDING ",k)
+
+var gallop=0.
+var breath=0.
+var drown=0.
+var lure=0.
+var deaths=0
+var result=""
+var holding=false
+
+func weapon_model(ref):
+	var m=weapon_asset.instantiate()
+	for part in m.get_children():
+		if part is Node3D:part.visible=part.name.to_lower()==ref
+	return m
+
+func equip(i):
+	if is_instance_valid(held):held.queue_free()
+	r.weapon=i
+	pending=0
+	swing=0
+	if i<0:return
+	held=weapon_model(data.weapons[i].id)
+	cam.add_child(held)
+	held.scale=Vector3.ONE*POSES[i][4]
+	pose(0)
+
+func pose(bob):
+	if r.weapon<0:return
+	var p=POSES[int(r.weapon)]
+	var arc=sin(PI*swing)
+	var block=minf(1,guard*7)
+	if r.weapon==4:
+		held.position=Vector3(p[0],p[1]+bob,p[2]+arc*.11)
+		held.rotation=Vector3(p[3]+arc*.18,0,0)
+	else:
+		held.position=Vector3(p[0]-.48*arc-.18*block,p[1]+bob+.14*block,p[2]-.1*arc)
+		held.rotation=Vector3(p[3]-1.25*arc,.5*arc,arc+block*1.12)
+
+func weapon_name():
+	if r.weapon<0:return "Без оружия"
+	return data.weapons[int(r.weapon)].name+("   × %d"%r.ammo if r.weapon==4 else "")
+
+func exposed():
+	for e in foes:
+		if e.stage==4 and e.hp<=e.max_hp*.25:return true
+	return false
+
+func defeated(e):
+	foes.erase(e)
+	flag(e.uid)
+	e.queue_free()
+	r.favor=min(100,r.favor+25)
+	r.souls+=100 if e.stage else 9
+	if e.stage==4:finish("destroy")
+	elif e.stage or e.kind=="warden":
+		answer_time=0
+		hint("Печать ослабла" if e.stage else data.chapters["7"].reward)
+		checkpoint()
+
+func hurt(amount,source,parryable):
+	if mode!="play" or vulnerable>0 or dodge>0 or safe():return
+	if guard>0 and parryable and source:
+		source.interrupt(1.35)
+		riposte=1.25
+		r.favor=min(100,r.favor+20)
+		sound.play("metal")
+		hint("Контрудар   ·   ЛКМ")
+		return
+	vulnerable=.55
+	if r.ward>0:
+		r.ward-=1
+		hint("Оберег поглотил удар")
+		sound.play("key")
+		return
+	flash=1
+	sound.play("hurt")
+	r.hp=maxf(0,r.hp-amount)
+	if r.hp<=0:
+		deaths+=1
+		hud.page("dead","Под водой",["На дне видны ступени. Ты помнишь, кто приказал убрать перила.","Лина продолжает стучать. Два раза. Пауза. Два раза.","На этот раз в отражении у тебя на голове корона."][(deaths-1)%3])
+		hud.option("Вернуться к последней записи",restore)
+		hud.option("В меню",menu)
+
+func projectile(source,damage):
+	var orb=MeshInstance3D.new()
+	orb.mesh=SphereMesh.new()
+	orb.scale=Vector3.ONE*.32
+	var mat=StandardMaterial3D.new()
+	mat.emission_enabled=true
+	mat.emission=Color("60ffbb")
+	mat.emission_energy_multiplier=4
+	orb.material_override=mat
+	world.add_child(orb)
+	orb.position=source.position+Vector3.UP
+	shots.append({"node":orb,"dir":orb.position.direction_to(player.position+Vector3.UP),"life":3.,"damage":damage})
+
+func advance_shots(dt):
+	for shot in shots.duplicate():
+		var a=shot.node.position
+		var b=a+shot.dir*dt*9
+		shot.life-=dt
+		var q=PhysicsRayQueryParameters3D.create(a,b,1)
+		var hit=Geometry3D.get_closest_point_to_segment(player.position+Vector3.UP,a,b).distance_to(player.position+Vector3.UP)<.57
+		var wall=not player.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+		if wall or hit or shot.life<=0:
+			shot.node.queue_free()
+			shots.erase(shot)
+			if hit and not wall:hurt(shot.damage,null,false)
+		else:shot.node.position=b
+
+func attack():
+	if cooldown>0 or guard>0 or r.weapon<0:return
+	var w=data.weapons[int(r.weapon)]
+	if r.st<w.stamina:return
+	if r.weapon==4:
+		if r.ammo<1:
+			hint("Нет патронов")
+			return
+		r.ammo-=1
+	r.st-=w.stamina
+	breath=.65
+	cooldown=w.cooldown
+	swing=1
+	pending=.015 if r.weapon==4 else w.cooldown*.29
+	sound.play("shot" if r.weapon==4 else "strike")
+	for e in foes:
+		if e.position.distance_to(player.position)<w.noise:e.hear(player.position)
+
+func strike():
+	var w=data.weapons[int(r.weapon)]
+	if nearest and nearest.what=="barrier" and nearest.type=="cracked" and r.weapon==1:
+		unlock(nearest)
+		return
+	var targets=[]
+	for e in foes:
+		var v=e.position-player.position
+		if v.length()>w.range+.47 or not visible_to(e.position):continue
+		if r.weapon==4:
+			var aim=cam.to_local(e.position+Vector3.UP*1.24)
+			if aim.z>=0 or Vector2(aim.x,aim.y).length()>.77:continue
+		elif -player.basis.z.dot(v.normalized())<cos(deg_to_rad(w.arc*.5)):continue
+		targets.append(e)
+	targets.sort_custom(func(a,b):return a.position.distance_squared_to(player.position)<b.position.distance_squared_to(player.position))
+	for e in targets:
+		var dmg=w.damage*(1.2 if has("buydamage") else 1.)*(1.15 if has("heat") else 1.)
+		e.hit(dmg*(2 if riposte>0 else 1),r.weapon==1 or riposte>0)
+		if r.weapon==3 and e.hp>0:e.bleeding=3.
+		riposte=0
+		sound.play("metal")
+		if r.weapon!=2 or mode!="play":break
+
+func resonate():
+	if not done(5) or echo>0:return
+	if id==4 and nearest and nearest.what=="seal" and has("oath5") and exposed():
+		finish("council")
+		return
+	echo=(8 if done(6) else 12)-(2 if has("tongue") else 0)
+	sound.play("bell")
+	for e in foes:
+		if e.position.distance_to(player.position)>7 or not visible_to(e.position):continue
+		if e.kind=="warden" and e.shock>0 and done(8):
+			answer_time=4
+			e.interrupt(4)
+		else:e.interrupt(2)
+
+func gift():
+	if r.favor<100 or r.spirit=="":return
+	r.favor=0
+	sound.play("bell")
+	match r.spirit:
+		"horse":
+			gallop=8
+			delay=0
+			r.st=120 if has("buystamina") else 100
+		"life":r.hp=min(r.maxhp,r.hp+50)
+		"hound":r.ward=2
+		"bear":
+			for e in foes.duplicate():
+				if player.position.distance_to(e.position)<6 and visible_to(e.position):e.hit(65,true)
+
+func _notification(what):
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="play" and not qa:pause()
+
+func _input(ev):
+	if mode=="play":
+		if ev is InputEventMouseMotion:
+			player.rotate_y(-ev.relative.x*settings.sens)
+			cam.rotation.x=clampf(cam.rotation.x-ev.relative.y*settings.sens,-1.38,1.38)
+		if ev is InputEventMouseButton and ev.pressed:
+			if ev.button_index==MOUSE_BUTTON_LEFT:attack()
+			if ev.button_index==MOUSE_BUTTON_RIGHT and cooldown<=0 and r.st>=8:
+				guard=.33
+				cooldown=.57
+				r.st-=8
+				breath=.55
+	if not ev is InputEventKey or not ev.pressed or ev.echo:return
+	var k=ev.physical_keycode
+	if k==KEY_F11:
+		get_window().mode=Window.MODE_WINDOWED if get_window().mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+		return
+	if mode!="play":
+		if mode=="text" and k in [KEY_ENTER,KEY_SPACE,KEY_ESCAPE]:quick[0].call()
+		elif mode=="choice" and k in [KEY_1,KEY_2]:quick[k-KEY_1].call()
+		elif (mode=="map" and k==KEY_TAB) or (mode=="journal" and k==KEY_J) or (k==KEY_ESCAPE and mode in ["pause","journal","choice","map","altar"]):resume()
+		else:return
+		get_viewport().set_input_as_handled()
+		return
+	match k:
+		KEY_ESCAPE:pause()
+		KEY_TAB:hud.map()
+		KEY_J:journal()
+		KEY_E:use()
+		KEY_R:resonate()
+		KEY_G:gift()
+		KEY_F:
+			if r.meds>0 and r.hp<r.maxhp:
+				r.meds-=1
+				r.hp=min(r.maxhp,r.hp+45)
+				sound.play("key")
+		KEY_SPACE:
+			if delay<=0 and r.st>=20:
+				dodge=.24
+				delay=.7
+				breath=.55
+				dash=player.basis*Vector3(input_dir.x,0,input_dir.y) if input_dir.length()>0 else -player.basis.z
+				r.st-=20
+		KEY_Q:
+			if lure<=0:
+				lure=4
+				var target=player.position
+				for i in range(1,13):
+					var pt=player.position-player.basis.z*i
+					if not visible_to(pt):break
+					target=pt
+				for e in foes:
+					if target.distance_to(e.position)<11:e.hear(target)
+				sound.play("key")
+		KEY_1,KEY_2,KEY_3,KEY_4,KEY_5:
+			if (k-KEY_1 in r.owned or float(k-KEY_1) in r.owned) and pending<=0:equip(k-KEY_1)
+	get_viewport().set_input_as_handled()
+
+func summon():
+	var pos=loc(zone.bossStart) if id==4 else loc(zone.content.spawn)
+	if id!=4:
+		for c in zone.floorCells:
+			var p=Vector3(c.x*3+1.5,0,c.y*3+1.5)
+			if p.distance_to(player.position)<10 or p.distance_to(player.position)>14:continue
+			var path=path_to(player.position,p)
+			if path.size()>=4 and path.size()<9:
+				pos=p
+				break
+	spawn("chimera","beast"+str(id),pos,id)
+	sound.play("bell")
+	boss_timer=-1
+
+func _physics_process(dt):
+	if mode!="play":return
+	r.time+=dt
+	chapter_time+=dt
+	for key in ["echo","cooldown","guard","riposte","vulnerable","dodge","answer_time","delay","gallop","breath","drown","ttl","lure"]:
+		if get(key)>0:set(key,maxf(0,get(key)-dt))
+	flash=maxf(0,flash-dt*3)
+	if not qa:
+		input_dir=Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W))).normalized()
+	var sprint=(Input.is_physical_key_pressed(KEY_SHIFT) or gallop>0) and input_dir.length()>0 and r.st>0
+	if sprint and gallop<=0:
+		r.st=maxf(0,r.st-14*dt)
+		breath=.6
+	elif breath<=0:r.st=minf(120 if has("buystamina") else 100,r.st+22*dt)
+	var speed=8.05 if gallop>0 else (6.1 if sprint else 3.95)
+	var move=player.basis*Vector3(input_dir.x,0,input_dir.y)*speed
+	if dodge>0:move=dash*13
+	player.collision_mask=1 if dodge>0 else 3
+	move.y=-2
+	player.velocity=move
+	player.move_and_slide()
+	var dist=player.get_position_delta().length()
+	var last=step_phase
+	step_phase+=dist*2.15
+	if int(step_phase/PI)>int(last/PI):
+		sound.play("step")
+		if sprint:
+			for e in foes:
+				if player.position.distance_to(e.position)<8:e.hear(player.position)
+	var bob=sin(step_phase)*minf(.022,dist*.32) if settings.bob else 0
+	cam.position.y=1.62+bob
+	nearby()
+	if nearest and nearest.what=="barrier" and nearest.type=="chain" and r.weapon==0 and (holding if qa else Input.is_physical_key_pressed(KEY_E)):
+		chain+=dt
+		if chain>=1.2:
+			unlock(nearest)
+			chain=0
+	else:chain=0
+	if swing>0:swing=maxf(0,swing-dt/data.weapons[int(r.weapon)].cooldown)
+	pose(bob)
+	if pending>0:
+		pending-=dt
+		if pending<=0:strike()
+	if mode!="play":return
+	advance_shots(dt)
+	if id in [1,2,3,4] and boss_timer>0 and not has("beast"+str(id)):
+		boss_timer-=dt
+		if boss_timer<=0:summon()
+	if id==9:
+		var level=-1.64+(1-cos(chapter_time*TAU/32))*1.34-(.45 if has("brace") else 0.)
+		world.set_tide(level if not done(9) else -1.64)
+		var c=cell(player.position)
+		if not done(9) and level>.48 and zone.floorY[int(c.y*zone.w+c.x)]<=1 and drown<=0:
+			hurt(8,null,false)
+			drown=2
+			hint("Прилив! Ищи башню.")
+	hud.update_view()
+
+func capture(tag):
+	if not "--shots" in OS.get_cmdline_user_args():return
+	for i in 5:await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_jpg("/tmp/hbd-"+str(tag)+".jpg")
+
+func run_test():
+	if "--walk" in OS.get_cmdline_user_args():
+		await preload("res://walk.gd").new().run(self)
+	else:
+		await preload("res://checks.gd").new().run(self)

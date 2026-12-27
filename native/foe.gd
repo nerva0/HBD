@@ -258,8 +258,14 @@ func _seek(where:Vector3,dt:float,speed:float):
 	_move(_flat(destination-global_position),speed,dt)
 	_play("Move" if kind in ["shadow","wraith"] else ("Run" if kind=="hound" or phase>=3 else "Walk"))
 
+var bleeding=0.
 func _physics_process(dt:float):
 	if hp<=0 or not is_instance_valid(game) or not is_instance_valid(game.player): return
+	if bleeding>0:
+		bleeding-=dt
+		if bleeding<=0:
+			hit(6)
+			if hp<=0:return
 	velocity = Vector3.ZERO
 	cooldown = maxf(0,cooldown-dt)
 	plan_timer -= dt
