@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Сборка PBR-текстур HBD 0.4.0 из CC0-наборов ambientCG (см. docs/CREDITS.md).
-Запуск: python3 tools/build_textures.py <папка_с_распакованными_наборами> assets/textures
+Запуск: python3 tools/build_textures.py <папка_с_распакованными_наборами> native/assets/textures
 Требует Pillow + numpy. Цвета приводятся к тёмной готической палитре; normal/rough/metal копируются.
 """
 import sys, os, shutil
@@ -8,7 +8,7 @@ from PIL import Image
 import numpy as np
 
 SRC = sys.argv[1] if len(sys.argv) > 1 else "/tmp/acg"
-DST = sys.argv[2] if len(sys.argv) > 2 else "assets/textures"
+DST = sys.argv[2] if len(sys.argv) > 2 else "native/assets/textures"
 os.makedirs(DST, exist_ok=True)
 
 # name: (asset, size, color matrix RGB, gamma, saturation, contrast, roughness)

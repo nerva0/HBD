@@ -17,6 +17,7 @@ const PALETTE := [
 	["87c0aa","122e2e","6effc4"], # school
 	["aec6fa","596888","ffc26f"], # harbour
 ]
+var layout: Dictionary
 var zone: int
 var rng := RandomNumberGenerator.new()
 var body: StaticBody3D
@@ -165,6 +166,7 @@ func _atmosphere() -> void:
 	add_child(world)
 
 func build(z: Dictionary) -> void:
+	layout=z
 	zone = int(z.id)
 	rng.seed = 111731 + zone
 	_palette()
@@ -416,6 +418,11 @@ func _chamber(r: Dictionary) -> void:
 		for sx: int in [-1,1]:
 			for sz: int in [-1,1]:
 				var plinth := c+SIDE*sx*(rx-0.36)+FRONT*sz*(rz-2.40)
+				# A room corner may also be the mouth of a corridor.
+				var outside := int(r.x+r.w if sx>0 else r.x-1)
+				var row := int(r.y+r.h-1 if sz>0 else r.y)
+				if layout.grid[int(row*layout.w+outside)] or layout.grid[int((row-sz)*layout.w+outside)]:
+					continue
 				_part("trim",plinth+UP*0.49,Vector3(0.68,0.98,2.42))
 				_part("vault",plinth+UP*1.055,Vector3(0.72,0.16,2.56))
 				_part("gold",plinth+UP*1.15,Vector3(0.11,0.03,2.13))

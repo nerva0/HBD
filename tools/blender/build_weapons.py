@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.abspath(os.path.join(HERE, "..", "..", "assets", "models", "weapons.glb"))
+OUT = os.path.abspath(os.path.join(HERE, "..", "..", "native", "assets", "models", "weapons.glb"))
 
 reset()
 wood = mat("WeaponWood", (0.085, 0.045, 0.024), 0.8)

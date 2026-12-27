@@ -24,6 +24,9 @@ var dark:ColorRect
 var face=SystemFont.new()
 var chart:Control
 var notice:Label
+var impact:Label
+var compass:Label
+var hover=null
 
 func full(node,parent):
 	parent.add_child(node)
@@ -91,6 +94,10 @@ func setup(owner_game):
 	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	bossbar=at(label(play,"",20,GOLD),Rect2(345,41,750,92))
 	bossbar.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	impact=at(label(play,"",18,GOLD),Rect2(570,478,300,42))
+	impact.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	compass=at(label(play,"",17,ICE),Rect2(1020,40,375,80))
+	compass.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	var cross=label(play,"◇",18)
 	cross.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	home=full(Control.new(),self)
@@ -151,6 +158,7 @@ func option(text,callback):
 	return b
 
 func map():
+	hover=null
 	page("map",g.zone.name,g.goal(), "", true)
 	chart=Control.new()
 	chart.custom_minimum_size=Vector2(1110,484)
@@ -163,8 +171,20 @@ func map_scale():
 	return min(720./g.zone.w,460./g.zone.h)
 
 func mark(ev):
+	if ev is InputEventMouseMotion:
+		var dist=14.
+		hover=null
+		for it in g.objects:
+			if not it.node.visible or it.what=="throne":continue
+			var d=ev.position.distance_to(Vector2(5,6)+Vector2(it.x,it.z)*map_scale()/3)
+			if d<dist:
+				dist=d
+				hover=it
+		chart.queue_redraw()
 	if ev is InputEventMouseButton and ev.pressed:
 		var t=(ev.position-Vector2(5,6))/map_scale()*3
+		if hover:t=Vector2(hover.x,hover.z)
+		if t.x<0 or t.y<0 or t.x>=g.zone.w*3 or t.y>=g.zone.h*3:return
 		g.trail=g.path_to(g.player.position,Vector3(t.x,0,t.y)) if ev.button_index==1 else PackedVector3Array()
 		chart.queue_redraw()
 
@@ -177,11 +197,18 @@ func draw_map():
 	for it in g.objects:
 		if it.node.visible:
 			var p=off+Vector2(it.x,it.z)*s/3
-			chart.draw_circle(p,4,GOLD if it.what!="exit" else Color.CYAN)
+			var tint=GOLD
+			if it.what=="exit":tint=Color.CYAN if it.dir=="forward" else Color("83a4cb")
+			elif it.what=="altar":tint=Color("69efac")
+			elif it.what=="resonator":tint=Color("775f47") if g.has(it.key) and not g.is_pledge(it) else Color.WHITE
+			elif it.what=="barrier":tint=Color("ff785a")
+			chart.draw_circle(p,6 if it==hover else 4,tint)
 	for pt in g.trail:chart.draw_circle(off+Vector2(pt.x,pt.z)*s/3,2,GOLD)
 	var v=off+Vector2(g.player.position.x,g.player.position.z)*s/3
 	chart.draw_circle(v,6,Color.WHITE)
 	chart.draw_line(v,v+Vector2.UP.rotated(-g.player.rotation.y)*19,Color.WHITE,3)
+	if hover:chart.draw_string(ThemeDB.fallback_font,Vector2(5,480),g.item_label(hover),0,720,17,WHITE)
+	else:chart.draw_string(ThemeDB.fallback_font,Vector2(5,480),"Наведи курсор на метку, чтобы узнать название",0,720,16,ICE)
 	var i=0
 	for id in g.data.route:
 		chart.draw_string(ThemeDB.fallback_font,Vector2(749,30+i*34),"%02d   %s"%[i+1,g.data.zones[int(id)].name],0,-1,16,GOLD if int(id)==g.id else ICE)
@@ -194,7 +221,16 @@ func update_view():
 	stats.text="%03d / %03d   ·   %d душ   ·   %d апт."%[r.hp,r.maxhp,r.souls,r.meds]
 	hp.max_value=r.maxhp
 	hp.value=r.hp
+	energy.max_value=120 if g.has("buystamina") else 100
 	energy.value=r.st
+	impact.text=g.target_hp if g.contact>0 else ""
+	impact.modulate.a=minf(g.contact*5,1)
+	compass.text="Оберег   × %d"%r.ward if r.ward>0 else ""
+	if g.riposte>0:compass.text+="   Контрудар"
+	if g.id==9 and not g.done(9):
+		var phase=fmod(g.chapter_time,32.)
+		compass.text+="\n"+("Прилив  ↑" if phase<16 else "Отлив  ↓")
+		if g.zone.floorY[int(g.cell(g.player.position).y*g.zone.w+g.cell(g.player.position).x)]>1:compass.text+="   ·   Сухо"
 	red.color.a=g.flash*.36
 	prompt.text=g.action_text
 	notice.text=g.message if g.ttl>0 else ""

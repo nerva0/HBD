@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Постобработка ключевых иллюстраций HBD 0.4.0 (рендеры Blender) + процедурная бумага.
-Запуск: python3 tools/build_art.py /tmp/hbd-art assets
+Запуск: python3 tools/build_art.py /tmp/hbd-art native/assets
 """
 import sys, os, math
 import numpy as np
 from PIL import Image, ImageFilter, ImageEnhance
 
 SRC = sys.argv[1] if len(sys.argv) > 1 else "/tmp/hbd-art"
-DST = sys.argv[2] if len(sys.argv) > 2 else "assets"
+DST = sys.argv[2] if len(sys.argv) > 2 else "native/assets"
 os.makedirs(os.path.join(DST, "img"), exist_ok=True)
 os.makedirs(os.path.join(DST, "textures"), exist_ok=True)
 rng = np.random.default_rng(404)

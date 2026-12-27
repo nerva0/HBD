@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.abspath(os.path.join(HERE, "..", "..", "assets", "models", "chimera.glb"))
+OUT = os.path.abspath(os.path.join(HERE, "..", "..", "native", "assets", "models", "chimera.glb"))
 
 reset()
 # ---------- материалы ----------

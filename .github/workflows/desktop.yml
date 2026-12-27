@@ -1,63 +1,68 @@
-name: HBD IV desktop
-
+name: HBD IV Godot
 on:
   push:
     branches: [v4]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: godot-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
-  package:
+  build:
     if: github.ref == 'refs/heads/v4'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            target: darwin-arm64
-          - os: windows-2025
-            target: win32-x64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Build and verify archive
-        run: python desktop/build.py ${{ matrix.target }}
+      - name: Install verified Godot 4.8 and templates
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable
+          curl -fsSL --retry 3 "${base}_macos.arm64.zip" -o editor.zip
+          curl -fsSL --retry 3 "${base}_export_templates.tpz" -o templates.zip
+          echo "dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a  editor.zip" | shasum -a 256 -c -
+          echo "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  templates.zip" | shasum -a 256 -c -
+          ditto -x -k editor.zip .
+          unzip -q templates.zip
+          dir="$HOME/Library/Application Support/Godot/export_templates"
+          mkdir -p "$dir"
+          mv templates "$dir/4.8.stable"
+          echo "$RUNNER_TEMP/Godot.app/Contents/MacOS" >> "$GITHUB_PATH"
+      - name: Export and test
+        working-directory: native
+        run: |
+          mkdir -p dist
+          touch dist/.gdignore
+          Godot --headless --import
+          Godot --headless --export-release "Windows Desktop" dist/HBD-IV.exe
+          Godot --headless --export-release macOS dist/HBD-IV-macOS.zip
+          ditto -x -k dist/HBD-IV-macOS.zip dist
+          codesign --verify --deep --strict "dist/HBD IV.app"
+          "dist/HBD IV.app/Contents/MacOS/HBD IV" --headless --fixed-fps 60 --quit-after 1500 -- --qa > qa.log 2>&1
+          cat qa.log
+          grep 'QA PASS' qa.log
+          ! grep -E 'SCRIPT ERROR|ERROR:' qa.log
       - uses: actions/upload-artifact@v4
         with:
-          name: HBD-IV-${{ matrix.target }}
-          path: |
-            desktop/dist/*.zip
-            desktop/dist/*.zip.sha256
-          if-no-files-found: error
-          compression-level: 0
-      - name: Launch the packaged game
-        timeout-minutes: 3
-        shell: python
-        run: |
-          import subprocess, sys
-          from pathlib import Path
-          folder = Path("desktop/dist/HBD-IV-${{ matrix.target }}")
-          binary = "HBD IV.app/Contents/MacOS/HBD IV" if sys.platform == "darwin" else "HBD IV.exe"
-          subprocess.run([str(folder / binary), "--hbd-smoke"], timeout=100, check=True)
-  logic:
-    if: github.ref == 'refs/heads/v4'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+          name: HBD-IV-macOS-arm64
+          path: native/dist/HBD-IV-macOS.zip
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: '22'
-      - run: npm install --no-save playwright@1.55.1
-      - run: npx playwright install --with-deps chromium
-      - run: node tests/ci.mjs
+          name: HBD-IV-Windows-x64
+          path: native/dist/HBD-IV.exe
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: HBD-IV-Windows-x64
+      - name: Test Windows binary
+        shell: pwsh
+        run: |
+          $log = Join-Path $PWD 'qa.log'
+          $proc = Start-Process .\HBD-IV.exe -Wait -PassThru -ArgumentList "--headless --fixed-fps 60 --quit-after 1500 --log-file `"$log`" -- --qa"
+          Get-Content $log
+          if ($proc.ExitCode -ne 0 -or !(Select-String 'QA PASS' $log) -or (Select-String 'SCRIPT ERROR|ERROR:' $log)) { throw "Windows QA failed" }

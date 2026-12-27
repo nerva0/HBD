@@ -51,7 +51,10 @@ var sound
 func _ready():
 	process_mode=Node.PROCESS_MODE_ALWAYS
 	qa="--qa" in OS.get_cmdline_user_args()
-	if qa:SAVE="user://test-%d.json"%OS.get_process_id()
+	if qa:
+		SAVE="user://test-%d.json"%OS.get_process_id()
+		set_process_input(false)
+		get_viewport().gui_disable_input=true
 	data=JSON.parse_string(FileAccess.get_file_as_string("res://data.json"))
 	if FileAccess.file_exists(OPTIONS):
 		var s=JSON.parse_string(FileAccess.get_file_as_string(OPTIONS))
@@ -70,6 +73,7 @@ func apply_settings():
 	if is_instance_valid(cam):cam.fov=settings.fov
 
 func menu():
+	deaths=0
 	hud.page("menu","HBD IV","Город под водой","tide.png")
 	if FileAccess.file_exists(SAVE):hud.option("Продолжить",restore)
 	hud.option("Новая игра",confirm_new)
@@ -86,6 +90,7 @@ func confirm_new():
 	else:new_game()
 
 func new_game():
+	result=""
 	deaths=0
 	r={"flags":[],"notes":[],"owned":[],"weapon":-1,"hp":100.,"maxhp":100.,"st":100.,"meds":1,"ammo":0,"souls":0,"favor":100,"spirit":"","ward":0,"statues":0,"time":0.,"deaths":0}
 	enter(0)
@@ -119,10 +124,12 @@ func pause():
 	hud.option("В меню   ·   последний контрольный пункт",menu)
 
 func controls(start):
+	quick=[menu if start else pause]
 	hud.page("controls","Управление","WASD    движение      Shift    бег      Пробел    рывок\nМышь    обзор      ЛКМ    удар      ПКМ    парирование\n1–5    оружие      F    аптечка      Q    приманка\nE    взаимодействие      R    Отзвук      G    дар духа\nTab    карта и маршрут      J    журнал      Esc    пауза\nF11    полный экран\n\nСохранение у алтаря, при переходах и важных находках.\n\nСюжет — Иван Игуменов   ·   Идея — Санечка\nРуководитель проекта — Кирилл   ·   HBD Development")
 	hud.option("Назад",menu if start else pause)
 
 func options(start):
+	quick=[menu if start else pause]
 	hud.page("options","Настройки","")
 	for a in [["volume","Громкость",0.,1.,.05],["sens","Чувствительность мыши",.0005,.007,.0001],["fov","Угол обзора",60,100,1],["scale","Масштаб рендера",.5,1.,.05]]:
 		hud.label(hud.panel,a[1])
@@ -235,6 +242,7 @@ func enter(n,back=false,restoring=false):
 	answer_time=0
 	chain=0
 	chapter_time=0
+	contact=0
 	gallop=0
 	delay=0
 	drown=0
@@ -335,7 +343,9 @@ func goal():
 		if not has("p_file"):return "Возьми напильник в камере"
 		if not has("b_cell"):return "У решётки удерживай E"
 	if id==3 and not has("b_seal"):return "Открой печать" if has("beast3") else "Прогони Зверя в руинах"
-	if id==4:return "Ослабь Зверя до четверти здоровья и подойди к печати"
+	if id==4:
+		if exposed():return "У печати реши судьбу города или добей Зверя"
+		return "Ослабь Зверя до четверти здоровья и подойди к печати"
 	if id==8 and not done(8):return "Поднимись в башню или открой обе трубы для спасения Смотрителя"
 	if id==7 and not done(7):return "Прерви круг Отзвуком и подойди [E]" if done(8) else "Победи Смотрителя или ищи сигнал в школе"
 	if not done(id):
@@ -430,7 +440,10 @@ func use():
 			else:enter(o.toZone)
 			return
 		"barrier":
-			if o.type!="seal":return
+			if o.type!="seal":
+				if o.type=="chain" and r.weapon!=0:hint("Выбери напильник [1]")
+				if o.type=="cracked":hint("Нужен молот из склепов [2]")
+				return
 			if not has("beast3"):
 				hint(goal())
 				return
@@ -587,6 +600,8 @@ var lure=0.
 var deaths=0
 var result=""
 var holding=false
+var contact=0.
+var target_hp=""
 
 func weapon_model(ref):
 	var m=weapon_asset.instantiate()
@@ -724,7 +739,9 @@ func strike():
 	targets.sort_custom(func(a,b):return a.position.distance_squared_to(player.position)<b.position.distance_squared_to(player.position))
 	for e in targets:
 		var dmg=w.damage*(1.2 if has("buydamage") else 1.)*(1.15 if has("heat") else 1.)
-		e.hit(dmg*(2 if riposte>0 else 1),r.weapon==1 or riposte>0)
+		var dealt=e.hit(dmg*(2 if riposte>0 else 1),r.weapon==1 or riposte>0)
+		contact=.54
+		target_hp=("Блок" if dealt<dmg*.5 and e.hp>0 else "−%d"%roundi(dealt))
 		if r.weapon==3 and e.hp>0:e.bleeding=3.
 		riposte=0
 		sound.play("metal")
@@ -737,6 +754,16 @@ func resonate():
 		return
 	echo=(8 if done(6) else 12)-(2 if has("tongue") else 0)
 	sound.play("bell")
+	var wave=Relic.new()
+	world.add_child(wave)
+	wave.position=player.position
+	for i in 3:
+		var ring=wave.ring(Vector3.UP*(.1+i*.11),.1,Relic.TEAL,true)
+		var pulse=wave.create_tween()
+		pulse.tween_interval(i*.08)
+		pulse.tween_property(ring,"scale",Vector3(7,.15,7),.49).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		pulse.tween_callback(ring.hide)
+	wave.create_tween().tween_interval(.7).finished.connect(wave.queue_free)
 	for e in foes:
 		if e.position.distance_to(player.position)>7 or not visible_to(e.position):continue
 		if e.kind=="warden" and e.shock>0 and done(8):
@@ -780,7 +807,9 @@ func _input(ev):
 		get_window().mode=Window.MODE_WINDOWED if get_window().mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 		return
 	if mode!="play":
-		if mode=="text" and k in [KEY_ENTER,KEY_SPACE,KEY_ESCAPE]:quick[0].call()
+		if k==KEY_ESCAPE and mode in ["options","controls"]:quick[0].call()
+		elif k==KEY_ESCAPE and mode=="confirm":menu()
+		elif mode=="text" and k in [KEY_ENTER,KEY_SPACE,KEY_ESCAPE]:quick[0].call()
 		elif mode=="choice" and k in [KEY_1,KEY_2]:quick[k-KEY_1].call()
 		elif (mode=="map" and k==KEY_TAB) or (mode=="journal" and k==KEY_J) or (k==KEY_ESCAPE and mode in ["pause","journal","choice","map","altar"]):resume()
 		else:return
@@ -835,15 +864,15 @@ func summon():
 	boss_timer=-1
 
 func _physics_process(dt):
-	if mode!="play":return
+	if mode!="play" or get_tree().paused:return
 	r.time+=dt
 	chapter_time+=dt
-	for key in ["echo","cooldown","guard","riposte","vulnerable","dodge","answer_time","delay","gallop","breath","drown","ttl","lure"]:
+	for key in ["echo","cooldown","guard","riposte","vulnerable","dodge","answer_time","delay","gallop","breath","drown","ttl","lure","contact"]:
 		if get(key)>0:set(key,maxf(0,get(key)-dt))
 	flash=maxf(0,flash-dt*3)
 	if not qa:
 		input_dir=Vector2(int(Input.is_physical_key_pressed(KEY_D))-int(Input.is_physical_key_pressed(KEY_A)),int(Input.is_physical_key_pressed(KEY_S))-int(Input.is_physical_key_pressed(KEY_W))).normalized()
-	var sprint=(Input.is_physical_key_pressed(KEY_SHIFT) or gallop>0) and input_dir.length()>0 and r.st>0
+	var sprint=((not qa and Input.is_physical_key_pressed(KEY_SHIFT)) or gallop>0) and input_dir.length()>0 and r.st>0
 	if sprint and gallop<=0:
 		r.st=maxf(0,r.st-14*dt)
 		breath=.6
@@ -894,8 +923,12 @@ func _physics_process(dt):
 
 func capture(tag):
 	if not "--shots" in OS.get_cmdline_user_args():return
+	var was_paused=get_tree().paused
+	get_tree().paused=true
+	if mode=="play":hud.update_view()
 	for i in 5:await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_jpg("/tmp/hbd-"+str(tag)+".jpg")
+	get_tree().paused=was_paused
 
 func run_test():
 	if "--walk" in OS.get_cmdline_user_args():

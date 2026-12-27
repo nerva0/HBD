@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import *
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUTDIR = os.path.abspath(os.path.join(HERE, "..", "..", "assets", "models"))
+OUTDIR = os.path.abspath(os.path.join(HERE, "..", "..", "native", "assets", "models"))
 DEG = math.pi / 180.0
 
 def neutral(arm):

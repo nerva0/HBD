@@ -58,6 +58,7 @@ func run(game):
 		print("ZONE ",g.id," ",g.objects.size()," ",g.foes.size())
 		await g.capture(g.id)
 		g.hud.map()
+		if g.id==2:await g.capture("map")
 		await tree.process_frame
 		g.resume()
 		if g.id==1:visit("p_hammer")
@@ -84,6 +85,7 @@ func run(game):
 					await tree.physics_frame
 					if e.shock>0:break
 				g.player.look_at(e.position)
+				check(e.shock>0,"warden telegraph")
 				await g.capture("warden")
 				g.resonate()
 				g.use()
@@ -131,6 +133,7 @@ func run(game):
 		check(g.mode=="ending" and g.result==outcome,"end "+outcome)
 	print("QA ",("PASS" if failures.is_empty() else "FAIL")," checks=",checks)
 	g.sound.silence()
-	OS.delay_msec(120)
+	await tree.create_timer(.3,true).timeout
+	OS.delay_msec(180)
 	for f in 6:await tree.process_frame
 	tree.quit(0 if failures.is_empty() else 1)

@@ -6,7 +6,7 @@ from mathutils import Vector
 argv = sys.argv[sys.argv.index("--") + 1:]
 mood, out = argv[0], argv[1]
 HERE = os.path.dirname(os.path.abspath(__file__))
-GLB = os.path.abspath(os.path.join(HERE, "..", "..", "assets", "models", "chimera.glb"))
+GLB = os.path.abspath(os.path.join(HERE, "..", "..", "native", "assets", "models", "chimera.glb"))
 
 CONF = {
     "menu": dict(action="Roar", frame=8, rx=1600, ry=900, yaw=40, dist=11.2, camz=2.2, tz=2.05,
