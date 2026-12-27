@@ -79,7 +79,17 @@ function buildHand(side) {
 
 // Сжимаем глубину только у рук и оружия. Сохраняем взаимное перекрытие
 // частей модели даже вплотную к стене, без второго прохода рендера.
+export const VM_LIGHT_LIMITS = { directDiffuse: 0.07, indirectDiffuse: 0.05, directSpecular: 0.018, indirectSpecular: 0.012 };
 function nearDepth(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      reflectedLight.directDiffuse = min(reflectedLight.directDiffuse, vec3(${VM_LIGHT_LIMITS.directDiffuse}));
+      reflectedLight.indirectDiffuse = min(reflectedLight.indirectDiffuse, vec3(${VM_LIGHT_LIMITS.indirectDiffuse}));
+      reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(${VM_LIGHT_LIMITS.directSpecular}));
+      reflectedLight.indirectSpecular = min(reflectedLight.indirectSpecular, vec3(${VM_LIGHT_LIMITS.indirectSpecular}));`
+    );
+
   shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`
     #include <project_vertex>
     gl_Position.z = mix(-gl_Position.w, gl_Position.z, .35);

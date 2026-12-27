@@ -1,7 +1,7 @@
 // Химера «Конь-лошадь-медведь-собака»: стадии I–IV, охота, фазы, телеграфы, финальная печать.
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { BOSS, CELL, BOSS_SENSES, BOSS_ALTAR_MARGIN, BOSS_SWIPE_ARC_DEG } from '../data/config.js?v=063';
-import { sealIsExposed, bossSeesPlayer, markRepelled, pickBossSpawn, pickScentPoint,
+import { sealIsExposed, bossSeesPlayer, hasRepelled, markRepelled, pickBossSpawn, pickScentPoint,
   altarBlocked, altarAvoidCells } from '../systems/rules.js?v=063';
 import { assets } from '../world/assets.js?v=063';
 import { attachBlobShadow } from '../world/shadows.js?v=063';
@@ -344,7 +344,8 @@ export class Boss {
     const cfg = this.cfg;
     const player = ctx.player;
 
-    // ---- ожидание/возврат ----
+    // После победы в руинах Зверь ждёт у трона.
+    if (!this.active && this.stage === 3 && hasRepelled(ctx.run, 3)) return;
     if (!this.active) {
       if (this.state === 'dying') return;
       if (this.state === 'retreat') {

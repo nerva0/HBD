@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>HBD III · Последний звон</title>
+  <title>HBD IV · Город под водой</title>
   <meta name="description" content="HBD — атмосферный хоррор от первого лица в подземелье Вальдхейма." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="./styles.css?v=063" />
@@ -51,11 +51,11 @@
       </div>
     </div>
 
-    <div id="mission"><div id="objective"></div><div id="echo"></div></div>
+    <div id="mission"><div id="objective"></div><div id="oath"></div><div id="spirit"></div><div id="echo"></div></div>
     <div id="hud-right">
       <div id="stats-panel" class="panel">
         <div class="stat" title="Души"><svg class="ico" viewBox="0 0 16 16"><path d="M8 1l4 5-4 9-4-9z"/></svg><span id="souls-count">0</span></div>
-        <div class="stat" title="Сундуки"><svg class="ico" viewBox="0 0 16 16"><path d="M2 6h12v8H2zM2 6l2-3h8l2 3M8 6v3"/></svg><span id="chests-count">0/26</span></div>
+        <div class="stat" title="Сундуки"><svg class="ico" viewBox="0 0 16 16"><path d="M2 6h12v8H2zM2 6l2-3h8l2 3M8 6v3"/></svg><span id="chests-count">0/30</span></div>
         <div class="stat" title="Основные записки"><svg class="ico" viewBox="0 0 16 16"><path d="M4 2h7l2 2v10H4zM6 6h5M6 9h5"/></svg><span id="main-notes-count">0/8</span></div>
       </div>
       <div class="hud-buttons">
@@ -94,29 +94,7 @@
   <!-- ===================== СКРИМЕР ===================== -->
   <div id="screamer-overlay">
     <div id="screamer-inner">
-      <svg id="screamer-svg" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <radialGradient id="eyeGlow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="#ffffff" /><stop offset="40%" stop-color="#ff2200" /><stop offset="100%" stop-color="#550000" stop-opacity="0" />
-          </radialGradient>
-          <radialGradient id="faceShadow" cx="50%" cy="45%" r="55%">
-            <stop offset="0%" stop-color="#2e1810" /><stop offset="70%" stop-color="#120605" /><stop offset="100%" stop-color="#000000" />
-          </radialGradient>
-        </defs>
-        <polygon points="70,130 105,15 155,105" fill="#1a0c08" stroke="#66140c" stroke-width="5"/>
-        <polygon points="330,130 295,15 245,105" fill="#1a0c08" stroke="#66140c" stroke-width="5"/>
-        <path d="M55,210 Q40,120 110,85 Q200,45 290,85 Q360,120 345,210 L365,330 L285,375 L200,390 L115,375 L35,330 Z" fill="url(#faceShadow)" stroke="#ff1e00" stroke-width="3"/>
-        <circle cx="140" cy="160" r="46" fill="url(#eyeGlow)"/><circle cx="260" cy="160" r="46" fill="url(#eyeGlow)"/>
-        <ellipse cx="140" cy="160" rx="22" ry="11" fill="#ffddcc" transform="rotate(-12 140 160)"/>
-        <ellipse cx="260" cy="160" rx="22" ry="11" fill="#ffddcc" transform="rotate(12 260 160)"/>
-        <circle cx="140" cy="160" r="6" fill="#000"/><circle cx="260" cy="160" r="6" fill="#000"/>
-        <path d="M95,250 Q200,210 305,250 Q290,345 200,360 Q110,345 95,250 Z" fill="#080000" stroke="#990c0c" stroke-width="5"/>
-        <polygon points="118,242 138,246 126,315" fill="#fff5e0"/><polygon points="282,242 262,246 274,315" fill="#fff5e0"/>
-        <polygon points="150,236 168,236 159,282" fill="#f5e6cc"/><polygon points="184,234 200,234 192,276" fill="#f5e6cc"/>
-        <polygon points="200,234 216,234 208,276" fill="#f5e6cc"/><polygon points="232,236 250,236 241,282" fill="#f5e6cc"/>
-        <polygon points="135,332 152,336 144,290" fill="#f0dfc0"/><polygon points="265,332 248,336 256,290" fill="#f0dfc0"/>
-        <polygon points="175,342 192,344 184,306" fill="#f0dfc0"/><polygon points="208,344 225,342 216,306" fill="#f0dfc0"/>
-      </svg>
+      <img src="./assets/img/king.png" id="king-vision" alt="">
       <div id="screamer-text"></div>
     </div>
   </div>
@@ -125,8 +103,8 @@
   <div id="screen-start" class="overlay hidden">
     <div class="start-inner">
       <div class="logo-sub">ПОДЗЕМЕЛЬЕ ВАЛЬДХЕЙМА</div>
-      <div class="logo">HBD<span>III</span></div>
-      <div class="chapter-title">Последний звон</div>
+      <div class="logo">HBD<span>IV</span></div>
+      <div class="chapter-title">Город под водой</div>
       <div id="start-buttons">
         <button id="btn-start" class="btn-primary" type="button">НАЧАТЬ</button>
         <button id="btn-new" class="btn-secondary hidden" type="button">НАЧАТЬ ЗАНОВО</button>
@@ -148,7 +126,7 @@
           <div><b>J</b> — журнал</div>
           <div><b>ESC</b> — пауза</div>
           <div><b>TAB</b> — карта</div>
-          <div><b>R</b> — Отзвук</div>
+          <div><b>G</b> — дар духа</div><div><b>R</b> — Отзвук</div>
         </div>
       </details>
       <div class="warning-line">В игре есть громкие звуки, вспышки и скример. Вспышки и скример отключаются в настройках.</div>
@@ -223,7 +201,7 @@
     <div class="modal-panel panel narrow">
       <div class="kicker">ТЬМА НЕ ОТПУСКАЕТ</div>
       <h2 class="death-title">ТЫ СНОВА ОТКРЫВАЕШЬ ГЛАЗА</h2>
-      <p class="muted">Последнее воспоминание вернуло тебя назад. Найденные записки остались в памяти.</p>
+      <p class="muted" id="last-memory"></p>
       <div id="death-stats" class="stats-lines"></div>
       <div class="stack">
         <button id="btn-respawn" class="btn-primary" type="button">ОЧНУТЬСЯ</button>
@@ -274,7 +252,9 @@
     <div class="modal-panel panel altar-panel">
       <h2 id="altar-title">АЛТАРЬ ДУШ</h2>
       <p class="muted" id="altar-info">Души: 0 · алтарь: 0/2 · за забег: 0/4</p>
-      <div id="altar-list" class="altar-list"></div>
+      <details class="patrons"><summary>ПОКРОВИТЕЛЬ  ·  выбрать дар [G]</summary>
+        <p>Один активный дар. Смена бесплатна. Победа даёт 25%, парирование 20%.</p><div id="spirits"></div>
+      </details><div id="altar-list"  class="altar-list"></div>
       <div class="altar-services-title">УСЛУГИ У АЛТАРЯ</div>
       <div id="altar-services" class="altar-list altar-services"></div>
       <button id="btn-altar-close" class="btn-primary" type="button">ОТОЙТИ</button>
@@ -286,7 +266,7 @@
     <div class="modal-panel panel narration-panel">
       <div id="narration-title" class="kicker"></div>
       <div id="narration-text"></div>
-      <button id="btn-narration-close" class="btn-primary" type="button">ДАЛЬШЕ</button>
+      <div id="decisions"></div><button id="btn-narration-close" class="btn-primary" type="button">ДАЛЬШЕ</button>
     </div>
   </div>
 

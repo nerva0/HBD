@@ -136,6 +136,40 @@ for sx in (-1, 1):
 b.ico("muzzleEmberL", (0.10, -2.02, 2.52), (0.03, 0.10, 0.035), ember, "head", 1, rot=(0, 0, 18))
 b.ico("muzzleEmberR", (-0.10, -2.02, 2.52), (0.03, 0.10, 0.035), ember, "head", 1, rot=(0, 0, -18))
 
+# Обруч последнего короля. Коронка и личина двигаются вместе с головой.
+gold = mat("OldGold", (.48,.23,.054), .34, metal=.73)
+bronze = mat("Verdigris", (.085,.12,.105), .52, metal=.52)
+def point(i,z):
+    a=math.pi*i/12
+    return (.30*math.sin(a),-1.6-.318*math.cos(a),z)
+for i in range(24):
+    for j,z in enumerate([2.735,2.77,2.811]):
+        b.seg(f"band{i}_{j}",point(i,z),point(i+1,z),.024,.024,bronze if j==1 else gold,"head")
+    if i%3==0:
+        tip=point(i,2.975 if i else 3.12)
+        b.spike(f"crown{i}",point(i,2.79),tip,.073,gold,"head",4)
+        b.ico(f"ruby{i}",tip,(.027,.027,.035),ember,"head")
+    else:
+        b.ico(f"rivet{i}",point(i,2.77),(.031,.031,.034),gold,"head")
+b.seg("chanfron",(0,-1.89,2.67),(0,-2.31,2.41),.15,.095,bronze,"head",10)
+b.seg("crest",(0,-1.966,2.805),(0,-2.368,2.496),.029,.012,gold,"head",6)
+for s in [-1,1]:
+    b.seg(f"brow{s}",(0,-1.96,2.735),(s*.31,-1.76,2.68),.048,.029,gold,"head")
+    b.seg(f"cheekplate{s}",(s*.27,-1.78,2.53),(s*.105,-2.27,2.43),.055,.019,gold,"head")
+    for j in range(7):
+        y=-1.96-j*.05
+        b.ico(f"stud{s}_{j}",(s*(.113-.006*j),y,2.698-j*.036),(.016,.017,.016),gold,"head")
+    for j in range(13):
+        for k in range(3):
+            y=-1.32+j*.07
+            z=2.49-.039*j-.12*k
+            x=s*(.21+.027*j+.041*k)
+            b.spike(f"ruff{s}_{j}_{k}",(x,y,z),(x*1.35,y+.16,z-.28-.08*math.sin(j)),.092,mane if (j+k)%3 else hide,"neck" if j<5 else "chest",5)
+    for i in range(9):
+        x=s*(.39+i*.046)
+        b.ico(f"pelt{s}_{i}",(x,-.55,1.97-i*.044),(.135,.34,.15),hide,"chest",2)
+        b.spike(f"tip{s}_{i}",(x,-.67,1.95-i*.044),(x*1.18,-.63,1.53-i*.044),.109,mane,"chest",6)
+
 # ---------- передние лапы (медвежьи) ----------
 for sx, side in ((1, "L"), (-1, "R")):
     up, lo, pw = f"F{side}_upper", f"F{side}_lower", f"F{side}_paw"

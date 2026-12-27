@@ -1,21 +1,28 @@
-import { CHAPTERS, WARDEN, ECHO } from '../data/bells.js?v=063';
+import { level } from '../world/quay.js?v=063';
+import { has, sworn, CITY_BALANCE } from '../data/city.js?v=063';
+import { RESCUE, CHAPTERS, WARDEN, ECHO } from '../data/bells.js?v=063';
 
 export function complete(run, id) {
   const spec = CHAPTERS[id];
   if (!spec) return true;
-  if (id === 7) return run.deadEnemies.includes(WARDEN.id);
+  if (id === 7) return has(run.flags, RESCUE.flag) || run.deadEnemies.includes(WARDEN.id);
   return spec.names.every((_, i) => run.flags.bells.includes(id + ':' + i));
 }
 
 export function objective(g) {
   const id = g.zoneId, f = g.run.flags, spec = CHAPTERS[id];
+  if(id===9 && !complete(g.run,9)){
+    const high=level(g.run)>g.player.y+.2;
+    return 'Маяки '+f.bells.filter(k=>k.startsWith('9:')).length+'/2 · '+(high?'Вода! Беги на возвышение':'Держись высоких площадок');
+  }
   if (id === 0) {
     if (!g.run.owned.includes('file')) return 'Подбери напильник в камере';
     if (!f.barriers.includes('b_cell')) return 'Перепили цепь у решётки';
   }
-  if (id === 7 && g.warden) return 'Смотритель · пробей щит молотом или Отзвуком';
+  if (id===8 && !complete(g.run,8)) return 'В башню · по желанию открой обе трубы для спасения Смотрителя';
+  if (id===7 && g.warden) return complete(g.run,8)?'Прерви круг Отзвуком [R] вблизи и ответь [E] или победи':'Сразись или вернись за сигналом в школу';
+  if (id===4 && sworn(f)) return 'При 25% здоровья Зверя дай Отзвук [R] у печати для Суда воды';
   if (id === 3 && !f.sealOpened) {
-    if (!g.hasAllMain()) return 'Собери основные записи · ' + g.mainCount() + '/8';
     if (!f.rewards.includes('repel_3')) return 'Заставь Химеру отступить';
     return 'Прикоснись к печати';
   }
@@ -50,7 +57,7 @@ export function activate(g, node) {
 export function castEcho(g) {
   if (!complete(g.run,5) || g.run.echoReady > g.run.time) return;
   const p = g.player;
-  g.run.echoReady = g.run.time + (complete(g.run,6) ? ECHO.upgraded : ECHO.cooldown);
+  g.run.echoReady = g.run.time + (complete(g.run,6) ? ECHO.upgraded : ECHO.cooldown) - (has(g.run.flags,'tongue')?CITY_BALANCE.speed:0);
   g.echoTime = ECHO.duration;
   g.world.bells.pulse.position.set(p.x,p.y+.13,p.z);
   g.audio.bell?.(2);
@@ -60,6 +67,11 @@ export function castEcho(g) {
     e.state = 'chase';
     e.hearNoise(p.x,p.z);
     if (e === g.warden) {
+      if(e.shock>0 && complete(g.run,8)){
+        e.answerUntil=g.run.time+RESCUE.window;
+        e.stagger=RESCUE.window;
+        g.ui.toast('Подойди и ответь Смотрителю [E]',3000);
+      }
       e.shock = 0;
       e.nextShock = WARDEN.interval;
       g.world.bells.warning.visible = false;

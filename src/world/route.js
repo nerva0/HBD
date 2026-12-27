@@ -29,7 +29,7 @@ export function routeTo(g,target) {
       prev[n]=i;
     }
   }
-  if(best<0 || dist>2.2**2)return null;
+  if(best<0 || dist>2.58**2)return null;
   const path=[];
   while(best!==start){
     path.push({x:(best%w+.5)*step,z:(Math.floor(best/w)+.5)*step});

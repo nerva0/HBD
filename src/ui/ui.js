@@ -222,7 +222,8 @@ export class UI {
     const btn = $('btn-reset-progress'); if (btn) { btn.classList.remove('armed'); btn.textContent = 'СБРОСИТЬ ВЕСЬ ПРОГРЕСС'; }
   }
 
-  showDeath(statsRows) {
+  showDeath(statsRows, memory) {
+    document.getElementById('last-memory').textContent=memory||'';
     this.hideAllOverlays();
     this._renderStats($('death-stats'), statsRows);
     $('screen-death').classList.remove('hidden');
@@ -230,18 +231,19 @@ export class UI {
   }
 
   // Сначала показываем последствия выбора (арт + строки), статистика — по кнопке «Дальше»/«Пропустить».
-  showVictory(endingId, statsRows) {
+  showVictory(endingId, statsRows, extra=[]) {
     this.hideAllOverlays();
     const ending = ENDINGS[endingId] || ENDINGS.destroy;
     const scr = $('screen-victory');
     if (scr) {
+      scr.classList.toggle('council',endingId==='council');
       scr.classList.remove('ending-destroy', 'ending-free', 'show-stats');
       scr.classList.add(endingId === 'free' ? 'ending-free' : 'ending-destroy');
     }
     $('victory-title').textContent = ending.title;
     const lines = $('victory-lines');
     lines.innerHTML = '';
-    for (const ln of ending.lines) lines.appendChild(el('p', '', ln));
+    for (const ln of [...ending.lines,...extra]) lines.appendChild(el('p', '', ln));
     this._renderStats($('victory-stats'), statsRows);
     this._victoryId = endingId; this._victoryRows = statsRows;
     this.lastVictory = { id: endingId, rows: statsRows };
@@ -325,7 +327,9 @@ export class UI {
     setText('medkit-count', `×${h.medkits}` + (h.wardCharges ? ` · оберег ×${h.wardCharges}` : ''));
     setText('fps-counter', `${h.fps} FPS`);
     setText('zone-name', h.zoneName || '');
-    setText('chapter', 'ГЛАВА 0' + h.chapter + ' / 0' + ROUTE.length);
+    setText('chapter', 'ГЛАВА ' + String(h.chapter).padStart(2,'0') + ' / ' + ROUTE.length);
+    setText('spirit',h.spirit||'');
+    setText('oath',h.oath?'Суд воды · '+h.oath:'');
     setText('objective', h.objective || '');
     setText('echo', h.echo == null ? '' : '[ R ]  ОТЗВУК   ' + (h.echo ? h.echo + ' с' : '◆'));
     const zn = $('zone-name'); if (zn) zn.className = h.zoneClass || '';
@@ -356,6 +360,11 @@ export class UI {
     p.classList.remove('hidden');
   }
 
+  clearZoneMessages(){
+    clearTimeout(this._toastTimer);clearTimeout(this._subTimer);
+    for(const id of ['toast','subtitle']){const node=$(id);if(node){node.classList.remove('show');node.textContent=''}}
+    this.setPrompt(null);
+  }
   toast(text, ms = 2400) {
     const t = $('toast'); if (!t) return;
     t.textContent = text;
@@ -470,10 +479,10 @@ export class UI {
     let hintText;
     if (tab === 'main') {
       const zones = [...new Set(missingMain.map((id) => this._noteZone(id)).filter(Boolean))];
-      hintText = 'Печать в тронный зал поддаётся, когда в текущем забеге собраны все основные записки и Зверь отступил в руинах.';
+      hintText = 'Для входа в тронный зал прогони Зверя в руинах. Для освобождения собери все основные записи.';
       if (missingMain.length && zones.length) hintText += ` Не хватает в забеге: ${zones.join(', ')}.`;
     } else if (tab === 'secret' || tab === 'memory') {
-      hintText = 'Для «Освобождения» в текущем забеге нужны все обрывки памяти и оба секретных материала.';
+      hintText = 'Для «Освобождения» в текущем забеге нужны 8 основных записей, все обрывки памяти и оба секретных материала.';
     } else hintText = 'Дополнительные записки раскрывают мир, но не открывают финал.';
     $('journal-hint').textContent = hintText;
 
@@ -519,6 +528,17 @@ export class UI {
   // ===================== АЛТАРЬ =====================
   showAltar(data) {
     this._altarData = data;
+    const choices=$('spirits');
+    if(choices){
+      choices.replaceChildren();
+      for(const [id,s] of Object.entries(data.spirits||{})){
+        const button=el('button','patron',s.name+' · '+s.skill);
+        button.appendChild(el('small','',s.desc));
+        button.setAttribute('aria-pressed',String(id===data.spirit));
+        button.onclick=()=>this.game.chooseSpirit(id);
+        choices.appendChild(button);
+      }
+    }
     $('altar-title').textContent = data.title || 'АЛТАРЬ ДУШ';
     $('altar-info').textContent = `Души: ${data.souls} · покупок на алтаре: ${data.stockUsed}/${ALTAR_STOCK} · всего за забег: ${data.total}/${ALTAR_MAX_PURCHASES}`;
     const list = $('altar-list'); list.innerHTML = '';
@@ -567,7 +587,22 @@ export class UI {
   hideAltar() { $('modal-altar').classList.add('hidden'); }
 
   // ===================== ВОСПОМИНАНИЕ =====================
+  showDecision(options,choose) {
+    const box=$('decisions');
+    $('btn-narration-close').classList.add('hidden');
+    for(const [i,[,label,detail]] of options.entries()){
+      const button=el('button','choice',(i+1)+'   /   '+label);
+      button.appendChild(el('small','',detail));
+      button.onclick=()=>choose(i);
+      box.appendChild(button);
+    }
+    const back=el('button','return-choice','Вернуться  [Esc]');
+    back.onclick=()=>choose(null);
+    box.appendChild(back);
+  }
   showNarration(title, text) {
+    $('decisions').replaceChildren();
+    $('btn-narration-close').classList.remove('hidden');
     $('narration-title').textContent = title || 'ОБРЫВОК ПАМЯТИ';
     $('narration-text').textContent = text || '';
     $('modal-narration').classList.remove('hidden');

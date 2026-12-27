@@ -9,15 +9,7 @@ function safeProfile() {
 }
 
 export function deploymentName() {
-  try {
-    const p = typeof location !== 'undefined' ? location.pathname : '';
-    if (p.includes('/v3/')) return 'v3';
-    if (p.includes('/v2/')) return 'v2';
-    if (p.includes('/preview/')) return 'preview';
-    return 'main';
-  } catch (e) {
-    return 'main';
-  }
+  return 'v4';
 }
 
 export const PROFILE = safeProfile();
@@ -141,7 +133,7 @@ export function freshRun(seed) {
     seed: String(seed), zone: 0, time: 0,
     hp: 100, maxHp: 100, stamina: 100, staminaMax: 100,
     exhausted: false, timeSinceDamage: 99,
-    souls: 0, weapon: null, owned: [], ammo: 0, medkits: 1, wardCharges: 0,
+    spirit:null, favor:100, souls: 0, weapon: null, owned: [], ammo: 0, medkits: 1, wardCharges: 0,
     upgrades: { hp: false, stamina: false, damage: false, medkit: false, hearing: false, total: 0 },
     altarsUsed: {}, deaths: 0,
     flags: {
@@ -169,7 +161,7 @@ export function migrateRun(raw) {
     ...raw,
     version: SAVE_VERSION,
     seed: String(raw.seed ?? base.seed),
-    zone: Math.max(0, Math.min(7, Math.floor(num(raw.zone, 0)))),
+    zone: Math.max(0, Math.min(9, Math.floor(num(raw.zone, 0)))),
     time: Math.max(0, num(raw.time, 0)),
     hp: num(raw.hp, base.hp), maxHp: Math.max(1, num(raw.maxHp, base.maxHp)),
     stamina: num(raw.stamina, base.stamina), staminaMax: Math.max(1, num(raw.staminaMax, base.staminaMax)),

@@ -150,7 +150,7 @@ export const ZONES = [
     altars: [{ id: 'altar_catacombs', name: 'Алтарь катакомб', room: 'icehall', fx: 0.5, fy: 0.85 }],
     statues: [], cache: null, props: [],
     barriers: [{ id: 'b_cracked', type: 'cracked', link: ['exit', 'alcove'] }],
-    exit: { room: 'exit', fx: 0.7, fy: 0.3, toZone: 7, label: 'Подняться в обсерваторию' },
+    exit: { room: 'exit', fx: 0.7, fy: 0.3, toZone: 8, label: 'Войти в школу под плотиной' },
     backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 6, label: 'Вернуться в литейный двор' },
     secretRooms: [
       { id: 'ice_vault', name: 'Мёрзлый архив', x: 45, y: 9, w: 6, h: 5, parent: 'armory', elev: 0.5, ceil: 3.4 },
@@ -217,7 +217,7 @@ export const ZONES = [
     props: [],
     barriers: [{ id: 'b_seal', type: 'seal', link: ['chambers', 'stairs'] }],
     exit: { room: 'stairs', fx: 0.5, fy: 0.5, toZone: 4, label: 'Войти в тронный зал' },
-    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 7, label: 'Вернуться в обсерваторию' },
+    backExit: { room: 'entry', fx: 0.5, fy: 0.15, toZone: 9, label: 'На крыши Вальдхейма' },
     secretRooms: [
       { id: 'ruins_apse', name: 'Разрушенная апсида', x: 1, y: 4, w: 6, h: 5, parent: 'spirits', elev: 0.1, ceil: 3.4 },
       { id: 'ruins_sacristy', name: 'Ризница', x: 50, y: 28, w: 6, h: 6, parent: 'barracks', elev: -0.5, ceil: 3.0 },

@@ -147,6 +147,7 @@ function makeFloorTexture(pal) {
 import { stoneSurface, finish } from './materials.js?v=063';
 import { bakeLight } from './baked.js?v=063';
 import { buildGallery } from './gothic.js?v=063';
+import { waterfront } from './quay.js?v=063';
 import { Solids } from './solids.js?v=063';
 import { buildBells } from './bells.js?v=063';
 export class WorldView {
@@ -319,7 +320,7 @@ export class WorldView {
       im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; im.receiveShadow = true;
       root.add(im);
     }
-    makeInst(planeGeo, ceilMat, ceilCells, (d, [x, y]) => {
+    if(palKey!=='quay')makeInst(planeGeo, ceilMat, ceilCells, (d, [x, y]) => {
       const i = y * w + x;
       d.position.set(x * CELL + CELL / 2, (zone.ceilY && zone.ceilY[i]) || WALL_H, y * CELL + CELL / 2);
       d.rotation.set(Math.PI / 2, 0, 0);
@@ -338,7 +339,7 @@ export class WorldView {
       if (!Number.isFinite(top)) { top = WALL_H; bot = 0; }
       walls.push([x, y, top, bot - 0.65]);
     }
-    makeInst(unitCube, wallMat, walls, (d, [x, y, top, base]) => {
+    if(palKey!=='quay')makeInst(unitCube, wallMat, walls, (d, [x, y, top, base]) => {
       const hgt = Math.max(0.6, top - base);
       d.rotation.set(0, 0, 0);
       d.position.set(x * CELL + CELL / 2, base + hgt / 2, y * CELL + CELL / 2);
@@ -478,9 +479,13 @@ export class WorldView {
         this.seal = { group: g, x: pr.x, y: pr.y || 0, z: pr.z, ud: g.userData };
       }
     }
+    this.sea=null;
+    if(palKey==='quay')this.galleryTime=waterfront(this,zone);
+    else {
     this._buildArchitecture(zone, palKey, pal);
     this._buildDecor(zone, palKey, pal);
     this.galleryTime=buildGallery(this,zone);
+    }
     this._buildGlows();
     this._buildAtmosphere(zone, palKey, pal);
     this.sightObjects=[...this.chests.values(),...this.pickups.values(),...this.statues.values(),...this.altars.values()];

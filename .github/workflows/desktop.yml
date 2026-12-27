@@ -1,0 +1,63 @@
+name: HBD IV desktop
+
+on:
+  push:
+    branches: [v4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/v4'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: darwin-arm64
+          - os: windows-2025
+            target: win32-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify archive
+        run: python desktop/build.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HBD-IV-${{ matrix.target }}
+          path: |
+            desktop/dist/*.zip
+            desktop/dist/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+      - name: Launch the packaged game
+        timeout-minutes: 3
+        shell: python
+        run: |
+          import subprocess, sys
+          from pathlib import Path
+          folder = Path("desktop/dist/HBD-IV-${{ matrix.target }}")
+          binary = "HBD IV.app/Contents/MacOS/HBD IV" if sys.platform == "darwin" else "HBD IV.exe"
+          subprocess.run([str(folder / binary), "--hbd-smoke"], timeout=100, check=True)
+  logic:
+    if: github.ref == 'refs/heads/v4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright@1.55.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/ci.mjs

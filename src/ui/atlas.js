@@ -1,3 +1,4 @@
+import { nextPact } from '../data/city.js?v=063';
 import { ROUTE } from '../data/bells.js?v=063';
 import { CELL } from '../data/config.js?v=063';
 import { ZONE_BY_ID } from '../data/zones.js?v=063';
@@ -30,7 +31,8 @@ function frame(ctx,w,h) {
 export function drawAtlas(g,message='') {
   const {zone:z,player:p,run:{flags:f}}=g;
   $('atlas-name').textContent=z.name;
-  $('atlas-task').textContent=objective(g);
+  const pact=nextPact(f);
+  $('atlas-task').textContent=objective(g)+(pact?' · Суд воды — '+pact.name:'');
   $('atlas-route').replaceChildren(...ROUTE.map(id=>{
     const row=document.createElement('li');
     row.textContent=ZONE_BY_ID[id].name;
@@ -83,8 +85,9 @@ export function drawAtlas(g,message='') {
   for(const b of c.barriers)if(!f.barriers.includes(b.id))label(b,'×','#ff624d',30);
   for(const pr of c.props)if(pr.type==='resonator'){
     const done=f.bells.includes(z.id+':'+pr.index);
+    if(pact?.zone===z.id&&pr.index===pact.index){label(pr,'✦','#ffd87e',32);label(pr,'Клятва','#fffccc',16,-21);continue}
     label(pr,done?'✓':'◆',done?'#65ffc4':'#ff99bd',26);
-    label(pr,pr.name,'#ffeecc',16,-21);
+    label(pr,pr.name.replace('Повернуть вентиль западной трубы','Запад').replace('Повернуть вентиль восточной трубы','Восток'),'#ffeecc',16,-21);
   }
   if(c.exit)label(c.exit,'ВЫХОД','#88e5ff',16,13);
   if(c.backExit)label(c.backExit,'НАЗАД','#ffd18a',16,16);

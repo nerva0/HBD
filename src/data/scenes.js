@@ -2,17 +2,17 @@
 export const SCENES = {
   awake: {
     kicker: 'ПРОБУЖДЕНИЕ',
-    title: 'ТЕМНИЦА',
+    title: 'ТЕМНИЦА', art: 'assets/img/tide.png',
     lineMs: 2300,
     lines: [
-      'Холодный камень. Цепи на запястьях. Ты не помнишь, как здесь оказался.',
-      'В голове — обрывки: корона, пламя, звериный крик в глубине залов.',
-      'Где-то внизу что-то тяжёлое поворачивается во сне. Оно знает, что ты проснулся.',
+      'Сегодня в Вальдхейме откроют шлюз. Вода хлынет в старую тюрьму.',
+      'По бумагам в ней уже двадцать лет никто не живёт.',
+      'Кто-то просовывает напильник под твою дверь.',
     ],
   },
   meet: {
     kicker: 'ПЕРВАЯ ВСТРЕЧА',
-    title: 'ХИМЕРА',
+    title: 'ХИМЕРА', art:'assets/img/king.png',
     lineMs: 2300,
     lines: [
       'Огромная тень отделяется от стены. Лошадиный череп, медвежий горб, собачья пасть.',
@@ -24,6 +24,6 @@ export const SCENES = {
 
 import { CHAPTERS } from './bells.js?v=063';
 for (const [id, chapter] of Object.entries(CHAPTERS)) {
-  SCENES['bells' + id] = { kicker: 'НИЖНИЙ ГОРОД  /  ' + ['I','II','III'][id - 5],
+  SCENES['bells' + id] = { kicker: 'НИЖНИЙ ГОРОД  /  ' + ['I','II','IV','III','V'][id - 5],
     title: chapter.title, lines: chapter.lines, lineMs: 2000 };
 }

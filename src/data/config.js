@@ -9,13 +9,13 @@ export const ZONE_LIGHTS = {
   throne: { lanternI: 15, lanternD: 19, torchI: 38, torchD: 34 },
 };
 
-export const APP_VERSION = '0.6.0-alpha.3';
+export const APP_VERSION = '0.7.0-alpha.1';
 export const ENEMY_CULL_RADIUS = 2.8; // запас на рывок, оружие и тень
 export const CELL = 3.0;          // размер клетки, м
 export const WALL_H = 3.6;        // высота стен, м
 export const EYE_H = 1.62;        // высота камеры
 export const PLAYER_RADIUS = 0.42;
-export const CHESTS_TOTAL = 26;   // сундуков на весь мир
+export const CHESTS_TOTAL = 30;   // сундуков на весь мир
 
 // Восприятие и поиск химеры (слух/зрение/поиск после потери следа).
 export const BOSS_SENSES = {
@@ -36,7 +36,7 @@ export const BOSS_SENSES = {
 export const ACHIEVEMENTS = {
   crypt_keeper: {
     id: 'crypt_keeper', title: 'Хранитель крипты',
-    desc: 'Открыть все 26 сундуков за один забег', souls: 50,
+    desc: 'Открыть все 30 сундуков за один забег', souls: 50,
   },
 };
 
@@ -203,14 +203,20 @@ export const SUBTITLES = {
 };
 
 export const ENDINGS = {
+  council:{id:'council',title:'СУД ВОДЫ',lines:[
+    'Ты стучишь по камню. Отвечают в школе. Потом в литейной. Затем дрожит весь свод.',
+    'Зверь раскрывает пасть. Впервые он говорит своим голосом. «А мне можно уйти?»',
+    'Ты отпускаешь его. Теперь каждый год на один день у печати встаёт новый хранитель. Первой записалась Лина.',
+    'Утром тебя судят на ступенях школы. Ты просишь писаря оставить в протоколе каждое слово.'
+  ]},
   destroy: {
     id: 'destroy',
     title: 'УНИЧТОЖЕНИЕ',
     lines: [
       'Ты добиваешь его. Печать рассыпается, как труха.',
       'Вместе со зверем угасает искра — та часть тебя, что так и не стала целой.',
-      'Ты поднимаешься наверх. Вальдхейм встречает тебя тишиной: ни духов, ни людей, ни надежды.',
-      'Ты помнишь всё. Кто ты, что сделал и кого за это заплатил.',
+      'Ты поднимаешься наверх. На площади люди грузят последние телеги. Без духов здесь больше не будет урожая.',
+      'Ты помнишь всё. Кто ты, что сделал и кто за это заплатил.',
       'Ты свободен. И это единственное, что у тебя осталось.',
     ],
   },
@@ -231,7 +237,7 @@ export const SEAL_LOCKED_LINES = [
   'Печать не поддаётся. Ты ещё не всё вспомнил.',
 ];
 
-export const MEMORY_LOCKED_LINE = 'Ты не помнишь нужных слов. Печать не слушает тебя.';
+export const MEMORY_LOCKED_LINE = 'Для освобождения нужны 8 записей, 3 воспоминания и 2 тайных документа.';
 
 export const SCREAMER_LINES = ['ОН УЖЕ ЗДЕСЬ', 'ОТЕЦ'];
 
@@ -284,12 +290,14 @@ export const PALETTES = {
 };
 
 for (const [key, base, fog, torch, sky, stone, floor] of [
+  ['quay','ruins',0x465f76,0xffad5e,0xaccfee,0x7197a0,0x597789],
+  ['school', 'ruins', 0x052128, 0xffc477, 0x8ac9ce, 0x77989a, 0x557268],
   ['tide', 'catacombs', 0x092331, 0x74eeff, 0x96dcff, 0x678fa3, 0x405e6a],
   ['forge', 'crypts', 0x2e0d07, 0xff5322, 0xffb779, 0x896250, 0x795141],
   ['astral', 'ruins', 0x1b1036, 0xc49aff, 0xb9a6ff, 0x807998, 0x605579],
 ]) {
   const source = PALETTES[base];
-  PALETTES[key] = { ...source, key, fog, fogDensity: .032, torch, lantern: sky,
+  PALETTES[key] = { ...source, key, fog, fogDensity: key==='quay'?.019:.032, torch, lantern: sky,
     pbr: { ...source.pbr, hemiSky: sky, ambientLight: sky, wallTint: stone, floorTint: floor,
       floorRough: key === 'tide' ? .23 : .69, dust: torch, dustOpacity: .74 } };
   ZONE_LIGHTS[key] = { lanternI: 16, lanternD: 19, torchI: 44, torchD: 25 };

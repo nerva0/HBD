@@ -29,7 +29,11 @@ import { FX } from './fx.js?v=063';
 import { RandomEvents } from './events.js?v=063';
 import { SCENES } from '../data/scenes.js?v=063';
 
-import { CHAPTERS, WARDEN, ROUTE } from '../data/bells.js?v=063';
+import { tide, level } from '../world/quay.js?v=063';
+import { gain, invoke } from './spirits.js?v=063';
+import { SPIRITS, FAVOR, CITY_BALANCE, has, nextPact, EXTRA_FOES, ABSENT, LAST_WORDS, aftermath } from '../data/city.js?v=063';
+import { offer, resolve, rescue, canRescue, sign, answer } from './city.js?v=063';
+import { RESCUE, CHAPTERS, WARDEN, ROUTE } from '../data/bells.js?v=063';
 import { activate, castEcho, complete, makeWarden, objective, updateBells } from './bells.js?v=063';
 
 const STEP = 1 / 60;
@@ -353,7 +357,7 @@ export class Game {
   // ===================== ЗОНЫ =====================
   applyLighting() {
     const mul = (this.tempMods && this.tempMods.lanternMul) || 1;
-    if (this.engine && this.engine.playerLight) this.engine.playerLight.intensity = this.baseLanternI * mul;
+    if (this.engine && this.engine.playerLight) this.engine.playerLight.intensity = this.baseLanternI * mul * (this.run && has(this.run.flags,"quiet") ? CITY_BALANCE.oil : 1);
   }
 
   applyBarriersNav() {
@@ -369,7 +373,13 @@ export class Game {
     if (!def) return;
     this.zoneId = zoneId; this.zoneDef = def; this.run.zone = zoneId;
     this.streams = makeZoneStreams(this.run.seed, zoneId);
-    this.zone = generateZone(def, this.streams);
+    const extra=EXTRA_FOES[zoneId];
+    this.decision=null;
+    this.ui.clearZoneMessages?.();
+    for(const t of this._subTimeouts)clearTimeout(t);
+    this._subTimeouts=[];
+    this.zone = generateZone(extra && has(this.run.flags,extra.if)
+      ? {...def,enemies:[...def.enemies,{...extra,id:'watch_'+zoneId}]} : def, this.streams);
     this.nav = new Nav(this.zone);
     this.applyBarriersNav();
 
@@ -382,6 +392,7 @@ export class Game {
 
     this.world.buildZone(this.zone, def.palette);
     this.nav.solids = this.world.solids;
+    if(this.world.sea)this.world.sea.position.y=level(this.run);
     this.marker = null;
     this.world.root.visible = true;
     this.fx.root.visible = true;
@@ -436,6 +447,9 @@ export class Game {
     // враги
     for (const sp of this.zone.content.enemies) {
       if (this.run.deadEnemies.includes(sp.id)) continue;
+      if(sp.id===WARDEN.id && has(this.run.flags,RESCUE.flag))continue;
+      const absent=ABSENT[zoneId];
+      if(absent && has(this.run.flags,absent[0]) && [sp.id,sp.type].includes(absent[1]))continue;
       const e = new Enemy(sp, sp.type);
       if (sp.id === WARDEN.id) this.warden = makeWarden(e);
       this.scene.add(e.model);
@@ -586,10 +600,10 @@ export class Game {
     this.player.attackCooldown = Math.max(this.player.attackCooldown, 0.2);
   }
 
-  damageMul() { return 1 + (this.run.upgrades.damage ? 0.2 : 0); }
+  damageMul() { return 1 + (this.run.upgrades.damage ? 0.2 : 0) + (has(this.run.flags,"heat")?CITY_BALANCE.edge:0); }
   medkitCap() { return 2 + (this.run.upgrades.medkit ? 1 : 0); }
   hasAllMain() { return MAIN_NOTE_IDS.every((id) => this.run.flags.notes.includes(id)); }
-  knowsRelease() { return MEMORY_IDS.every((id) => this.run.flags.memory.includes(id)) && SECRET_NOTE_IDS.every((id) => this.run.flags.secret.includes(id)); }
+  knowsRelease() { return this.hasAllMain() && MEMORY_IDS.every((id) => this.run.flags.memory.includes(id)) && SECRET_NOTE_IDS.every((id) => this.run.flags.secret.includes(id)); }
   mainCount() { return MAIN_NOTE_IDS.filter((id) => this.run.flags.notes.includes(id)).length; }
 
   // ===================== ВВОД =====================
@@ -614,7 +628,8 @@ export class Game {
       if (code === 'KeyE') { this.tryInteract(); return; }
       if (code === 'KeyM') { this.toggleMusic(); return; }
       if (code === 'KeyC') { this.parry(); return; }
-      if (code === 'KeyR') { castEcho(this); return; }
+      if (code === 'KeyR') { if(!answer(this))castEcho(this); return; }
+      if (code === 'KeyG') { invoke(this); return; }
       if (code === 'KeyF') { this.useMedkit(); return; }
       if (code === 'KeyQ') { this.throwStone(); return; }
       if (code === 'Space') { this.performDodge(); return; }
@@ -624,6 +639,11 @@ export class Game {
     } else if (this.state === 'altar') {
       if (code === 'Escape') this.closeAltar();
     } else if (this.state === 'narration') {
+      if(this.decision){
+        if(code==='Digit1'||code==='Digit2')resolve(this,Number(code.at(-1))-1);
+        if(code==='Escape')resolve(this,null);
+        return;
+      }
       if (code === 'Escape' || code === 'Enter' || code === 'Space') this.closeNarration();
     } else if (this.state === 'paused') {
       if (code === 'Escape') {
@@ -694,7 +714,13 @@ export class Game {
         }
       }
     }
+    if(canRescue(this))return {type:'rescue',label:'[ E ] Отстучать отбой',d:0};
+    const oath=nextPact(run.flags);
     for (const pr of zone.content.props) {
+      if(oath && oath.zone===this.zoneId && pr.index===oath.index && (this.zoneId!==8 || complete(run,8))){
+        add('oath',pr,Math.hypot(pr.x-p.x,pr.z-p.z),'[ E ] Принять клятву · '+oath.name,2.8);
+        continue;
+      }
       if (pr.type !== 'resonator' || run.flags.bells.includes(this.zoneId + ':' + pr.index)) continue;
       add('resonator', pr, Math.hypot(pr.x-p.x, pr.z-p.z), '[ E ] ' + pr.name, 2.8);
     }
@@ -899,15 +925,19 @@ export class Game {
         this.openNarration(MEMORY.mem_crown.title, `${MEMORY.mem_crown.text}\n\nВ тайнике также лежал свиток «${NOTES.s2.title}» — он добавлен в журнал.`);
         break;
       }
+      case 'rescue': rescue(this); break;
+      case 'oath': sign(this,cur.obj); break;
       case 'resonator':
         activate(this, cur.obj);
         break;
       case 'exit': {
         const ex = cur.obj;
-        if (ex.dir === 'forward' && !complete(run,this.zoneId)) {
+        if(ex.dir==='forward' && this.zoneId===3 && !run.flags.sealOpened){this.ui.toast(objective(this));break}
+        if (ex.dir === 'forward' && this.zoneId!==8 && !complete(run,this.zoneId)) {
           this.ui.toast(objective(this), 2600);
           break;
         }
+        if(ex.dir==='forward' && offer(this,ex))break;
         this.goToZone(ex.toZone, { from: ex.dir === 'back' ? 'back' : 'forward' });
         break;
       }
@@ -919,13 +949,9 @@ export class Game {
           this.audio.seal(0);
           this.ui.toast('Печать поддаётся. Ты помнишь, кто ты.', 2800);
           this.saveCheckpoint();
-        } else if (gate === 'beast') {
-          this.audio.empty();
-          this.ui.toast('Печать не поддаётся: Зверь ещё не отступил.', 2800);
         } else {
-          const have = this.mainCount();
           this.audio.empty();
-          this.ui.toast(`Печать не поддаётся: не хватает памяти (${have}/${MAIN_NOTE_IDS.length}).`, 2600);
+          this.ui.toast('Печать не поддаётся. Зверь ещё не отступил.', 2800);
         }
         break;
       }
@@ -1005,11 +1031,18 @@ export class Game {
     this.audio.altar();
     this.refreshAltarUI();
   }
+  chooseSpirit(id){
+    if(this.state!=='altar' || !Object.hasOwn(SPIRITS,id))return;
+    this.run.spirit=id;
+    this.saveCheckpoint();
+    this.refreshAltarUI();
+  }
   refreshAltarUI() {
     const run = this.run;
     const stockUsed = run.altarsUsed[this.altarId] || 0;
     const a = this.zone.content.altars.find((x) => x.id === this.altarId);
     this.ui.showAltar({
+      spirit:run.spirit, spirits:SPIRITS,
       title: a ? a.name.toUpperCase() : 'АЛТАРЬ ДУШ',
       souls: run.souls, stockUsed, total: run.upgrades.total, wardCharges: run.wardCharges || 0,
       fullHp: run.hp >= run.maxHp && run.stamina >= run.staminaMax && !run.exhausted,
@@ -1081,7 +1114,7 @@ export class Game {
     this.ui.showNarration(title, text);
   }
   closeNarration() {
-    if (this.state !== 'narration') return;
+    if (this.state !== 'narration' || this.decision) return;
     this.ui.hideNarration();
     this.state = 'playing'; document.body.dataset.state = 'playing';
     this.ui.setHudVisible(true);
@@ -1412,6 +1445,7 @@ export class Game {
         && this.nav.lineOfSight(p.x,p.z,sourcePos.x,sourcePos.z)) {
       p.guardLeft=0;
       p.counterLeft=PARRY.counter;
+      gain(run,FAVOR.parry);
       p.invulnTimer=PARRY.grace;
       sourcePos.stagger=Math.max(sourcePos.stagger,PARRY.stagger);
       sourcePos.recoil=.26;
@@ -1451,6 +1485,7 @@ export class Game {
     if (idx >= 0) this.enemies.splice(idx, 1);
     if (!this.run.deadEnemies.includes(enemy.id)) this.run.deadEnemies.push(enemy.id);
     this.run.souls += enemy.cfg.souls;
+    gain(this.run,FAVOR.kill);
     this.fx.burst(new THREE.Vector3(enemy.x, enemy.groundY + 0.9, enemy.z), 0xa47bff, 9, 3.2, 0.55);
     if (enemy === this.warden) {
       this.warden = null;
@@ -1643,7 +1678,7 @@ export class Game {
     this.audio.setMode('calm');
     for (const t of this._subTimeouts) clearTimeout(t);
     this._forceRender = true;
-    this.ui.showDeath(this.captureStats(true));
+    this.ui.showDeath(this.captureStats(true),LAST_WORDS[(this.deaths-1)%LAST_WORDS.length]);
   }
 
   respawn() {
@@ -1689,7 +1724,7 @@ export class Game {
     rows.push(['Лучшее время', `${Math.floor(rec.bestTime / 60)}:${String(Math.floor(rec.bestTime % 60)).padStart(2, '0')}`]);
     rows.push(['Лучшие души', String(rec.bestSouls)]);
     this._forceRender = true;
-    this.ui.showVictory(endingId, rows);
+    this.ui.showVictory(endingId, rows, aftermath(run.flags));
   }
 
   // ===================== СИМУЛЯЦИЯ =====================
@@ -1747,7 +1782,7 @@ export class Game {
       movingNow = true;
     } else if (moving) {
       const l = Math.hypot(mx, mz) || 1;
-      const speed = running ? PLAYER.speedSprint : sneak ? PLAYER.speedSneak : PLAYER.speedWalk;
+      const speed = running ? PLAYER.speedSprint*(run.gallopUntil>run.time?SPIRITS.horse.speed:1) : sneak ? PLAYER.speedSneak : PLAYER.speedWalk;
       stepX = (mx / l) * speed * dt;
       stepZ = (mz / l) * speed * dt;
       movingNow = true;
@@ -1782,7 +1817,7 @@ export class Game {
     }
 
     // выносливость
-    if (running && movingNow) {
+    if (running && movingNow && !(run.gallopUntil>run.time)) {
       run.stamina = Math.max(0, run.stamina - PLAYER.sprintDrain * dt);
       p.staminaDelay = 0.6;
       if (run.stamina <= 0) run.exhausted = true;
@@ -1813,6 +1848,7 @@ export class Game {
       this.boss.update(dt, this._bossCtx());
     }
     if (this.state === 'playing') updateBells(this,dt);
+    if(this.state==='playing' && this.zoneId===9 && !complete(run,9))tide(this,dt);
     if (this.state === 'playing') this.updateProjectiles(dt);
   }
 
@@ -2045,7 +2081,8 @@ export class Game {
       bossSub = this.warden.shock > 0 ? 'УДАР · ВЫЙДИ ИЗ КРУГА' : bossFrac < .5 ? 'ЯРОСТЬ' : 'СТРАЖ ВОРОТ';
     }
     this.ui.updateHud({
-      objective: objective(this), chapter: ROUTE.indexOf(this.zoneId)+1,
+      spirit: SPIRITS[run.spirit] ? '[ G ]  '+SPIRITS[run.spirit].skill+'  ·  '+run.favor+'%' : '',
+      objective: objective(this), oath:nextPact(run.flags)?.name, chapter: ROUTE.indexOf(this.zoneId)+1,
       echo: complete(run,5) ? Math.max(0,Math.ceil((run.echoReady || 0)-run.time)) : null,
       hp: run.hp, maxHp: run.maxHp, stamina: run.stamina, staminaMax: run.staminaMax,
       exhausted: run.exhausted, regenerating: this.regenerating,

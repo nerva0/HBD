@@ -108,7 +108,8 @@ export function buildBells(world, zone) {
     metal.side=T.DoubleSide;
     const trim = new T.MeshBasicMaterial({color:0xffcb78});
     const glow = new T.MeshBasicMaterial({color:spec.color});
-    surface(pivot,hall,zone.id,spec.color,clock);
+    if(zone.id!==9){
+    surface(pivot,hall,zone.id===8?5:zone.id,spec.color,clock);
     compass(world,pivot,zone.id);
     const light = new T.PointLight(spec.color,68,22,1.5);
     light.position.y=3.6;
@@ -125,6 +126,8 @@ export function buildBells(world, zone) {
       const links=[];
       for(let i=0;i<9;i++) links.push({x:pivot.position.x,y:9.75+i*.32,z:pivot.position.z,sy:1.55,ry:(i%2)*Math.PI/2});
       world._inst(new T.TorusGeometry(.165,.049,6,16),metal,links,false);
+    } else if(zone.id===8){
+      school(world,pivot.position,metal,glow,clock);
     } else if(zone.id===6) {
       foundry(world,pivot.position,clock);
     } else {
@@ -167,12 +170,18 @@ export function buildBells(world, zone) {
       beams.push({x:pivot.position.x+side*hall.w*.95,y:hall.ceil*.5,z:pivot.position.z+i*9,rz:-side*.32,sy:hall.ceil*1.08,sx:5});
     }
     world._inst(new T.PlaneGeometry(1,1),shaft,beams,false);
+    }
     for(const pr of zone.content.props) {
       const node=new T.Group();
       node.position.set(pr.x,pr.y,pr.z);
       root.add(node);
       const lamp=new T.MeshBasicMaterial({color:spec.color});
-      if(zone.id===5) {
+      if(zone.id===9){
+        mesh(node,new T.CylinderGeometry(.42,.85,3,8),metal,0,1.5,0);
+        mesh(node,new T.CylinderGeometry(.72,.72,1.45,8),lamp,0,3.7,0);
+        mesh(node,new T.ConeGeometry(1,1,8),metal,0,4.92,0);
+        for(let i=0;i<8;i++)mesh(node,new T.CylinderGeometry(.05,.05,1.55,5),metal,.73*Math.sin(i*Math.PI/4),3.7,.73*Math.cos(i*Math.PI/4));
+      }else if(zone.id===8) { valve(node,metal,lamp); } else if(zone.id===5) {
         node.position.y+=1.25;
         bell(node,metal,lamp);
       } else {
@@ -281,4 +290,69 @@ function compass(world,pivot,id){
   world._texDispose.push(map);
   const material=new T.MeshBasicMaterial({map,transparent:true,opacity:.59,depthWrite:false});
   mesh(pivot,new T.PlaneGeometry(17,17),material,0,.031,0).rotation.x=-Math.PI/2;
+}
+
+function valve(root,metal,lamp){
+  mesh(root,new T.CylinderGeometry(.36,.51,1.3,12),metal,0,.65,0);
+  mesh(root,new T.TorusGeometry(.8,.095,9,36),lamp,0,1.42,0);
+  for(let i=0;i<4;i++)mesh(root,new T.CylinderGeometry(.045,.045,1.6,6),metal,0,1.42,0).rotation.z=i*Math.PI/4;
+  mesh(root,new T.CylinderGeometry(.18,.18,.32,10),metal,0,1.42,0).rotation.x=Math.PI/2;
+}
+
+// Урок навигации. Ряды парт, лодка на стапеле и подвесная модель созвездий.
+function school(world,c,brass,glow,clock){
+  const wood=[], iron=[], pages=[], wax=[], lights=[], lines=[];
+  function box(list,x,y,z,sx,sy,sz,ry=0,rz=0){
+    list.push({x:c.x+x,y,z:c.z+z,sx,sy,sz,ry,rz});
+  }
+  for(const side of [-1,1])for(let row=0;row<5;row++){
+    const z=4*row-6;
+    for(const n of [4,10]){
+      const x=side*n;
+      box(wood,x,.94,z,3.2,.14,1.2);
+      box(wood,x,.51,z+1,2.9,.13,.43);
+      for(const d of [-1,1]){
+        box(iron,x+d*1.3,.44,z,.12,.9,1);
+        box(wood,x+d*1.3,.24,z+1,.15,.48,.4);
+        box(pages,x+d*.75,1.021,z,.49,.024,.33,Math.sin(row+n+d)*.35);
+      }
+      world.solids.add(c.x+x,c.z+z+.3,3.2,1.85);
+      box(wax,x,1.16,z,.1,.32,.1);
+      box(lights,x,1.38,z,.055,.14,.055);
+    }
+  }
+  // Наборный корпус с выгнутыми бортами и шпангоутами.
+  const bx=-5,bz=-13;
+  for(let i=-8;i<=8;i++){
+    const t=i/9, x=bx+i*.46, w=1.35*(1-t*t), y=.48+t*t*.57;
+    box(wood,x,y,bz,.48,.16,w*2);
+    for(const d of [-1,1]){
+      for(let j=0;j<4;j++)box(wood,x,y+j*.19,bz+d*(w+j*.09),.55,.18,.09,d*t*.58);
+      box(iron,x,y+.82,bz+d*(w+.29),.59,.07,.1,d*t*.58);
+    }
+    if(i%4===0)box(wood,x,y+.46,bz,.39,.12,2*w+.42);
+    if(i%5===0)box(wood,x,y/2,bz,.27,y,2.3);
+  }
+  world.solids.add(c.x+bx,c.z+bz,8.2,3.3);
+  for(let i=0;i<31;i++){
+    const a=i*2.39996,r=2+Math.sqrt(i)*1.25;
+    const x=r*Math.cos(a),z=r*Math.sin(a)-2,y=5.1+Math.sin(i*1.76)*1.7;
+    box(lines,x,y+(11-y)/2,z,.019,11-y,.019);
+    box(lights,x,y,z,.19,.4,.19,a);
+    box(iron,x,y-.25,z,.35,.08,.35,a);
+    box(iron,x,y+.25,z,.35,.08,.35,a);
+  }
+  const cube=new T.BoxGeometry();
+  world._inst(cube,finish('wood',0x93532c,.08,.7),wood,false);
+  world._inst(cube,brass,iron.concat(lines),false);
+  world._inst(cube,new T.MeshStandardMaterial({color:0xf5dfad}),pages.concat(wax),false);
+  world._inst(new T.OctahedronGeometry(.84),new T.MeshBasicMaterial({color:0xffe6a1}),lights,false);
+  // Мягкое свечение фонарей, без добавления точечных источников света.
+  const haze=new T.ShaderMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms:{clock},
+    vertexShader:`varying vec2 v;uniform float clock; varying float flicker;
+      void main(){v=uv-.5;vec4 p=modelViewMatrix*instanceMatrix*vec4(0.,0.,0.,1.);
+      flicker=.88+.12*sin(clock*3.+instanceMatrix[3].x);p.xy+=position.xy*2.;gl_Position=projectionMatrix*p;}`,
+    fragmentShader:`varying vec2 v;varying float flicker;
+      void main(){gl_FragColor=vec4(1.,.51,.13,.54*flicker*pow(max(0.,1.-2.*length(v)),3.));}`});
+  world._inst(new T.PlaneGeometry(),haze,lights,false);
 }

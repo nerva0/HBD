@@ -1,6 +1,6 @@
 // Чистые правила игры (без DOM и Three.js): восприятие химеры, печать в руинах,
 // обнажение финальной печати, достижения, выбор точек появления/следа/обыска.
-import { MAIN_NOTE_IDS } from '../data/notes.js?v=063';
+
 import { BOSS_SENSES, CHESTS_TOTAL, ACHIEVEMENTS, CELL, BOSS_ALTAR_AVOID_RADIUS } from '../data/config.js?v=063';
 
 export const BEAST_STAGE = 3;
@@ -18,11 +18,8 @@ export function markRepelled(run, stage) {
   return true;
 }
 
-// Состояние печати в руинах: 'open' — можно открыть проход в тронный зал;
-// 'notes' — не хватает основных записок; 'beast' — записки собраны, но Зверь (стадия III) ещё не отступал.
+// Знания нужны для ритуала, для прохода достаточно победы в руинах.
 export function sealGateState(run) {
-  const notes = (run && run.flags && run.flags.notes) || [];
-  if (!MAIN_NOTE_IDS.every((id) => notes.includes(id))) return 'notes';
   if (!hasRepelled(run, BEAST_STAGE)) return 'beast';
   return 'open';
 }

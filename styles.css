@@ -238,7 +238,7 @@ select { background: #1b1410; color: #e6d3b3; border: 1px solid #6d5636; padding
 
 /* ===================== 0.4.0: ключевые иллюстрации и готическое оформление ===================== */
 #screen-start {
-  background: #050404 url('./assets/img/bells.jpg') center 34% / cover no-repeat;
+  background: #050404 url('./assets/img/tide.png') center 34% / cover no-repeat;
 }
 #screen-start::before {
   content: ''; position: absolute; inset: 0; pointer-events: none;
@@ -415,3 +415,30 @@ body[data-state="playing"] #combat {display:block}
 #contact[data-kind="block"] {color:#9bc0dc;transform:rotate(0deg);border-radius:50%;border:2px solid currentColor}
 #contact[data-kind="parry"] {color:#ffcf77;border:2px solid currentColor;width:54px;height:54px;margin:-27px}
 #guard-state {position:absolute;top:48px;transform:translateX(-50%);white-space:nowrap;letter-spacing:.13em;color:#ffdd91;font:bold 14px Georgia,serif;text-shadow:0 2px 5px #000,0 1px 4px #000}
+
+/* Город под водой */
+#oath { color:#91dfcf; font:14px/1.6 Georgia }
+#screen-victory.council {background:linear-gradient(90deg,#030d12f7,#05161cd1,transparent),url('./assets/img/tide.png') center / cover}
+#victory-lines {max-height:51vh;overflow:auto;padding-right:10px}
+#victory-lines p:nth-last-child(4) {border-top:1px solid #e8bc7259;padding-top:1em}
+.narration-panel {width:min(92vw,680px);max-width:680px;max-height:90vh;overflow:auto;text-align:left;background:linear-gradient(145deg,#102127fa,#050b10fc);border:1px solid #90704a;padding:clamp(20px,4vw,48px)}
+#narration-title {color:#fec781;letter-spacing:.16em;font:small-caps 22px Georgia}
+#narration-text {color:#e1e2d9;font:17px/1.5 Georgia}
+.choice,.return-choice {display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid #ad8c5655;color:#ffdd9c;font:18px Georgia;padding:14px;cursor:pointer}
+.choice small {display:block;margin:6px 0 0 36px;color:#a6c5cc;font:14px/1.35 Georgia}
+.return-choice {font-size:14px;color:#afbab9}
+.choice:is(:hover,:focus-visible),.return-choice:hover {background:linear-gradient(90deg,#5ad9ce26,transparent)}
+#screen-start::after {content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 75% 84%,#ffa24722,transparent 24%);animation:tide 6s ease-in-out infinite alternate}
+@keyframes tide {from {opacity:.18} to {opacity:1}}
+@media(prefers-reduced-motion:reduce){#screen-start::after{animation:none}}
+#spirit {color:#ffd994;font:14px/1.6 Georgia}
+.altar-panel {max-height:92vh;overflow:auto;max-width:740px}
+.patrons {margin-top:12px;color:#99dad9;font:14px Georgia}
+.patrons summary{cursor:pointer;padding:9px;border-block:1px solid #78afbb55}
+#spirits{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.patron {background:#0b171c;color:#f8da9b;border:1px solid #5b5848;font:15px Georgia;text-align:left;padding:10px;cursor:pointer}
+.patron small {display:block;color:#a8c4ce;line-height:1.5;margin-top:4px}
+.patron:hover,.patron[aria-pressed=true]{background:#193239;border-color:#ffc077}
+#king-vision {width:100vw;height:100vh;object-fit:cover;display:block}
+#screamer-text {bottom:13%;color:#ffd69a;text-shadow:0 2px 12px black}
+body:is([data-state="victory"],[data-state="dead"]) #screamer-overlay {display:none}
