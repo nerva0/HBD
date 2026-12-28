@@ -1,0 +1,272 @@
+extends RefCounted
+var g
+var passed=0
+var failed=0
+func expect(value,label):
+	if value:passed+=1
+	else:
+		print("FAIL ",label)
+		failed+=1
+
+func item(key):
+	for o in g.objects:
+		if o.key==key:return o
+
+func interact(key):
+	g.player.position=g.loc(item(key))
+	g.use()
+	if g.mode=="text":g.resume()
+
+func run(game):
+	g=game
+	var tree=g.get_tree()
+	g.new_game()
+	g.resume()
+	await tree.physics_frame
+	interact("p_file")
+	var gate=item("b_cell")
+	g.hud.map()
+	var click=InputEventMouseButton.new()
+	click.position=Vector2(5,6)+Vector2(gate.x,gate.z)*g.hud.map_scale()/3
+	click.pressed=true
+	click.button_index=MOUSE_BUTTON_LEFT
+	g.hud.mark(click)
+	expect(not g.trail.is_empty(),"route to locked gate")
+	g.trail=PackedVector3Array([g.player.position+Vector3.RIGHT*5])
+	click.button_index=MOUSE_BUTTON_WHEEL_UP
+	g.hud.mark(click)
+	expect(not g.trail.is_empty(),"wheel preserves route")
+	g.resume()
+	g.holding=true
+	g.player.position=g.loc(gate)-Vector3.RIGHT
+	for i in 30:await tree.physics_frame
+	g.holding=false
+	await tree.physics_frame
+	await tree.physics_frame
+	expect(not g.has("b_cell") and g.chain==0,"interrupted sawing")
+	g.unlock(gate)
+	g.cam.rotation.x=.44
+	g.checkpoint()
+	g.restore()
+	expect(is_equal_approx(g.cam.rotation.x,.44),"vertical camera after reload")
+	await tree.physics_frame
+	g.hurt(1000,null,false)
+	expect(g.mode=="dead","death")
+	g.menu()
+	g.restore()
+	expect(g.r.deaths==1 and g.r.hp>0,"death count after menu")
+	g.r.souls=200
+	g.altar()
+	g.buy("hp",60)
+	g.buy("hp",60)
+	expect(g.r.maxhp==125 and g.r.souls==140,"no repeat upgrade charge")
+	g.resume()
+	g.r.favor=100
+	g.r.spirit="life"
+	g.gift()
+	expect(g.r.favor==100,"full health preserves gift")
+	g.r.ward=2
+	g.r.spirit="hound"
+	g.r.favor=100
+	g.gift()
+	expect(g.r.favor==100,"full ward preserves gift")
+	g.r.ward=0
+	g.r.spirit="bear"
+	g.r.favor=100
+	g.gift()
+	expect(g.r.favor==100,"empty area preserves gift")
+	g.r.hp=60
+	g.r.spirit="life"
+	g.r.favor=100
+	g.gift()
+	expect(g.r.hp==110 and g.r.favor==0,"life heal")
+	var foe=g.foes[0]
+	g.guard=.3
+	g.hurt(20,foe,true)
+	expect(g.r.hp==110 and g.riposte>0 and foe.stun>0,"parry")
+	g.guard=0
+	g.dodge=.2
+	g.hurt(30,foe,false)
+	expect(g.r.hp==110,"dodge")
+	g.enter(6)
+	g.resume()
+	await tree.physics_frame
+	interact("6:0")
+	interact("6:1")
+	expect(not g.has("6:0") and not g.done(6),"forge reset")
+	for k in ["6:0","6:2","6:1"]:interact(k)
+	expect(g.done(6),"forge retry")
+	g.enter(3)
+	g.resume()
+	await tree.physics_frame
+	interact("statue_kon")
+	interact("statue_loshad")
+	g.restore()
+	expect(g.r.statues==2,"statues saved")
+	g.enter(2)
+	g.resume()
+	await tree.physics_frame
+	interact("p_gun")
+	g.r.ammo=0
+	g.attack()
+	expect(g.pending==0,"empty gun")
+	g.r.owned.append(1)
+	g.equip(1)
+	var wall=item("b_cracked")
+	g.player.position=g.loc(wall)-Vector3.RIGHT
+	g.player.look_at(g.player.position-Vector3.RIGHT)
+	g.nearby()
+	g.strike()
+	expect(not g.has("b_cracked"),"hammer cannot break wall behind player")
+	g.player.look_at(g.loc(wall))
+	g.strike()
+	expect(g.has("b_cracked"),"hammer breaks facing wall")
+	g.enter(7)
+	g.resume()
+	await tree.physics_frame
+	g.flag("5:0")
+	g.flag("5:1")
+	g.flag("8:0")
+	g.flag("8:1")
+	for e in g.foes.duplicate():
+		if e.kind!="warden":continue
+		g.player.position=e.position+Vector3.BACK*2
+		e.shock=1
+		g.resonate()
+		expect(g.answer_time>0,"warden window")
+		e.hit(5000,true)
+		expect(not g.has("warden_released") and g.answer_time==0,"warden death cancels rescue")
+	g.enter(9)
+	expect(g.mode=="text","rooftop intro")
+	g.resume()
+	g.chapter_time=15
+	for c in g.zone.floorCells:
+		if g.zone.floorY[int(c.y*g.zone.w+c.x)]<1:
+			g.player.position=Vector3(c.x*3+1.5,0,c.y*3+1.5)
+			break
+	var hp=g.r.hp
+	for i in 3:await tree.physics_frame
+	expect(g.r.hp==hp-8,"tide damage once")
+	g.pause()
+	var before=g.chapter_time
+	for i in 5:await tree.physics_frame
+	expect(g.chapter_time==before,"pause freezes tide")
+	g.resume()
+	g.new_game()
+	g.resume()
+	g.checkpoint()
+	var file=FileAccess.open(g.SAVE,FileAccess.WRITE)
+	file.store_string('{"place":[999,0,0,0]}')
+	file.close()
+	g.restore()
+	expect(g.mode=="text" and g.id==0,"reject incomplete save")
+	await extras()
+	await survey()
+	for suffix in ["",".tmp",".bak"]:
+		if FileAccess.file_exists(g.SAVE+suffix):DirAccess.remove_absolute(g.SAVE+suffix)
+	print("REGRESSION passed=",passed," failed=",failed)
+	g.sound.silence()
+	OS.delay_msec(180)
+	tree.quit(int(failed>0))
+
+func survey():
+	var tree=g.get_tree()
+	g.new_game()
+	g.resume()
+	var points=0
+	var edges=0
+	var collisions=[]
+	for n in g.data.route:
+		g.enter(int(n))
+		g.resume()
+		for o in g.objects:
+			if o.what=="barrier":g.unlock(o)
+		await tree.physics_frame
+		await tree.physics_frame
+		for o in g.objects:
+			if not o.node.visible or o.what=="throne":continue
+			points+=1
+			expect(not g.path_to(g.player.position,g.loc(o)).is_empty(),"path %d %s %s"%[n,o.what,o.key])
+		var q=PhysicsShapeQueryParameters3D.new()
+		q.shape=g.player.get_child(0).shape
+		q.collision_mask=1
+		var space=g.player.get_world_3d().direct_space_state
+		for c in g.zone.floorCells:
+			var p=Vector3(c.x*3+1.5,.92,c.y*3+1.5)
+			q.transform=Transform3D(Basis.IDENTITY,p)
+			q.motion=Vector3.ZERO
+			if not space.intersect_shape(q,1).is_empty():collisions.append([n,p,"center"])
+			for step in [Vector3.RIGHT,Vector3.BACK]:
+				if g.grid.is_point_solid(g.cell(p+step*3)):continue
+				edges+=1
+				q.motion=step*3
+				if space.cast_motion(q)[0]<.999:collisions.append([n,p,step])
+	print("SURVEY objects=",points," edges=",edges," blocked=",collisions.size()," ",collisions.slice(0,5))
+	expect(collisions.is_empty(),"walkable map vs static geometry")
+
+func extras():
+	var tree=g.get_tree()
+	g.new_game()
+	g.resume()
+	var size=g.hud.play.size
+	g.hud.layout_hud()
+	expect(abs(g.hud.status.position.x+450-size.x+44)<1,"HUD right margin")
+	expect(abs(g.hud.prompt.position.x+495-size.x*.5)<1,"centered prompt")
+	var old=g.r.duplicate(true)
+	old.erase("pitch")
+	expect(g.Storage.valid(old,g.data),"legacy format")
+	for key in ["hp","weapon","owned","place","notes","maxhp","statues","flags","spirit"]:
+		var broken=old.duplicate(true)
+		broken.erase(key)
+		expect(not g.Storage.valid(broken,g.data),"missing "+key)
+	for xyz in [[0,-3,50,0],[4,9999,5,0],[20,10,10,0],[0,0],[0,0,0,0]]:
+		var bad=old.duplicate(true)
+		bad.place=xyz
+		expect(not g.Storage.valid(bad,g.data),"bad position")
+	g.enter(7)
+	g.resume()
+	g.flag("bell_warden")
+	g.choose(g.zone.content.exit)
+	g.quick[0].call()
+	expect(g.mode=="text" and g.hud.title.text=="Суд воды","trial story")
+	g.quick[0].call()
+	expect(g.mode=="text" and g.hud.title.text==g.data.scenes.bells9.title,"rooftop instructions after trial")
+	g.resume()
+	g.enter(4)
+	g.summon()
+	var boss=g.foes.back()
+	boss.hit(boss.max_hp*.75,true)
+	expect(g.exposed() and boss.phase==4,"boss at exactly 25 percent")
+	g.enter(0)
+	g.resume()
+	await tree.physics_frame
+	g.r.ward=1
+	var hp=g.r.hp
+	g.hurt(20,null,false)
+	expect(g.r.ward==0 and g.r.hp==hp,"ward absorbs")
+	g.vulnerable=0
+	g.r.favor=100
+	g.r.spirit="horse"
+	g.r.st=0
+	g.gift()
+	expect(g.r.st==100 and g.gallop>0,"gallop")
+	g.r.favor=100
+	g.r.spirit="hound"
+	g.gift()
+	expect(g.r.ward==2,"hound")
+	g.r.favor=100
+	g.r.spirit="bear"
+	var foe=g.foes[0]
+	foe.position=g.player.position+Vector3.RIGHT*1.7
+	g.gift()
+	expect(g.foes.is_empty() and g.r.souls==9,"bear kill")
+	g.enter(6)
+	g.resume()
+	g.flag("5:0")
+	g.flag("5:1")
+	g.resonate()
+	expect(g.echo==12,"echo base cooldown")
+	g.echo=0
+	for k in ["6:0","6:1","6:2","tongue"]:g.flag(k)
+	g.resonate()
+	expect(g.echo==6,"echo bonuses")

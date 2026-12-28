@@ -112,6 +112,24 @@ func setup(owner_game):
 	scroll.add_child(panel)
 	panel.add_theme_constant_override("separation",13)
 
+	play.resized.connect(layout_hud)
+	home.resized.connect(layout_page)
+	layout_hud()
+
+func layout_hud():
+	var center=play.size*.5
+	info.position=Vector2(42,play.size.y-126)
+	status.position=play.size-Vector2(494,123)
+	compass.position.x=play.size.x-420
+	prompt.position=Vector2(center.x-495,play.size.y-248)
+	notice.position.x=center.x-540
+	bossbar.position.x=center.x-375
+	impact.position=center+Vector2(-150,28)
+
+func layout_page():
+	scroll.position.x=105 if backdrop.visible else (home.size.x-panel.custom_minimum_size.x)*.5
+	scroll.position.y=(home.size.y-900)*.5+(145 if g.mode=="menu" else 66)
+
 func page(mode,headline,description="",art="",wide=false):
 	g.mode=mode
 	get_tree().paused=true
@@ -125,10 +143,10 @@ func page(mode,headline,description="",art="",wide=false):
 	if art!="":backdrop.texture=load("res://assets/img/"+art)
 	dark.color=Color("02090d22") if mode=="menu" else Color("010810db")
 	var w=1120 if wide else (485 if mode=="menu" else 790)
-	scroll.position=Vector2(105 if art!="" else (1440-w)*.5,145 if mode=="menu" else 66)
 	scroll.size=Vector2(w+24,746)
 	scroll.scroll_vertical=0
 	panel.custom_minimum_size.x=w
+	layout_page()
 	label(panel,"В А Л Ь Д Х Е Й М     /     H B D    I V" if mode!="menu" else "П О Д З Е М Е Л Ь Е     В А Л Ь Д Х Е Й М А",15,ICE)
 	title=label(panel,headline,106 if mode=="menu" else 40,WHITE)
 	title.add_theme_font_override("font",face)
@@ -171,22 +189,35 @@ func map_scale():
 	return min(720./g.zone.w,460./g.zone.h)
 
 func mark(ev):
-	if ev is InputEventMouseMotion:
-		var dist=14.
-		hover=null
-		for it in g.objects:
-			if not it.node.visible or it.what=="throne":continue
-			var d=ev.position.distance_to(Vector2(5,6)+Vector2(it.x,it.z)*map_scale()/3)
-			if d<dist:
-				dist=d
-				hover=it
-		chart.queue_redraw()
-	if ev is InputEventMouseButton and ev.pressed:
-		var t=(ev.position-Vector2(5,6))/map_scale()*3
-		if hover:t=Vector2(hover.x,hover.z)
-		if t.x<0 or t.y<0 or t.x>=g.zone.w*3 or t.y>=g.zone.h*3:return
-		g.trail=g.path_to(g.player.position,Vector3(t.x,0,t.y)) if ev.button_index==1 else PackedVector3Array()
-		chart.queue_redraw()
+	if not (ev is InputEventMouseMotion or ev is InputEventMouseButton):return
+	var dist=14.
+	hover=null
+	for it in g.objects:
+		if not it.node.visible or it.what=="throne":continue
+		var d=ev.position.distance_to(Vector2(5,6)+Vector2(it.x,it.z)*map_scale()/3)
+		if d<dist:
+			dist=d
+			hover=it
+	chart.queue_redraw()
+	if not ev is InputEventMouseButton or not ev.pressed:return
+	if ev.button_index==MOUSE_BUTTON_RIGHT:
+		g.trail.clear()
+		return
+	if ev.button_index!=MOUSE_BUTTON_LEFT:return
+	var t=(ev.position-Vector2(5,6))/map_scale()*3
+	if hover:t=Vector2(hover.x,hover.z)
+	if t.x<0 or t.y<0 or t.x>=g.zone.w*3 or t.y>=g.zone.h*3:return
+	var dest=Vector3(t.x,0,t.y)
+	var path=g.path_to(g.player.position,dest)
+	if hover and hover.what=="barrier" and path.is_empty():
+		for side in [Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD,Vector3.BACK]:
+			var candidate=g.path_to(g.player.position,dest+side*3)
+			if candidate.size()>0 and (path.is_empty() or candidate.size()<path.size()):path=candidate
+	if path.is_empty():
+		body.text="Проход закрыт или точка вне маршрута"
+	else:
+		g.trail=path
+		body.text=g.goal()
 
 func draw_map():
 	var z=g.zone

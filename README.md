@@ -1,6 +1,6 @@
 # HBD IV · Город под водой
 
-Нативная 3D-игра от первого лица для macOS на Apple Silicon и Windows x64. Ветка v4, версия 0.8.0-alpha.1. Рабочий проект находится в [native](native). Браузер и Node.js для игры не нужны.
+Нативная 3D-игра от первого лица для macOS на Apple Silicon и Windows x64. Ветка v4, версия 0.8.0-alpha.2. Рабочий проект находится в [native](native). Браузер и Node.js для игры не нужны.
 
 В трубе над койкой кто-то стучит. На рассвете старые камеры затопит. Девушка на другом конце трубы знает, где ключ. Осталось выяснить, почему ты помнишь каждое слово приказа об открытии шлюзов.
 
@@ -32,6 +32,7 @@ mkdir -p dist
 touch dist/.gdignore
 godot --headless --import
 godot --headless --fixed-fps 60 --quit-after 1500 -- --qa
+godot --headless --fixed-fps 60 --quit-after 1500 -- --qa --regression
 godot --headless --fixed-fps 60 --quit-after 73000 -- --qa --walk
 godot --headless --fixed-fps 60 --quit-after 73000 -- --qa --walk --free
 godot --headless --fixed-fps 60 --quit-after 73000 -- --qa --walk --council

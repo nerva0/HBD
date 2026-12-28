@@ -39,10 +39,20 @@ jobs:
           Godot --headless --export-release macOS dist/HBD-IV-macOS.zip
           ditto -x -k dist/HBD-IV-macOS.zip dist
           codesign --verify --deep --strict "dist/HBD IV.app"
-          "dist/HBD IV.app/Contents/MacOS/HBD IV" --headless --fixed-fps 60 --quit-after 1500 -- --qa > qa.log 2>&1
-          cat qa.log
-          grep 'QA PASS' qa.log
-          ! grep -E 'SCRIPT ERROR|ERROR:' qa.log
+          bin="dist/HBD IV.app/Contents/MacOS/HBD IV"
+          test_game() {
+            marker="$1"
+            shift
+            "$bin" --headless --fixed-fps 60 --quit-after 73000 -- --qa "$@" > qa.log 2>&1 || { cat qa.log; return 1; }
+            cat qa.log
+            grep -F "$marker" qa.log
+            if grep -E 'SCRIPT ERROR|ERROR:|^FAIL ' qa.log; then return 1; fi
+          }
+          test_game "QA PASS"
+          test_game "failed=0" --regression
+          for route in destroy free council; do
+            test_game "WALK $route mode=ending" --walk "--$route"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: HBD-IV-macOS-arm64
@@ -54,7 +64,7 @@ jobs:
   windows:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -62,7 +72,14 @@ jobs:
       - name: Test Windows binary
         shell: pwsh
         run: |
-          $log = Join-Path $PWD 'qa.log'
-          $proc = Start-Process .\HBD-IV.exe -Wait -PassThru -ArgumentList "--headless --fixed-fps 60 --quit-after 1500 --log-file `"$log`" -- --qa"
-          Get-Content $log
-          if ($proc.ExitCode -ne 0 -or !(Select-String 'QA PASS' $log) -or (Select-String 'SCRIPT ERROR|ERROR:' $log)) { throw "Windows QA failed" }
+          function Test-HbdGame([string]$name, [string]$flags, [string]$marker) {
+            $log = Join-Path $PWD "$name.log"
+            $proc = Start-Process .\HBD-IV.exe -Wait -PassThru -ArgumentList "--headless --fixed-fps 60 --quit-after 73000 --log-file `"$log`" -- --qa $flags"
+            Get-Content $log
+            if ($proc.ExitCode -ne 0 -or !(Select-String -SimpleMatch -Pattern $marker -Path $log) -or (Select-String 'SCRIPT ERROR|ERROR:|^FAIL ' $log)) { throw "Windows QA failed in $name" }
+          }
+          Test-HbdGame "qa" "" "QA PASS"
+          Test-HbdGame "regression" "--regression" "failed=0"
+          foreach ($route in "destroy","free","council") {
+            Test-HbdGame $route "--walk --$route" "WALK $route mode=ending"
+          }

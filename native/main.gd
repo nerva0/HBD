@@ -1,4 +1,5 @@
 extends Node
+const Storage=preload("res://storage.gd")
 const HUD=preload("res://hud.gd")
 const Foe=preload("res://foe.gd")
 const Relic=preload("res://relics.gd")
@@ -56,9 +57,7 @@ func _ready():
 		set_process_input(false)
 		get_viewport().gui_disable_input=true
 	data=JSON.parse_string(FileAccess.get_file_as_string("res://data.json"))
-	if FileAccess.file_exists(OPTIONS):
-		var s=JSON.parse_string(FileAccess.get_file_as_string(OPTIONS))
-		if s is Dictionary:settings.merge(s,true)
+	if not qa:Storage.preferences(OPTIONS,settings)
 	add_child(hud)
 	hud.setup(self)
 	sound=load("res://sfx.gd").new()
@@ -80,7 +79,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  1       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  2       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -98,18 +97,13 @@ func new_game():
 
 func checkpoint():
 	r.place=[id,player.position.x,player.position.z,player.rotation.y]
-	var f=FileAccess.open(SAVE+".tmp",FileAccess.WRITE)
-	if not f:
-		hint("Запись недоступна")
-		return
-	f.store_string(JSON.stringify(r))
-	f.close()
-	if DirAccess.rename_absolute(SAVE+".tmp",SAVE)!=OK:hint("Не удалось обновить сохранение")
+	r.pitch=cam.rotation.x
+	if not Storage.write(SAVE,r):hint("Не удалось обновить сохранение")
 
 func restore():
-	var saved=JSON.parse_string(FileAccess.get_file_as_string(SAVE))
-	if not saved is Dictionary or not saved.has("place"):
-		story("Сохранение недоступно","Файл не читается.","",menu)
+	var saved=Storage.read(SAVE)
+	if not Storage.valid(saved,data):
+		story("Сохранение недоступно","Файл повреждён или несовместим. Исходная запись оставлена без изменений.","",menu)
 		return
 	r=saved
 	deaths=max(deaths,r.deaths)
@@ -150,8 +144,7 @@ func toggle_bob(start):
 func change(v,key):
 	settings[key]=v
 	apply_settings()
-	var f=FileAccess.open(OPTIONS,FileAccess.WRITE)
-	if f:f.store_string(JSON.stringify(settings))
+	if not qa and not Storage.write(OPTIONS,settings):hud.body.text="Не удалось сохранить настройки"
 
 func resume():
 	mode="play"
@@ -210,10 +203,11 @@ func loc(o):
 
 func path_to(a,b):
 	var path=PackedVector3Array()
-	if not grid.is_in_boundsv(cell(a)) or not grid.is_in_boundsv(cell(b)):return path
+	if not grid.is_in_boundsv(cell(a)) or not grid.is_in_boundsv(cell(b)) or grid.is_point_solid(cell(b)):return path
 	for pt in grid.get_id_path(cell(a),cell(b)):
 		if pt!=cell(a):path.append(Vector3(pt.x*3+1.5,0,pt.y*3+1.5))
-	if not grid.is_point_solid(cell(b)) and (not path.is_empty() or cell(a)==cell(b)):path.append(b)
+	if not grid.is_point_solid(cell(b)) and (not path.is_empty() or cell(a)==cell(b)):
+		if path.is_empty() or not path[-1].is_equal_approx(b):path.append(b)
 	return path
 
 func enter(n,back=false,restoring=false):
@@ -286,6 +280,7 @@ func enter(n,back=false,restoring=false):
 	if restoring:
 		player.position=Vector3(r.place[1],0,r.place[2])
 		player.rotation.y=r.place[3]
+		cam.rotation.x=clampf(r.get("pitch",0.),-1.38,1.38)
 	else:
 		var target=loc(c.spawn if back else c.exit) if c.exit!=null else loc(c.props[0])
 		if id==0 and not back:target=loc(c.pickups[0])
@@ -409,7 +404,9 @@ func nearby():
 		if d<best and (o.what=="barrier" or visible_to(loc(o))):
 			best=d
 			nearest=o
-	if nearest:action_text="[ E ]   "+item_label(nearest)
+	if nearest:
+		var prefix="" if nearest.what=="barrier" and nearest.type=="cracked" else "[ E ]   "
+		action_text=prefix+item_label(nearest)
 	if answer_time>0:action_text="Подойди к Смотрителю и ответь   [ E ]"
 
 func use():
@@ -500,6 +497,7 @@ func use():
 			else:
 				r.statues=0
 				hint("Сначала сила. Затем жизнь, ярость и верность.")
+			checkpoint()
 			return
 		"cache":
 			if r.statues!=4:
@@ -543,7 +541,8 @@ func decide(key,dest):
 	if key=="wax":r.meds+=1
 	enter(dest)
 	if key=="trial":
-		story("Суд воды","Лина берёт трубку.\n\n— Ты запер нас поодиночке. Дай нам слово вместе.\n\nВернись к западной трубе школы, затем к серебряному горну и восточному колоколу. На каждом узле нажми E. Или иди дальше и реши всё сам.")
+		var intro=data.scenes.bells9
+		story("Суд воды","Лина берёт трубку.\n\n— Ты запер нас поодиночке. Дай нам слово вместе.\n\nВернись к западной трубе школы, затем к серебряному горну и восточному колоколу. На каждом узле нажми E. Или иди дальше и реши всё сам.","",story.bind(intro.title,"\n\n".join(intro.lines)))
 
 func altar():
 	hud.page("altar","Алтарь душ","%d душ     /     Дар [G] заряжается за победы и парирование"%r.souls)
@@ -562,6 +561,7 @@ func bless(k):
 	altar()
 
 func buy(k,cost):
+	if k not in ["rest","ward"] and has("buy"+k):return
 	if r.souls<cost or (k=="ward" and r.ward>=2) or (k=="rest" and r.hp==r.maxhp):
 		hud.body.text="Не хватает душ или запас уже полон"
 		return
@@ -673,6 +673,10 @@ func hurt(amount,source,parryable):
 	r.hp=maxf(0,r.hp-amount)
 	if r.hp<=0:
 		deaths+=1
+		var point=Storage.read(SAVE)
+		if Storage.valid(point,data):
+			point.deaths=deaths
+			if not Storage.write(SAVE,point):push_warning("Не удалось записать счётчик смертей")
 		hud.page("dead","Под водой",["На дне видны ступени. Ты помнишь, кто приказал убрать перила.","Лина продолжает стучать. Два раза. Пауза. Два раза.","На этот раз в отражении у тебя на голове корона."][(deaths-1)%3])
 		hud.option("Вернуться к последней записи",restore)
 		hud.option("В меню",menu)
@@ -724,7 +728,7 @@ func attack():
 
 func strike():
 	var w=data.weapons[int(r.weapon)]
-	if nearest and nearest.what=="barrier" and nearest.type=="cracked" and r.weapon==1:
+	if nearest and nearest.what=="barrier" and nearest.type=="cracked" and r.weapon==1 and player.to_local(loc(nearest)).z<0:
 		unlock(nearest)
 		return
 	var targets=[]
@@ -773,6 +777,15 @@ func resonate():
 
 func gift():
 	if r.favor<100 or r.spirit=="":return
+	if r.spirit=="life" and r.hp>=r.maxhp:
+		hint("Здоровье уже полное")
+		return
+	if r.spirit=="hound" and r.ward>=2:
+		hint("Оберег уже заряжен")
+		return
+	if r.spirit=="bear" and not foes.any(func(e):return player.position.distance_to(e.position)<6 and visible_to(e.position)):
+		hint("Нет видимых врагов в радиусе дара")
+		return
 	r.favor=0
 	sound.play("bell")
 	match r.spirit:
@@ -931,6 +944,9 @@ func capture(tag):
 	get_tree().paused=was_paused
 
 func run_test():
+	if "--regression" in OS.get_cmdline_user_args():
+		await preload("res://regression.gd").new().run(self)
+		return
 	if "--walk" in OS.get_cmdline_user_args():
 		await preload("res://walk.gd").new().run(self)
 	else:

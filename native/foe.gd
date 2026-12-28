@@ -184,7 +184,7 @@ func hit(amount:float, breaker:bool = false) -> float:
 		game.defeated(self)
 	elif stage>=3:
 		var ratio := hp/max_hp
-		var next := 4 if stage==4 and ratio<0.25 else (3 if ratio<0.33 else (2 if ratio<0.66 else 1))
+		var next := 4 if stage==4 and ratio<=0.25 else (3 if ratio<0.33 else (2 if ratio<0.66 else 1))
 		if next!=phase:
 			phase = next
 			interrupt(0.62)
