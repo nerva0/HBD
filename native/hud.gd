@@ -26,6 +26,7 @@ var chart:Control
 var notice:Label
 var impact:Label
 var compass:Label
+var mini=preload("res://minimap.gd").new()
 var hover=null
 
 func full(node,parent):
@@ -98,6 +99,15 @@ func setup(owner_game):
 	impact.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	compass=at(label(play,"",17,ICE),Rect2(1020,40,375,80))
 	compass.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	var crop=Control.new()
+	play.add_child(crop)
+	crop.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	crop.clip_contents=true
+	crop.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	crop.size=Vector2.ONE*mini.SIDE
+	crop.position=Vector2(play.size.x-mini.SIDE-32,26)
+	crop.add_child(mini)
+	mini.setup(g)
 	var cross=label(play,"◇",18)
 	cross.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	home=full(Control.new(),self)
@@ -120,7 +130,7 @@ func layout_hud():
 	var center=play.size*.5
 	info.position=Vector2(42,play.size.y-126)
 	status.position=play.size-Vector2(494,123)
-	compass.position.x=play.size.x-420
+	compass.position=Vector2(play.size.x-407,228 if mini.visible else 40)
 	prompt.position=Vector2(center.x-495,play.size.y-248)
 	notice.position.x=center.x-540
 	bossbar.position.x=center.x-375
@@ -193,7 +203,7 @@ func mark(ev):
 	var dist=14.
 	hover=null
 	for it in g.objects:
-		if not it.node.visible or it.what=="throne":continue
+		if it.node.spent or it.what=="throne":continue
 		var d=ev.position.distance_to(Vector2(5,6)+Vector2(it.x,it.z)*map_scale()/3)
 		if d<dist:
 			dist=d
@@ -226,7 +236,7 @@ func draw_map():
 	for c in z.floorCells:
 		chart.draw_rect(Rect2(off+Vector2(c.x,c.y)*s,Vector2.ONE*(s+.5)),Color("335461"))
 	for it in g.objects:
-		if it.node.visible:
+		if not it.node.spent:
 			var p=off+Vector2(it.x,it.z)*s/3
 			var tint=GOLD
 			if it.what=="exit":tint=Color.CYAN if it.dir=="forward" else Color("83a4cb")
@@ -268,14 +278,16 @@ func update_view():
 	info.text="%02d   /   %s\n%s\n%s"%[g.data.route.find(float(g.id))+1,g.zone.name,g.goal(),g.route_text()]
 	var spirit=g.data.spirits.get(r.spirit,{}).get("skill","")
 	var echo=("Отзвук [R]  "+("готов" if g.echo<=0 else str(ceili(g.echo)))) if g.done(5) else ""
-	status.text=("%s   %d%%  [G]"%[spirit,r.favor] if spirit!="" else "")+"\n"+echo+"\n"+g.weapon_name()+"   ·   Tab   Карта"
-	bossbar.text=""
+	status.text=("%s   %d%%  [G]"%[spirit,r.favor] if spirit!="" else "")+"\n"+echo+"\n"+g.weapon_name()+"   ·   Tab   Карта   ·   M   Мини-карта"
+	var caption=""
 	for e in g.foes:
 		if not is_instance_valid(e):continue
 		if e.kind in ["warden","chimera"]:
-			bossbar.text=("%s    %d / %d"%["СМОТРИТЕЛЬ" if e.kind=="warden" else "ПЯТЫЙ ЗВЕРЬ",max(0,e.hp),e.max_hp])
-			if e.shock>0:bossbar.text+="\nУдар по кругу   ·   прерви Отзвуком"
-			elif e.windup>0:bossbar.text+="\nЗамах   ·   рывок [Пробел]"
+			caption=("%s    %d / %d"%["СМОТРИТЕЛЬ" if e.kind=="warden" else "ПЯТЫЙ ЗВЕРЬ",max(0,e.hp),e.max_hp])
+			if e.shock>0:caption+="\nУдар по кругу   ·   прерви Отзвуком"
+			elif e.windup>0:caption+="\nЗамах   ·   рывок [Пробел]"
+
+	bossbar.text=caption
 
 func soul_count(amount: int) -> String:
 	var last = amount % 10

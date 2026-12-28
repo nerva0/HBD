@@ -46,7 +46,7 @@ var chain=0.
 var boss_timer=0.
 var chapter_time=0.
 var quick=[]
-var settings={"volume":.52,"sens":.0024,"fov":76,"scale":.88,"bob":true}
+var settings={"volume":.52,"sens":.0024,"fov":76,"scale":.88,"bob":true,"minimap":true,"performance":false}
 var qa=false
 var input_dir=Vector2.ZERO
 var weapon_asset=preload("res://assets/models/weapons.glb")
@@ -70,6 +70,9 @@ func _ready():
 	if qa:call_deferred("run_test")
 
 func apply_settings():
+	if is_instance_valid(world):world.set_performance(settings.performance)
+	hud.mini.visible=settings.minimap
+	hud.layout_hud()
 	get_viewport().scaling_3d_scale=settings.scale
 	AudioServer.set_bus_volume_db(0,linear_to_db(settings.volume))
 	if is_instance_valid(cam):cam.fov=settings.fov
@@ -82,7 +85,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  4       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  5       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -124,7 +127,7 @@ func pause():
 
 func controls(start):
 	quick=[menu if start else pause]
-	hud.page("controls","Управление","WASD    движение      Shift    бег      Пробел    рывок\nМышь    обзор      ЛКМ    удар      ПКМ    парирование\n1–5    оружие      F    аптечка      Q    приманка\nE    взаимодействие      R    Отзвук      G    дар духа\nTab    карта и маршрут      J    журнал      Esc    пауза\nF11    полный экран\n\nСохранение у алтаря, при переходах и важных находках.\n\nСюжет — Иван Игуменов   ·   Идея — Санечка\nРуководитель проекта — Кирилл   ·   HBD Development")
+	hud.page("controls","Управление","WASD    движение      Shift    бег      Пробел    рывок\nМышь    обзор      ЛКМ    удар      ПКМ    парирование\n1–5    оружие      F    аптечка      Q    приманка\nE    взаимодействие      R    Отзвук      G    дар духа\nM    мини-карта      Tab    карта и маршрут      J    журнал      Esc    пауза\nF11    полный экран\n\nСохранение у алтаря, при переходах и важных находках.\n\nСюжет — Иван Игуменов   ·   Идея — Санечка\nРуководитель проекта — Кирилл   ·   HBD Development")
 	hud.option("Назад",menu if start else pause)
 
 func options(start):
@@ -139,11 +142,12 @@ func options(start):
 		slider.value=settings[a[0]]
 		slider.value_changed.connect(change.bind(a[0]))
 		hud.panel.add_child(slider)
-	hud.option("Качание камеры   ·   "+("да" if settings.bob else "нет"),toggle_bob.bind(start))
+	for opt in [["performance","Режим производительности"],["minimap","Мини-карта   [M]"],["bob","Качание камеры"]]:
+		hud.option(opt[1]+"   ·   "+("да" if settings[opt[0]] else "нет"),toggle_option.bind(opt[0],start))
 	hud.option("Назад",menu if start else pause)
 
-func toggle_bob(start):
-	change(not settings.bob,"bob")
+func toggle_option(key,start):
+	change(not settings[key],key)
 	options(start)
 
 func change(v,key):
@@ -253,6 +257,7 @@ func enter(n,back=false,restoring=false):
 		world.queue_free()
 	id=int(n)
 	zone=data.zones[id]
+	hud.mini.rebuild()
 	foes.clear()
 	objects.clear()
 	occupied.clear()
@@ -286,6 +291,7 @@ func enter(n,back=false,restoring=false):
 	world.process_mode=Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	world.build(zone)
+	world.set_performance(settings.performance)
 	grid.region=Rect2i(0,0,int(zone.w),int(zone.h))
 	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_NEVER
 	grid.update()
@@ -363,6 +369,7 @@ func add_item(item,what):
 	world.add_child(o.node)
 	o.node.position=loc(o)
 	o.node.make(o,self)
+	if what=="resonator":o.node.set_active(has(o.key),false)
 	if o.node.obstacle:
 		occupied[cell(loc(o))]=o.node.obstacle.get_child(0).shape.size
 		grid.set_point_solid(cell(loc(o)),true)
@@ -449,7 +456,7 @@ func nearby():
 	action_text=""
 	var best=2.78
 	for o in objects:
-		if not o.node.visible or o.what=="throne":continue
+		if o.node.spent or o.what=="throne":continue
 		if o.what=="resonator" and has(o.key) and not is_pledge(o):continue
 		var d=player.position.distance_to(loc(o))
 		if d<best and (o.what=="barrier" or visible_to(loc(o))):
@@ -530,10 +537,13 @@ func use():
 				var count=int(has("6:0"))+int(has("6:2"))
 				if o.index!=[0,2,1][count]:
 					for i in 3:r.flags.erase("6:"+str(i))
+					for furnace in objects:
+						if furnace.what=="resonator":furnace.node.set_active(false,false)
 					hint("Горны погасли. Подсказка у меди.")
 					checkpoint()
 					return
 			flag(o.key)
+			o.node.set_active(true,true)
 			if done(id):
 				var ch=data.chapters[str(id)]
 				story(ch.title,ch.reward)
@@ -544,6 +554,7 @@ func use():
 			if r.statues>=4:return
 			if o.spirit==["kon","loshad","medved","sobaka"][int(r.statues)]:
 				r.statues+=1
+				o.node.pulse()
 				hint("Открыт тайник короля" if r.statues==4 else "Статуя отозвалась   %d/4"%r.statues)
 			else:
 				r.statues=0
@@ -565,13 +576,13 @@ func use():
 		occupied.erase(cell(loc(o)))
 		grid.set_point_solid(cell(loc(o)),false)
 	o.node.collect()
+	hud.mini.queue_redraw()
 	checkpoint()
 
 func unlock(o):
 	flag(o.key)
 	grid.set_point_solid(cell(loc(o)),false)
-	o.node.hide()
-	o.node.get_child(0).collision_layer=0
+	o.node.open_gate(o.type)
 	hint("Путь открыт")
 	sound.play("key")
 	checkpoint()
@@ -884,6 +895,7 @@ func _input(ev):
 		return
 	match k:
 		KEY_ESCAPE:pause()
+		KEY_M:change(not settings.minimap,"minimap")
 		KEY_TAB:hud.map()
 		KEY_J:journal()
 		KEY_E:use()

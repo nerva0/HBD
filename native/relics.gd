@@ -6,6 +6,13 @@ const DARK=Color("2b303c")
 var spin:Node3D
 var phase=0.
 var door=false
+var spent=false
+var lid:Node3D
+var treasure:Node3D
+var lit_ring:MeshInstance3D
+var bell=false
+var active=false
+var swing:Tween
 var obstacle:StaticBody3D
 const PROP_LAYER=8
 
@@ -21,9 +28,59 @@ func solid(size:Vector3):
 	obstacle.add_child(shape)
 
 func collect():
+	if spent:return
+	spent=true
 	if obstacle:obstacle.collision_layer=0
-	hide()
+	var tween=create_tween()
+	if lid:
+		treasure.show()
+		# The lid pivots about the back edge, then the empty chest sinks.
+		tween.tween_property(lid,"rotation:x",-1.92,.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tween.tween_property(treasure,"position:y",.47,.28).as_relative().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.parallel().tween_property(treasure,"scale",Vector3.ONE*.01,.23).set_delay(.08)
+		tween.tween_property(self,"position:y",-1.9,.47).as_relative().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	else:
+		if spin:
+			tween.tween_property(spin,"position:y",.54,.24).as_relative()
+			tween.parallel().tween_property(spin,"scale",Vector3.ONE*.02,.24)
+		tween.tween_property(self,"scale",Vector3.ONE*.01,.18)
+	tween.tween_callback(retire)
 
+func retire():
+	hide()
+	set_process(false)
+
+func open_gate(kind):
+	if spent:return
+	spent=true
+	get_child(0).collision_layer=0
+	var tween=create_tween()
+	if kind=="cracked":
+		tween.tween_property(self,"rotation:z",.09,.07)
+		tween.tween_property(self,"position:y",-4.,.38).as_relative().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	else:
+		tween.tween_property(self,"position:y",4.,.48).as_relative().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(retire)
+
+func pulse():
+	var tween=create_tween()
+	tween.tween_property(spin,"scale",Vector3.ONE*1.22,.13)
+	tween.tween_property(spin,"scale",Vector3.ONE,.32).set_trans(Tween.TRANS_SINE)
+
+func set_active(on,animate):
+	active=on
+	lit_ring.material_override.emission=TEAL if on else Color("37474c")
+	if swing and swing.is_valid():swing.kill()
+	spin.rotation.z=0
+	spin.scale=Vector3.ONE
+	if not on or not animate:return
+	swing=create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if bell:
+		for angle in [.68,-.52,.38,-.24,.12,0.]:
+			swing.tween_property(spin,"rotation:z",angle,.21)
+	else:
+		swing.tween_property(spin,"scale",Vector3.ONE*1.28,.19)
+		swing.tween_property(spin,"scale",Vector3.ONE,.31)
 
 func mesh(parent,type,pos,scale3,c,lit=false):
 	var m=MeshInstance3D.new()
@@ -86,10 +143,34 @@ func make(it,game):
 		return
 	if what=="chest":
 		solid(Vector3(1.52,.88,.97))
-		box(center*.42,Vector3(1.45,.84,.83),WOOD)
-		for x in [-.58,0,.58]:box(Vector3(x,.46,0),Vector3(.1,.84,.9),GOLD)
-		for y in [.1,.7]:box(center*y,Vector3(1.52,.07,.94),GOLD)
-		box(center*.66,Vector3(.22,.19,.97),GOLD,true)
+		box(center*.19,Vector3(1.45,.38,.83),WOOD)
+		for side in [-1,1]:
+			box(Vector3(0,.48,side*.37),Vector3(1.45,.2,.09),WOOD)
+			box(Vector3(side*.675,.48,0),Vector3(.1,.2,.67),WOOD)
+		treasure=Node3D.new()
+		add_child(treasure)
+		treasure.hide()
+		treasure.position.y=.43
+		for i in 9:
+			var coin=CylinderMesh.new()
+			coin.radial_segments=10
+			var offset=Vector3((i%3-1)*.34,.04*(i%2), (floori(i/3.)-1)*.18)
+			mesh(treasure,coin,offset,Vector3(.26,.024,.20),GOLD,i%3==1).rotation.z=sin(i*2.)*.32
+		lid=Node3D.new()
+		add_child(lid)
+		lid.position=Vector3(0,.61,-.43)
+		box(Vector3(0,.125,.43),Vector3(1.46,.25,.86),WOOD,false,lid)
+		box(Vector3(0,.012,.43),Vector3(1.26,.025,.66),WOOD,false,lid)
+		for x in [-.58,0,.58]:
+			box(Vector3(x,.2,0),Vector3(.1,.37,.9),GOLD)
+			for side in [-1,1]:box(Vector3(x,.46,.43*side),Vector3(.1,.18,.04),GOLD)
+			box(Vector3(x,.13,.43),Vector3(.1,.28,.9),GOLD,false,lid)
+		box(center*.1,Vector3(1.52,.07,.94),GOLD)
+		for side in [-1,1]:
+			box(Vector3(0,.56,.42*side),Vector3(1.52,.07,.1),GOLD)
+			box(Vector3(.71*side,.56,0),Vector3(.1,.07,.84),GOLD)
+		box(Vector3(0,0,.91),Vector3(.22,.19,.055),GOLD,false,lid)
+		set_process(false)
 		return
 	if what=="throne":
 		solid(Vector3(3,1,2.2))
@@ -108,7 +189,7 @@ func make(it,game):
 	solid(Vector3(w*1.24,1.02,w*1.24))
 	for a in [[.12,.24,1.24,DARK],[.52,.7,.74,WOOD],[.87,.11,1.08,GOLD],[.97,.1,1.15,DARK]]:
 		box(center*a[0],Vector3(w*a[2],a[1],w*a[2]),a[3])
-	ring(center*.04,w*1.14,c,true)
+	lit_ring=ring(center*.04,w*1.14,c,true)
 	spin=Node3D.new()
 	add_child(spin)
 	if small and it.kind=="weapon":
@@ -122,6 +203,7 @@ func make(it,game):
 			box(Vector3(s*.145,0,0),Vector3(.285,.048,.44),Color("ebcb83"),true,spin).rotation.z=s*.21
 		box(Vector3(0,-.055,0),Vector3(.62,.034,.49),WOOD,false,spin)
 	elif what=="resonator" and game.id==5:
+		bell=true
 		for a in [[.2,.11,.44],[.15,.22,.21],[-.08,.46,.28],[-.36,.13,.47]]:
 			mesh(spin,CylinderMesh.new(),center*a[0],Vector3(a[2]*2,a[1]/2,a[2]*2),GOLD)
 		ring(center*.37,.12,c,false,spin)
@@ -142,7 +224,7 @@ func _process(dt):
 	if door:
 		var cam=get_viewport().get_camera_3d()
 		if cam:rotation.y=atan2(cam.global_position.x-position.x,cam.global_position.z-position.z)
-	if spin:
+	if spin and not spent:
 		phase+=dt
 		spin.position.y=1.55+sin(phase*1.72)*.078
-		spin.rotation.y+=dt*.69
+		if not bell:spin.rotation.y+=dt*(1.15 if active else .69)

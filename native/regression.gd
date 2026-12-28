@@ -207,7 +207,7 @@ func survey():
 		await tree.physics_frame
 		await tree.physics_frame
 		for o in g.objects:
-			if not o.node.visible or o.what=="throne":continue
+			if o.node.spent or o.what=="throne":continue
 			points+=1
 			expect(not g.path_to(g.player.position,g.loc(o)).is_empty(),"path %d %s %s"%[n,o.what,o.key])
 		var q=PhysicsShapeQueryParameters3D.new()
@@ -236,6 +236,13 @@ func extras():
 	g.hud.layout_hud()
 	expect(abs(g.hud.status.position.x+450-size.x+44)<1,"HUD right margin")
 	expect(abs(g.hud.prompt.position.x+495-size.x*.5)<1,"centered prompt")
+	expect(g.hud.mini.terrain.get_width()==int(g.zone.w),"minimap width")
+	g.change(false,"minimap")
+	expect(not g.hud.mini.visible,"hide minimap")
+	g.change(true,"minimap")
+	g.change(true,"performance")
+	expect(not g.world.environment.glow_enabled,"performance preset")
+	g.change(false,"performance")
 	var old=g.r.duplicate(true)
 	old.erase("pitch")
 	expect(g.Storage.valid(old,g.data),"legacy format")
@@ -318,16 +325,26 @@ func props():
 	expect(g.player.position.x<pos.x-1,"chest blocks dodge")
 	g.use()
 	expect(g.has("c_dun_1") and not g.occupied.has(g.cell(pos)),"loot removes obstacle")
+	var paid=g.r.souls
+	g.use()
+	expect(chest.node.spent and g.r.souls==paid and g.nearest!=chest,"no duplicate loot")
+	expect(gate.node.spent and not gate.node.visible,"gate opens")
 	for f in 42:await tree.physics_frame
+	g.input_dir=Vector2.ZERO
+	expect(chest.node.lid.rotation.x < -1.5,"chest hinge")
+	for f in 36:await tree.physics_frame
+	expect(not chest.node.visible,"chest retires")
 	expect(g.player.position.x>pos.x+.8,"no invisible chest")
 	g.enter(5)
 	g.resume()
+	expect(g.hud.mini.terrain.get_height()==int(g.zone.h),"minimap refresh")
 	var bell=item("5:0")
 	g.player.position=g.loc(bell)
 	g.flag("5:0")
 	g.checkpoint()
 	g.restore()
 	await tree.physics_frame
+	expect(item("5:0").node.active,"bell restored")
 	expect(g.player.position.distance_to(g.loc(bell))>1.3 and g.has("5:0"),"recover legacy save inside bell")
 	g.input_dir=Vector2.UP
 	for f in 32:await tree.physics_frame

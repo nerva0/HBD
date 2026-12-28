@@ -28,7 +28,11 @@ var water: MeshInstance3D
 var lamps: Array[Vector3] = []
 var lights: Array[OmniLight3D] = []
 var time := 0.0
+var environment: Environment
+var sun: DirectionalLight3D
 var refresh := 0.0
+var skyline := false
+var last_sort := Vector3.INF
 var hue: Color
 var warm := Color("ff913b")
 
@@ -85,7 +89,12 @@ func _palette() -> void:
 		primitives[k] = shape
 
 func _part(key: String, p: Vector3, size: Vector3, basis3 := Basis.IDENTITY, form := "box") -> void:
-	var batch := "%s %s %d %d" % [key, form, floori(p.x/32.0), floori(p.z/32.0)]
+	var batch: String
+	if skyline:
+		# Group distant facades separately so small window trims cast no shadows.
+		batch = "%s %s city %d %d" % [key,form,floori(p.x/96.0),floori(p.z/96.0)]
+	else:
+		batch = "%s %s %d %d" % [key, form, floori(p.x/32.0), floori(p.z/32.0)]
 	if not batches.has(batch):
 		batches[batch] = []
 	batches[batch].append(Transform3D(basis3.scaled_local(size), p))
@@ -103,7 +112,7 @@ func _commit() -> void:
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
 		node.material_override = materials[info[0]]
-		if info[0] in ["core", "glass", "fire"]:
+		if info[0] in ["core", "glass", "fire"] or (info[2]=="city" and info[0] in ["black","wood","gold"]):
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 	batches.clear()
@@ -154,16 +163,25 @@ func _atmosphere() -> void:
 		sky.sky_material = sunset
 		env.sky = sky
 		env.background_mode = Environment.BG_SKY
-		var sun := DirectionalLight3D.new()
+		sun = DirectionalLight3D.new()
 		sun.rotation_degrees = Vector3(-12,155,0)
 		sun.light_energy = 1.85
 		sun.light_color = Color("ffbb84")
 		sun.shadow_enabled = true
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		sun.directional_shadow_max_distance = 55.0
 		add_child(sun)
 	var world := WorldEnvironment.new()
+	environment = env
 	world.environment = env
 	add_child(world)
+
+func set_performance(enabled: bool):
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		environment.ssao_enabled = not enabled
+		environment.glow_enabled = not enabled
+	if sun:
+		sun.directional_shadow_max_distance = 30.0 if enabled else 55.0
 
 func build(z: Dictionary) -> void:
 	layout=z
@@ -190,6 +208,19 @@ func build(z: Dictionary) -> void:
 			while x < w and not grid[y*w+x]:
 				x += 1
 			_solid(Vector3((x+start)*1.5,8,(y+0.5)*CELL),Vector3((x-start)*CELL,16,CELL))
+	if zone != 9:
+		# Occlude only inside the solid wall footprint, never across a doorway.
+		get_viewport().use_occlusion_culling = true
+		for shape in body.get_children():
+			if shape.position.y < 1:continue
+			var block := BoxOccluder3D.new()
+			block.size = Vector3(shape.shape.size.x-.12,3.2,CELL-.12)
+			var occluder := OccluderInstance3D.new()
+			occluder.occluder = block
+			occluder.position = Vector3(shape.position.x,1.6,shape.position.z)
+			add_child(occluder)
+	else:
+		get_viewport().use_occlusion_culling = false
 	var heights := PackedFloat32Array()
 	heights.resize(w*h)
 	for i in w*h:
@@ -224,7 +255,9 @@ func build(z: Dictionary) -> void:
 	for r in z.rooms:
 		_chamber(r)
 	if zone == 9:
+		skyline = true
 		_city(center,w,h)
+		skyline = false
 	if zone in [5,9]:
 		_river(z,center)
 	_commit()
@@ -515,9 +548,9 @@ func _river(z: Dictionary,center: Vector3) -> void:
 	wet.set_shader_parameter("span",Vector2(z.w*CELL,z.h*CELL))
 	wet.set_shader_parameter("exterior",zone==9)
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(z.w*CELL,z.h*CELL)*1.8
-	plane.subdivide_depth = 160
-	plane.subdivide_width = 160
+	plane.size = Vector2(z.w*CELL,z.h*CELL)*(1.8 if zone==9 else 1.0)
+	plane.subdivide_depth = 110 if zone==9 else 92
+	plane.subdivide_width = plane.subdivide_depth
 	water = MeshInstance3D.new()
 	water.mesh = plane
 	water.position = center+UP*(0.095 if zone == 5 else -1.6)
@@ -537,7 +570,9 @@ func _process(delta: float) -> void:
 		if not camera:
 			return
 		var here := camera.global_position
-		lamps.sort_custom(func(a: Vector3,b: Vector3): return a.distance_squared_to(here) < b.distance_squared_to(here))
+		if here.distance_squared_to(last_sort) > 1.0:
+			last_sort = here
+			lamps.sort_custom(func(a: Vector3,b: Vector3): return a.distance_squared_to(here) < b.distance_squared_to(here))
 		for i in lights.size():
 			lights[i].position = lamps[i]
 			lights[i].visible = lamps[i].distance_squared_to(here)<1600.0
