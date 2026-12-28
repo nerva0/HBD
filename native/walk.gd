@@ -24,7 +24,9 @@ func run(game):
 			index+=1
 	elif "--free" in OS.get_cmdline_user_args():
 		ending="free"
-		for pair in [["b_cell",["p_mem_ring"]],["p_hammer",["p_m1","p_m2","p_m3"]],["p_sword",["p_m4","p_s1","p_mem_decree","p_m5","p_m6"]],["p_katana",["p_m7","statue_kon","statue_loshad","statue_medved","statue_sobaka","king_cache","p_m8"]]]:
+		# Heal before the extra tour of the four statues.
+		tasks.insert(tasks.find("p_katana")+1,"altar_ruins")
+		for pair in [["b_cell",["p_mem_ring"]],["p_hammer",["p_m1","p_m2","p_m3"]],["p_sword",["p_m4","p_s1","p_mem_decree","p_m5","p_m6"]],["altar_ruins",["p_m7","statue_kon","statue_loshad","statue_medved","statue_sobaka","king_cache","p_m8"]]]:
 			var index=tasks.find(pair[0])+1
 			for t in pair[1]:
 				tasks.insert(index,t)
@@ -87,7 +89,7 @@ func run(game):
 			if goal=="seal" and ending!="destroy" and g.exposed():
 				key(KEY_E if ending=="free" else KEY_R)
 				continue
-			if goal=="seal" or (goal=="b_seal" and not g.has("beast3")) or (goal=="forward" and not g.done(g.id)):continue
+			if goal=="seal" or (goal=="b_seal" and not g.has("beast3")) or (goal=="forward" and g.id!=8 and not g.done(g.id)):continue
 			key(KEY_E)
 			print("STEP ",tick," ",goal," hp=",g.r.hp," zone=",g.id)
 			tasks.pop_front()

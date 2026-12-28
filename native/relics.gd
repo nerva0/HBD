@@ -6,6 +6,24 @@ const DARK=Color("2b303c")
 var spin:Node3D
 var phase=0.
 var door=false
+var obstacle:StaticBody3D
+const PROP_LAYER=8
+
+func solid(size:Vector3):
+	obstacle=StaticBody3D.new()
+	obstacle.collision_layer=PROP_LAYER
+	obstacle.collision_mask=0
+	add_child(obstacle)
+	var shape=CollisionShape3D.new()
+	shape.shape=BoxShape3D.new()
+	shape.shape.size=size
+	shape.position.y=size.y*.5
+	obstacle.add_child(shape)
+
+func collect():
+	if obstacle:obstacle.collision_layer=0
+	hide()
+
 
 func mesh(parent,type,pos,scale3,c,lit=false):
 	var m=MeshInstance3D.new()
@@ -17,7 +35,7 @@ func mesh(parent,type,pos,scale3,c,lit=false):
 	if lit:
 		mat.emission_enabled=true
 		mat.emission=c
-		mat.emission_energy_multiplier=2.2
+		mat.emission_energy_multiplier=1.1 if parent==spin else 2.2
 	m.material_override=mat
 	m.mesh=type
 	m.position=pos
@@ -67,12 +85,14 @@ func make(it,game):
 		box(center*1.52,Vector3(.48,.48,.12),c,true).rotation.z=PI/4
 		return
 	if what=="chest":
+		solid(Vector3(1.52,.88,.97))
 		box(center*.42,Vector3(1.45,.84,.83),WOOD)
 		for x in [-.58,0,.58]:box(Vector3(x,.46,0),Vector3(.1,.84,.9),GOLD)
 		for y in [.1,.7]:box(center*y,Vector3(1.52,.07,.94),GOLD)
 		box(center*.66,Vector3(.22,.19,.97),GOLD,true)
 		return
 	if what=="throne":
+		solid(Vector3(3,1,2.2))
 		box(center*.5,Vector3(3,1,2.2),DARK)
 		box(Vector3(0,2,-.8),Vector3(2.5,4,.27),WOOD)
 		for i in range(-3,4):box(Vector3(i*.38,2,-.76),Vector3(.09,6.-abs(i)*.56,.36),GOLD)
@@ -85,6 +105,7 @@ func make(it,game):
 		return
 	var small=what=="pickup"
 	var w=.39 if small else .81
+	solid(Vector3(w*1.24,1.02,w*1.24))
 	for a in [[.12,.24,1.24,DARK],[.52,.7,.74,WOOD],[.87,.11,1.08,GOLD],[.97,.1,1.15,DARK]]:
 		box(center*a[0],Vector3(w*a[2],a[1],w*a[2]),a[3])
 	ring(center*.04,w*1.14,c,true)

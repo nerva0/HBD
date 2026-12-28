@@ -19,6 +19,8 @@ func interact(key):
 
 func run(game):
 	g=game
+	for sample in [[0,"0 душ"],[21,"21 душа"],[22,"22 души"],[104,"104 души"],[111,"111 душ"],[114,"114 душ"]]:
+		expect(g.hud.soul_count(sample[0]) == sample[1], sample[1])
 	var tree=g.get_tree()
 	g.new_game()
 	g.resume()
@@ -160,6 +162,7 @@ func run(game):
 	file.close()
 	g.restore()
 	expect(g.mode=="text" and g.id==0,"reject incomplete save")
+	await props()
 	await extras()
 	await survey()
 	for suffix in ["",".tmp",".bak"]:
@@ -179,6 +182,14 @@ func survey():
 	for n in g.data.route:
 		g.enter(int(n))
 		g.resume()
+		if n==0:
+			var file=item("p_file")
+			var approach=g.path_to(g.player.position,g.loc(file))
+			points+=1
+			expect(not approach.is_empty(),"reach file before opening gate")
+			g.player.position=approach[-1]
+			g.use()
+			expect(g.has("p_file"),"take file from approach")
 		for o in g.objects:
 			if o.what=="barrier":g.unlock(o)
 		await tree.physics_frame
@@ -189,10 +200,11 @@ func survey():
 			expect(not g.path_to(g.player.position,g.loc(o)).is_empty(),"path %d %s %s"%[n,o.what,o.key])
 		var q=PhysicsShapeQueryParameters3D.new()
 		q.shape=g.player.get_child(0).shape
-		q.collision_mask=1
+		q.collision_mask=1 | g.Relic.PROP_LAYER
 		var space=g.player.get_world_3d().direct_space_state
 		for c in g.zone.floorCells:
 			var p=Vector3(c.x*3+1.5,.92,c.y*3+1.5)
+			if g.grid.is_point_solid(g.cell(p)):continue
 			q.transform=Transform3D(Basis.IDENTITY,p)
 			q.motion=Vector3.ZERO
 			if not space.intersect_shape(q,1).is_empty():collisions.append([n,p,"center"])
@@ -270,3 +282,42 @@ func extras():
 	for k in ["6:0","6:1","6:2","tongue"]:g.flag(k)
 	g.resonate()
 	expect(g.echo==6,"echo bonuses")
+
+func props():
+	var tree=g.get_tree()
+	g.new_game()
+	g.resume()
+	await tree.physics_frame
+	var gate=item("b_cell")
+	expect("Сначала" in g.item_label(gate),"no sawing prompt before pickup")
+	interact("p_file")
+	expect("Перепилить" in g.item_label(gate),"sawing prompt with file")
+	g.unlock(gate)
+	var chest=item("c_dun_1")
+	var pos=g.loc(chest)
+	g.player.position=pos-Vector3.RIGHT*2
+	g.player.rotation.y=-PI/2
+	g.input_dir=Vector2.UP
+	for f in 45:await tree.physics_frame
+	expect(g.player.position.x<pos.x-1 and g.nearest==chest,"chest blocks walking")
+	g.dash=Vector3.RIGHT
+	g.dodge=.24
+	for f in 18:await tree.physics_frame
+	expect(g.player.position.x<pos.x-1,"chest blocks dodge")
+	g.use()
+	expect(g.has("c_dun_1") and not g.occupied.has(g.cell(pos)),"loot removes obstacle")
+	for f in 42:await tree.physics_frame
+	expect(g.player.position.x>pos.x+.8,"no invisible chest")
+	g.enter(5)
+	g.resume()
+	var bell=item("5:0")
+	g.player.position=g.loc(bell)
+	g.flag("5:0")
+	g.checkpoint()
+	g.restore()
+	await tree.physics_frame
+	expect(g.player.position.distance_to(g.loc(bell))>1.3 and g.has("5:0"),"recover legacy save inside bell")
+	g.input_dir=Vector2.UP
+	for f in 32:await tree.physics_frame
+	g.input_dir=Vector2.ZERO
+	expect(g.player.position.distance_to(g.loc(bell))>.85,"bell remains solid after activation")

@@ -249,7 +249,7 @@ func draw_map():
 
 func update_view():
 	var r=g.r
-	stats.text="%03d / %03d   ·   %d душ   ·   %d апт."%[r.hp,r.maxhp,r.souls,r.meds]
+	stats.text="%03d / %03d   ·   %s   ·   %d апт."%[r.hp,r.maxhp,soul_count(r.souls),r.meds]
 	hp.max_value=r.maxhp
 	hp.value=r.hp
 	energy.max_value=120 if g.has("buystamina") else 100
@@ -276,3 +276,13 @@ func update_view():
 			bossbar.text=("%s    %d / %d"%["СМОТРИТЕЛЬ" if e.kind=="warden" else "ПЯТЫЙ ЗВЕРЬ",max(0,e.hp),e.max_hp])
 			if e.shock>0:bossbar.text+="\nУдар по кругу   ·   прерви Отзвуком"
 			elif e.windup>0:bossbar.text+="\nЗамах   ·   рывок [Пробел]"
+
+func soul_count(amount: int) -> String:
+	var last = amount % 10
+	var ending = "душ"
+	if amount % 100 not in [11, 12, 13, 14]:
+		if last == 1:
+			ending = "душа"
+		elif last in [2, 3, 4]:
+			ending = "души"
+	return "%d %s" % [amount, ending]

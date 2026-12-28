@@ -18,6 +18,9 @@ var hud=HUD.new()
 var held:Node3D
 var lamp:OmniLight3D
 var grid=AStarGrid2D.new()
+var occupied={}
+# Scale the model and its camera-relative offset together to preserve projection.
+const VIEW_SCALE=.14
 var trail=PackedVector3Array()
 var foes=[]
 var objects=[]
@@ -79,7 +82,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  2       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  3       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -201,13 +204,45 @@ func cell(pos):
 func loc(o):
 	return Vector3(o.x,0,o.z)
 
+func cell_center(c):
+	return Vector3(c.x*3+1.5,0,c.y*3+1.5)
+
+func inside_prop(pos):
+	var key=cell(pos)
+	if not occupied.has(key):return false
+	var delta=(pos-cell_center(key)).abs()-occupied[key]*.5
+	return Vector2(maxf(0,delta.x),maxf(0,delta.z)).length()<.39
+
+func free_side(pos):
+	var best=Vector3.INF
+	var p=cell_center(cell(pos))
+	for dir in [Vector3.BACK,Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD]:
+		var next=p+dir*3
+		if not grid.is_in_boundsv(cell(next)) or grid.is_point_solid(cell(next)):continue
+		if next.distance_squared_to(pos)<best.distance_squared_to(pos):best=next
+	return best
+
 func path_to(a,b):
 	var path=PackedVector3Array()
-	if not grid.is_in_boundsv(cell(a)) or not grid.is_in_boundsv(cell(b)) or grid.is_point_solid(cell(b)):return path
-	for pt in grid.get_id_path(cell(a),cell(b)):
-		if pt!=cell(a):path.append(Vector3(pt.x*3+1.5,0,pt.y*3+1.5))
-	if not grid.is_point_solid(cell(b)) and (not path.is_empty() or cell(a)==cell(b)):
-		if path.is_empty() or not path[-1].is_equal_approx(b):path.append(b)
+	if not grid.is_in_boundsv(cell(a)) or not grid.is_in_boundsv(cell(b)):return path
+	var start=free_side(a) if occupied.has(cell(a)) else a
+	if start==Vector3.INF:return path
+	if occupied.has(cell(b)):
+		var center=cell_center(cell(b))
+		for dir in [Vector3.BACK,Vector3.LEFT,Vector3.RIGHT,Vector3.FORWARD]:
+			var near=center+dir*3
+			if not grid.is_in_boundsv(cell(near)) or grid.is_point_solid(cell(near)):continue
+			var approach=path_to(a,near)
+			if not approach.is_empty() and (path.is_empty() or approach.size()+1<path.size()):
+				approach.append(center+dir*1.7)
+				path=approach
+		return path
+	if grid.is_point_solid(cell(b)):return path
+	var ids=grid.get_id_path(cell(start),cell(b))
+	if ids.is_empty():return path
+	for pt in ids:
+		if pt!=cell(a):path.append(cell_center(pt))
+	if path.is_empty() or not path[-1].is_equal_approx(b):path.append(b)
 	return path
 
 func enter(n,back=false,restoring=false):
@@ -218,6 +253,7 @@ func enter(n,back=false,restoring=false):
 	zone=data.zones[id]
 	foes.clear()
 	objects.clear()
+	occupied.clear()
 	shots.clear()
 	trail.clear()
 	nearest=null
@@ -255,7 +291,7 @@ func enter(n,back=false,restoring=false):
 		for x in int(zone.w):grid.set_point_solid(Vector2i(x,y),zone.grid[int(y*zone.w+x)]==0)
 	player=CharacterBody3D.new()
 	player.collision_layer=4
-	player.collision_mask=3
+	player.collision_mask=3|Relic.PROP_LAYER
 	world.add_child(player)
 	var col=CollisionShape3D.new()
 	col.shape=CapsuleShape3D.new()
@@ -268,13 +304,14 @@ func enter(n,back=false,restoring=false):
 	cam.position.y=1.62
 	cam.current=true
 	cam.fov=settings.fov
-	cam.near=.04
+	cam.near=.018
 	lamp=OmniLight3D.new()
 	lamp.light_color=Color("ffdaa4") if id not in [2,8,5] else Color("acd9ff")
 	lamp.light_energy=2.1 if has("quiet") else 1.65
 	lamp.omni_range=12
 	lamp.omni_attenuation=1.4
 	cam.add_child(lamp)
+	lamp.position=Vector3(-.14,.12,.66)
 	var c=zone.content
 	player.position=loc(c.exit if back and c.exit!=null else c.spawn)
 	if restoring:
@@ -291,6 +328,13 @@ func enter(n,back=false,restoring=false):
 			add_item(item,item.type if k=="props" else k.left(-1))
 	for k in ["exit","backExit","cache"]:
 		if c[k]!=null:add_item(c[k],"cache" if k=="cache" else "exit")
+	# Old checkpoints could be inside an interaction pedestal.
+	if restoring and inside_prop(player.position):
+		var side=free_side(player.position)
+		if side!=Vector3.INF:
+			var center=cell_center(cell(player.position))
+			player.position=center.move_toward(side,1.72)
+			player.look_at(center)
 	for e in c.enemies:
 		if has(e.id) or (e.id=="bell_warden" and has("warden_released")):continue
 		if (has("cells") and e.id=="e_cr_1") or (has("water") and e.id=="bell6_e2") or (id==3 and has("crown") and e.type=="guard"):continue
@@ -317,6 +361,9 @@ func add_item(item,what):
 	world.add_child(o.node)
 	o.node.position=loc(o)
 	o.node.make(o,self)
+	if o.node.obstacle:
+		occupied[cell(loc(o))]=o.node.obstacle.get_child(0).shape.size
+		grid.set_point_solid(cell(loc(o)),true)
 	objects.append(o)
 
 func spawn(kind,uid,pos,stage=0):
@@ -370,7 +417,9 @@ func item_label(o):
 		"exit":return o.label
 		"altar":return "Алтарь душ"
 		"chest":return "Открыть сундук"
-		"barrier":return {"chain":"Перепилить цепь · держи E   %d%%"%int(chain*100/1.2),"cracked":"Разбить молотом [ЛКМ]","seal":"Открыть печать"}[o.type]
+		"barrier":
+			if o.type=="chain" and r.weapon!=0:return "Выбери напильник [1]" if has("p_file") else "Сначала возьми напильник в камере"
+			return {"chain":"Перепилить цепь · держи E   %d%%"%int(chain*100/1.2),"cracked":"Разбить молотом [ЛКМ]","seal":"Открыть печать"}[o.type]
 		"pickup":
 			if o.kind=="weapon":
 				for w in data.weapons:
@@ -405,7 +454,7 @@ func nearby():
 			best=d
 			nearest=o
 	if nearest:
-		var prefix="" if nearest.what=="barrier" and nearest.type=="cracked" else "[ E ]   "
+		var prefix="" if nearest.what=="barrier" and (nearest.type=="cracked" or (nearest.type=="chain" and r.weapon!=0)) else "[ E ]   "
 		action_text=prefix+item_label(nearest)
 	if answer_time>0:action_text="Подойди к Смотрителю и ответь   [ E ]"
 
@@ -438,7 +487,7 @@ func use():
 			return
 		"barrier":
 			if o.type!="seal":
-				if o.type=="chain" and r.weapon!=0:hint("Выбери напильник [1]")
+				if o.type=="chain" and r.weapon!=0:hint(item_label(o))
 				if o.type=="cracked":hint("Нужен молот из склепов [2]")
 				return
 			if not has("beast3"):
@@ -467,7 +516,7 @@ func use():
 			r.souls+=o.loot.souls
 			if o.loot.get("item")=="medkit":r.meds+=1
 			if o.loot.get("item")=="ammo":r.ammo+=o.loot.amount
-			hint("+%d душ"%o.loot.souls)
+			hint("+"+hud.soul_count(o.loot.souls))
 		"resonator":
 			if is_pledge(o):
 				var q=pledge()
@@ -510,7 +559,10 @@ func use():
 			else:hint("Нужны 8 записей, 3 воспоминания, 2 тайны и не более 25% здоровья Зверя")
 			return
 	flag(o.key)
-	o.node.hide()
+	if o.node.obstacle:
+		occupied.erase(cell(loc(o)))
+		grid.set_point_solid(cell(loc(o)),false)
+	o.node.collect()
 	checkpoint()
 
 func unlock(o):
@@ -545,13 +597,13 @@ func decide(key,dest):
 		story("Суд воды","Лина берёт трубку.\n\n— Ты запер нас поодиночке. Дай нам слово вместе.\n\nВернись к западной трубе школы, затем к серебряному горну и восточному колоколу. На каждом узле нажми E. Или иди дальше и реши всё сам.","",story.bind(intro.title,"\n\n".join(intro.lines)))
 
 func altar():
-	hud.page("altar","Алтарь душ","%d душ     /     Дар [G] заряжается за победы и парирование"%r.souls)
+	hud.page("altar","Алтарь душ","%s     /     Дар [G] заряжается за победы и парирование"%hud.soul_count(r.souls))
 	hud.option("Отойти    [Esc]",resume)
 	for k in data.spirits:
 		var s=data.spirits[k]
 		hud.option(("◆ " if r.spirit==k else "◇ ")+s.name+"  ·  "+s.desc,bless.bind(k))
 	for a in data.upgrades:
-		if not has("buy"+a.id):hud.option("%s   ·   %d душ   /   %s"%[a.name,a.cost,a.desc],buy.bind(a.id,a.cost))
+		if not has("buy"+a.id):hud.option("%s   ·   %s   /   %s"%[a.name,hud.soul_count(a.cost),a.desc],buy.bind(a.id,a.cost))
 	hud.option("Отдых    ·    15 душ",buy.bind("rest",15))
 	hud.option("Оберег    ·    25 душ",buy.bind("ward",25))
 
@@ -617,7 +669,7 @@ func equip(i):
 	if i<0:return
 	held=weapon_model(data.weapons[i].id)
 	cam.add_child(held)
-	held.scale=Vector3.ONE*POSES[i][4]
+	held.scale=Vector3.ONE*POSES[i][4]*VIEW_SCALE
 	pose(0)
 
 func pose(bob):
@@ -626,10 +678,10 @@ func pose(bob):
 	var arc=sin(PI*swing)
 	var block=minf(1,guard*7)
 	if r.weapon==4:
-		held.position=Vector3(p[0],p[1]+bob,p[2]+arc*.11)
+		held.position=VIEW_SCALE*Vector3(p[0],p[1]+bob,p[2]+arc*.11)
 		held.rotation=Vector3(p[3]+arc*.18,0,0)
 	else:
-		held.position=Vector3(p[0]-.48*arc-.18*block,p[1]+bob+.14*block,p[2]-.1*arc)
+		held.position=VIEW_SCALE*Vector3(p[0]-.48*arc-.18*block,p[1]+bob+.14*block,p[2]-.1*arc)
 		held.rotation=Vector3(p[3]-1.25*arc,.5*arc,arc+block*1.12)
 
 func weapon_name():
@@ -893,7 +945,7 @@ func _physics_process(dt):
 	var speed=8.05 if gallop>0 else (6.1 if sprint else 3.95)
 	var move=player.basis*Vector3(input_dir.x,0,input_dir.y)*speed
 	if dodge>0:move=dash*13
-	player.collision_mask=1 if dodge>0 else 3
+	player.collision_mask=Relic.PROP_LAYER | (1 if dodge>0 else 3)
 	move.y=-2
 	player.velocity=move
 	player.move_and_slide()
