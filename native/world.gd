@@ -1,5 +1,6 @@
 extends Node3D
 ## Static HBD scenery. Source coordinates are in metres, with +Z south.
+const Detail = preload("res://detail.gd")
 const CELL := 3.0
 const UP := Vector3.UP
 const SIDE := Vector3.RIGHT
@@ -32,6 +33,8 @@ var environment: Environment
 var sun: DirectionalLight3D
 var refresh := 0.0
 var skyline := false
+var window_group := ""
+var windows := {}
 var room_id := -1
 # Godot culls an entire MultiMesh at once. Keep walls with their source
 # room, even where an outer trim extends past the tile boundary.
@@ -57,6 +60,11 @@ func _stone(key: String, tint: Color, texture := "", scale := 1.0, rough := 0.8,
 			m.normal_texture = load(path + "normal.jpg")
 			m.normal_scale = 1.3
 			m.roughness_texture = load(path + "rough.jpg")
+		# Indoor masonry and regular tiles can use the built-in box UVs.
+		if key in ["floor","vault"] or (key=="wall" and zone!=9):
+			m.uv1_triplanar = false
+			m.uv1_world_triplanar = false
+			m.uv1_scale = Vector3.ONE
 	if glow > 0.0:
 		m.emission_enabled = true
 		m.emission = tint
@@ -85,6 +93,10 @@ func _palette() -> void:
 	ball.radial_segments = 10
 	ball.rings = 5
 	primitives.ball = ball
+	var small := SphereMesh.new()
+	small.radial_segments = 5
+	small.rings = 2
+	primitives.ball_far = small
 	for k in ["spire","pillar","bell","roof"]:
 		var shape := CylinderMesh.new()
 		shape.height = 1.0
@@ -92,10 +104,16 @@ func _palette() -> void:
 		shape.top_radius = {"spire":0.0,"pillar":0.5,"bell":0.31,"roof":0.0}[k]
 		shape.radial_segments = 4 if k == "roof" else 10
 		primitives[k] = shape
+		if k != "roof":
+			var low := shape.duplicate() as CylinderMesh
+			low.radial_segments = 6
+			primitives[k+"_far"] = low
 
 func _part(key: String, p: Vector3, size: Vector3, basis3 := Basis.IDENTITY, form := "box") -> void:
 	var batch: String
-	if skyline:
+	if window_group != "":
+		batch = "%s %s window %s" % [key,form,window_group]
+	elif skyline:
 		# Distant scenery lies outside the playable piers and their shadow range.
 		batch = "%s %s city %d %d" % [key,form,floori(p.x/96.0),floori(p.z/96.0)]
 	elif zone == 9:
@@ -116,20 +134,35 @@ func _part(key: String, p: Vector3, size: Vector3, basis3 := Basis.IDENTITY, for
 func _commit() -> void:
 	for batch: String in batches:
 		var info := batch.split(" ")
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = primitives[info[1]]
-		var transforms: Array = batches[batch]
-		mm.instance_count = transforms.size()
-		for i in transforms.size():
-			mm.set_instance_transform(i, transforms[i])
-		var node := MultiMeshInstance3D.new()
-		node.multimesh = mm
-		node.material_override = materials[info[0]]
-		if info[0] in ["core", "glass", "fire"] or info[2]=="city" or (info[2]=="pier" and info[0] in ["iron","gold"]):
+		var key := info[0]
+		var form := info[1]
+		var node := Detail.instances(self,primitives[form],batches[batch],materials[key])
+		if key in ["core", "glass", "fire"] or info[2] in ["city","window"] or (info[2]=="pier" and key in ["iron","gold"]):
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(node)
+		if info[2]=="window":
+			windows[info[3]].parts.append(node)
+		elif primitives.has(form+"_far") and info[2]!="city":
+			var proxy := Detail.instances(self,primitives[form+"_far"],batches[batch],materials[key])
+			proxy.cast_shadow = node.cast_shadow
+			Detail.link(proxy,[node],19.)
 	batches.clear()
+	if windows.is_empty():return
+	# At distance replace the separate frames, dark panes and lamps in
+	# each street section with one coloured plane per window in one draw.
+	var pane := QuadMesh.new()
+	pane.size = Vector2(.72,1.68)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.emission_enabled = true
+	mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	mat.emission = Color.WHITE
+	mat.emission_energy_multiplier = 4.
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for group in windows.values():
+		var proxy := Detail.instances(self,pane,group.transforms,mat,group.colors)
+		proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		Detail.link(proxy,group.parts,40.)
+	windows.clear()
 
 func _bar(key: String, a: Vector3, b: Vector3, width: float, depth := 0.0) -> void:
 	var d := b - a
@@ -546,11 +579,19 @@ func _city(center: Vector3,w: int,h: int) -> void:
 				if tower:
 					_bar("gold",p+UP*(high+peak-1),p+UP*(high+peak+2),0.14)
 					_part("core",p+UP*(high+peak),Vector3.ONE*0.45,Basis.IDENTITY,"ball")
+				window_group = "%s_%d" % [DIRECTIONS.find(d),floori((i+11)/5.)]
+				if not windows.has(window_group):
+					windows[window_group] = {"parts":[],"transforms":[],"colors":PackedColorArray()}
+				var group: Dictionary = windows[window_group]
 				for level in range(1,ceili(high/3.6)):
 					for offset: float in [-1.76,0.0,1.76]:
 						var sill := p-d*(r+0.07)+UP*(high-level*3.41)+b.x*offset
-						_part("fire" if rng.randf()<0.27 else "black",sill,Vector3(0.72,1.68,0.19),b)
+						var lit := rng.randf()<0.27
+						group.transforms.append(Transform3D(b,sill-d*.10))
+						group.colors.append(Color("ff913b").srgb_to_linear() if lit else Color("0d0e11").srgb_to_linear())
+						_part("fire" if lit else "black",sill,Vector3(0.72,1.68,0.19),b)
 						_part("wood",sill-d*0.12,Vector3(0.81,0.12,0.08),b)
+				window_group = ""
 
 func _river(z: Dictionary,center: Vector3) -> void:
 	var mask := Image.create(int(z.w),int(z.h),false,Image.FORMAT_R8)

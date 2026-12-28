@@ -26,7 +26,7 @@ static func preferences(path,settings):
 	for spec in [["volume",0,1],["fov",60,100],["scale",.5,1.],["sens",.0005,.007]]:
 		var v=s.get(spec[0])
 		if number(v):settings[spec[0]]=clampf(v,spec[1],spec[2])
-	for key in ["minimap","bob","performance"]:
+	for key in ["minimap","bob","performance","auto_scale"]:
 		if s.get(key) is bool:settings[key]=s[key]
 
 static func valid(s,data):

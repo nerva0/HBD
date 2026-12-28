@@ -46,7 +46,7 @@ var chain=0.
 var boss_timer=0.
 var chapter_time=0.
 var quick=[]
-var settings={"volume":.52,"sens":.0024,"fov":76,"scale":.88,"bob":true,"minimap":true,"performance":false}
+var settings={"volume":.52,"sens":.0024,"fov":76,"scale":.88,"bob":true,"minimap":true,"performance":false,"auto_scale":true}
 var qa=false
 var input_dir=Vector2.ZERO
 var weapon_asset=preload("res://assets/models/weapons.glb")
@@ -71,11 +71,14 @@ func _ready():
 	if qa:call_deferred("run_test")
 
 # Bound fragment work on Retina / 4K. The canvas keeps native resolution.
-const PERFORMANCE_PIXELS = 1920.0 * 1200.0
+const BALANCED_PIXELS = 2048.0 * 1280.0
+const PERFORMANCE_PIXELS = 1600.0 * 1000.0
 
 func render_scale_for(size:Vector2i) -> float:
-	if not settings.performance or size.x<=0 or size.y<=0:return settings.scale
-	return minf(settings.scale, maxf(.25, sqrt(PERFORMANCE_PIXELS/size.x/size.y)))
+	if size.x<=0 or size.y<=0:return settings.scale
+	if not settings.performance and not settings.auto_scale:return settings.scale
+	var budget=PERFORMANCE_PIXELS if settings.performance else BALANCED_PIXELS
+	return minf(settings.scale, maxf(.25, sqrt(budget/size.x/size.y)))
 
 func update_render_scale():
 	get_viewport().scaling_3d_scale=render_scale_for(get_window().size)
@@ -96,7 +99,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  6       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  7       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -144,7 +147,7 @@ func controls(start):
 func options(start):
 	quick=[menu if start else pause]
 	hud.page("options","Настройки","")
-	for a in [["volume","Громкость",0.,1.,.05],["sens","Чувствительность мыши",.0005,.007,.0001],["fov","Угол обзора",60,100,1],["scale","Масштаб 3D   ·   до 2,3 Мп в режиме производительности",.5,1.,.05]]:
+	for a in [["volume","Громкость",0.,1.,.05],["sens","Чувствительность мыши",.0005,.007,.0001],["fov","Угол обзора",60,100,1],["scale","Максимальный масштаб 3D",.5,1.,.05]]:
 		hud.label(hud.panel,a[1])
 		var slider=HSlider.new()
 		slider.min_value=a[2]
@@ -153,7 +156,7 @@ func options(start):
 		slider.value=settings[a[0]]
 		slider.value_changed.connect(change.bind(a[0]))
 		hud.panel.add_child(slider)
-	for opt in [["performance","Режим производительности"],["minimap","Мини-карта   [M]"],["bob","Качание камеры"]]:
+	for opt in [["performance","Режим производительности   ·   до 1,6 Мп"],["auto_scale","Автомасштаб в обычном режиме   ·   до 2,6 Мп"],["minimap","Мини-карта   [M]"],["bob","Качание камеры"]]:
 		hud.option(opt[1]+"   ·   "+("да" if settings[opt[0]] else "нет"),toggle_option.bind(opt[0],start))
 	hud.option("Назад",menu if start else pause)
 
@@ -167,6 +170,8 @@ func change(v,key):
 	if not qa and not Storage.write(OPTIONS,settings):hud.body.text="Не удалось сохранить настройки"
 
 func resume():
+	camera_step=Vector3.ZERO
+	bob_step=0.
 	mode="play"
 	hud.home.hide()
 	hud.play.show()
@@ -320,7 +325,10 @@ func enter(n,back=false,restoring=false):
 	player.add_child(col)
 	cam=Camera3D.new()
 	player.add_child(cam)
-	cam.position.y=1.62
+	camera_step=Vector3.ZERO
+	bob_step=0.
+	eye_height=1.62
+	cam.position.y=eye_height
 	cam.current=true
 	cam.fov=settings.fov
 	cam.near=.018
@@ -953,6 +961,18 @@ func summon():
 	sound.play("bell")
 	boss_timer=-1
 
+# Only smooth the translation between physics ticks. Mouse look remains
+# immediate, and combat always uses the current physics position.
+var camera_step := Vector3.ZERO
+var eye_height := 1.62
+var bob_step := 0.0
+
+func _process(_dt):
+	if mode!="play" or get_tree().paused:return
+	var remaining=1.0-Engine.get_physics_interpolation_fraction()
+	cam.position=Vector3.UP*eye_height-player.basis.inverse()*camera_step*remaining
+	cam.position.y-=bob_step*remaining
+
 func _physics_process(dt):
 	if mode!="play" or get_tree().paused:return
 	r.time+=dt
@@ -983,7 +1003,10 @@ func _physics_process(dt):
 			for e in foes:
 				if player.position.distance_to(e.position)<8:e.hear(player.position)
 	var bob=sin(step_phase)*minf(.022,dist*.32) if settings.bob else 0
-	cam.position.y=1.62+bob
+	camera_step=player.get_position_delta()
+	bob_step=1.62+bob-eye_height
+	eye_height=1.62+bob
+	cam.position=Vector3.UP*eye_height
 	nearby()
 	if nearest and nearest.what=="barrier" and nearest.type=="chain" and r.weapon==0 and (holding if qa else Input.is_physical_key_pressed(KEY_E)):
 		chain+=dt

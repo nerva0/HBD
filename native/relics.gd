@@ -1,4 +1,5 @@
 extends Node3D
+const Detail=preload("res://detail.gd")
 const GOLD=Color("f7bd61")
 const TEAL=Color("62eee5")
 const WOOD=Color("542d1c")
@@ -110,6 +111,16 @@ func ring(pos,r,c,flat=false,parent=self):
 	t.ring_segments=6
 	var m=mesh(parent,t,pos,Vector3.ONE*r,c,true)
 	if not flat:m.rotation.x=PI/2
+	if parent==self and flat:
+		var low=t.duplicate()
+		low.rings=16
+		low.ring_segments=4
+		var far=MeshInstance3D.new()
+		far.mesh=low
+		far.transform=m.transform
+		far.material_override=m.material_override
+		add_child(far)
+		Detail.link(far,[m],13.+r*4.)
 	return m
 
 # Keep each hinge and moving assembly independent. Box parts on the
@@ -140,6 +151,19 @@ func make(it,game):
 	build_parts(it,game)
 	batch_boxes(self)
 	if lid:batch_boxes(lid)
+	if it.what in ["barrier","chest"]:
+		var parts=find_children("*","GeometryInstance3D",true,false)
+		var boxes=[]
+		if lid:
+			boxes.append([Vector3(0,.44,0),Vector3(1.46,.86,.86),WOOD])
+			for x in [-.58,0.,.58]:
+				boxes.append([Vector3(x,.44,0),Vector3(.1,.88,.90),GOLD])
+			boxes.append([Vector3(0,.56,0),Vector3(1.52,.07,.94),GOLD])
+		else:
+			for i in range(-5,6):
+				boxes.append([Vector3(i*.28,1.9,0),Vector3(.095,3.8,.14),DARK])
+			for y in [.24,1.4,2.85]:boxes.append([Vector3.UP*y,Vector3(3,.15,.23),WOOD])
+		Detail.colored_boxes(self,boxes,parts)
 
 func build_parts(it,game):
 	var c=TEAL if it.what in ["altar","seal","exit","resonator"] else GOLD

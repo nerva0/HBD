@@ -249,10 +249,13 @@ func extras():
 	g.change(true,"minimap")
 	g.change(true,"performance")
 	expect(not g.world.environment.glow_enabled,"performance preset")
-	expect(is_equal_approx(g.render_scale_for(Vector2i(2880,1800)),2./3.),"Retina performance limit")
+	expect(is_equal_approx(g.render_scale_for(Vector2i(2880,1800)),1600./2880.),"Retina performance limit")
 	expect(is_equal_approx(g.render_scale_for(Vector2i(1280,720)),g.settings.scale),"respect smaller scale")
 	g.change(false,"performance")
+	expect(is_equal_approx(g.render_scale_for(Vector2i(2880,1800)),2048./2880.),"balanced limit")
+	g.change(false,"auto_scale")
 	expect(is_equal_approx(g.render_scale_for(Vector2i(3840,2160)),g.settings.scale),"restore full quality")
+	g.change(true,"auto_scale")
 	var old=g.r.duplicate(true)
 	old.erase("pitch")
 	expect(g.Storage.valid(old,g.data),"legacy format")
@@ -323,6 +326,10 @@ func props():
 	expect("Перепилить" in g.item_label(gate),"sawing prompt with file")
 	g.unlock(gate)
 	var chest=item("c_dun_1")
+	var proxy=chest.node.get_node("DistantAssembly")
+	expect(proxy.multimesh.instance_count==5 and proxy.visibility_range_begin_margin>0,"chest HLOD")
+	for part in chest.node.lid.get_children():
+		expect(part.get_node(part.visibility_parent)==proxy,"hinge linked to HLOD")
 	var pos=g.loc(chest)
 	g.player.position=pos-Vector3.RIGHT*2
 	g.player.rotation.y=-PI/2
