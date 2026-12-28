@@ -94,12 +94,16 @@ func apply_settings():
 func menu():
 	deaths=0
 	hud.page("menu","HBD IV","Город под водой","tide.png")
-	if FileAccess.file_exists(SAVE):hud.option("Продолжить",restore)
-	hud.option("Новая игра",confirm_new)
-	hud.option("Настройки",options.bind(true))
-	hud.option("Управление",controls.bind(true))
-	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  8       ·       GODOT   4.8",14,HUD.ICE)
+	if FileAccess.file_exists(SAVE):hud.menu_entry("Продолжить",restore)
+	hud.menu_entry("Новая игра",confirm_new)
+	hud.menu_gap(16)
+	hud.menu_entry("Настройки",options.bind(true))
+	hud.menu_entry("Управление",controls.bind(true))
+	hud.menu_entry("Создатели",credits.bind(true,true))
+	hud.menu_gap(16)
+	hud.menu_entry("Выход",get_tree().quit)
+	hud.menu_gap(16)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  9",14,HUD.ICE).horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -157,8 +161,8 @@ func controls(start):
 	hud.tab(footer,"Назад    [Esc]",quick[0])
 	hud.tab(footer,"Авторы",credits.bind(start))
 
-func credits(start):
-	quick=[controls.bind(start)]
+func credits(start,direct=false):
+	quick=[menu if direct else controls.bind(start)]
 	hud.page("credits","Авторы","Сюжет — Иван Игуменов\nИдея — Санечка\nРуководитель проекта — Кирилл\n\nHBD Development")
 	hud.option("Назад    [Esc]",quick[0])
 
@@ -387,6 +391,10 @@ func enter(n,back=false,restoring=false):
 	lamp.light_color=Color("ffdaa4") if id not in [2,8,5] else Color("acd9ff")
 	lamp.light_energy=2.1 if has("quiet") else 1.65
 	lamp.omni_range=12
+	if id==1:
+		lamp.omni_range=7.8
+		lamp.light_energy*=.78
+		lamp.light_color=Color("f7c58c")
 	lamp.omni_attenuation=1.4
 	cam.add_child(lamp)
 	lamp.position=Vector3(-.14,.12,.66)
@@ -463,7 +471,7 @@ func goal():
 	if id==0:
 		if not has("p_file"):return "Возьми напильник в камере"
 		if not has("b_cell"):return "У решётки удерживай E"
-	if id==3 and not has("b_seal"):return "Открой печать" if has("beast3") else "Прогони Зверя в руинах"
+	if id==3 and not has("b_seal"):return "Открой печать" if has("beast3") else "Прогони химеру в руинах"
 	if id==4:
 		if exposed():return "У печати реши судьбу города или добей Зверя"
 		return "Ослабь Зверя до четверти здоровья и подойди к печати"
@@ -488,7 +496,7 @@ func route_text():
 	if has("trial"):return "Суд воды   ·   Отзвук у печати [R]"
 	if has("hearing"):
 		for e in foes:
-			if e.kind=="chimera":return "Зверь   ·   "+("слева" if player.to_local(e.position).x<0 else "справа")
+			if e.kind=="chimera":return ("Пятый зверь" if e.stage==4 else "Химера")+"   ·   "+("слева" if player.to_local(e.position).x<0 else "справа")
 	return "J    Хроника      F    Лечение"
 
 func item_label(o):

@@ -26,6 +26,11 @@ const DASH_SPEED = 12.0
 const DASH_RANGE = 6.0
 const HIT_FLASH = 0.16
 
+func boss_title() -> String:
+	if kind=="warden":return "СМОТРИТЕЛЬ"
+	if kind!="chimera":return ""
+	return "ПЯТЫЙ ЗВЕРЬ" if stage==4 else "КОНЬ-ЛОШАДЬ-МЕДВЕДЬ-СОБАКА"
+
 var uid: String
 var kind: String
 var stage: int
@@ -92,6 +97,8 @@ func setup(enemy_kind: String, enemy_id: String, owner_game, boss_stage: int = 0
 				var source = mesh.get_active_material(i)
 				if source is BaseMaterial3D:
 					var mat = source.duplicate()
+					if stage in [1,2,3] and mat.emission_enabled:
+						mat.emission=Color("77dee0") if stage==1 else Color("8baaff") if stage==2 else Color("ffab42")
 					mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
 					mat.distance_fade_min_distance = 0.26
 					mat.distance_fade_max_distance = 0.72
@@ -200,7 +207,7 @@ func hit(amount:float, breaker:bool = false) -> float:
 			interrupt(0.62)
 			special_cd = 0.2
 			_play("Roar",0.65)
-			game.hint(["","","Зверь пробуждает ярость Медведя","Гончая берёт след","Печать открыта!"][phase])
+			game.hint(["","","Просыпается ярость Медведя","Гончая берёт след","Печать открыта!"][phase])
 	return amount
 
 func _warn(center: Vector3, radius: float):

@@ -192,6 +192,13 @@ func _atmosphere() -> void:
 	env.fog_light_color = env.background_color
 	env.fog_light_energy = 1.2
 	env.fog_sky_affect = 0.12
+	if zone == 1:
+		env.ambient_light_color = Color("708999")
+		env.ambient_light_energy = .135
+		env.fog_density = .055
+		env.fog_light_color = Color("0d1920")
+		env.fog_light_energy = .52
+		warm = Color("ffac60")
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		env.ssao_enabled = true
 		env.ssao_radius = 1.25
@@ -314,7 +321,7 @@ func build(z: Dictionary) -> void:
 	_commit()
 	for i in mini(lamps.size(),10):
 		var light := OmniLight3D.new()
-		light.omni_range = 9.5
+		light.omni_range = 6.8 if zone==1 else 9.5
 		light.omni_attenuation = 1.35
 		light.light_color = warm
 		light.visible = false
@@ -335,7 +342,7 @@ func _wall(p: Vector3, b: Basis, height: float, passage: bool, n: int) -> void:
 			_part("gold" if zone in [4,7] else "iron",col+UP*y,Vector3(0.58,0.10,0.58),b)
 	if passage:
 		if n%3 == 0:
-			_part("trim",p+inward*0.75+UP*(height-0.10),Vector3(0.33,0.22,1.52),b)
+			_part("trim",p+inward*0.75+UP*(height-0.10),Vector3(0.33,0.22,1.5),b)
 			_bar("trim",p+UP*(height-0.9),p+inward*0.85+UP*height,0.22)
 		return
 	if zone == 0 and n%3 == 1:
@@ -368,7 +375,7 @@ func _wall(p: Vector3, b: Basis, height: float, passage: bool, n: int) -> void:
 		_part("gold",hanging+UP*1.53,Vector3(1.70,0.09,0.10),b)
 		for side: int in [-1,1]:
 			_part("gold",hanging+along*0.58*side+inward*0.03,Vector3(0.055,3.11,0.025),b)
-			_part("gold",hanging+inward*0.045,Vector3(0.08,1.40,0.045),b*Basis(FRONT,side*0.49))
+			_part("gold",hanging+inward*(.055+.006*side),Vector3(0.08,1.40,0.045),b*Basis(FRONT,side*0.49))
 	elif zone == 1 and n%2 == 1:
 		for row in 3:
 			var tomb := p+UP*(0.66+0.93*row)
@@ -396,6 +403,13 @@ func _lancet(p: Vector3,b: Basis,height: float) -> void:
 		_bar("trim",edge,lintel+UP*1.06,0.2)
 	_part("trim",lintel-UP*h,Vector3(2.14,0.17,0.54),b)
 
+# Stagger neighbouring voussoirs in depth. Coplanar outer faces at the
+# joints caused the stone grain to alternate as the camera moved.
+func _arch_stone(a:Vector3,b:Vector3,normal:Vector3,width:float,depth:float,index:int):
+	var y := (b-a).normalized()
+	var basis3 := Basis(y.cross(normal),y,normal)
+	_part("trim",(a+b)*.5,Vector3(width,a.distance_to(b)+width*.15,depth+.024*(index%2)),basis3)
+
 func _gateway(p: Vector3,b: Basis) -> void:
 	for s: int in [-1,1]:
 		var spring := p+b.x*s*1.39
@@ -405,7 +419,7 @@ func _gateway(p: Vector3,b: Basis) -> void:
 		for i in range(1,6):
 			var t := i*0.2
 			var next := p+b.x*s*1.39*(1-t*t)+UP*(2.25+1.06*t)
-			_bar("trim",prev,next,0.30)
+			_arch_stone(prev,next,b.z,.30,.30,i+int(s>0))
 			prev = next
 	_part("gold",p+UP*3.23,Vector3(0.32,0.32,0.4),b*Basis(FRONT,PI/4))
 	_part("core",p+UP*3.23-b.z*0.21,Vector3(0.14,0.14,0.062),b*Basis(FRONT,PI/4))
@@ -422,10 +436,18 @@ func _sconce(t: Dictionary) -> void:
 	lamps.append(p-d*0.41+UP*0.09)
 
 func _ring(key: String, p: Vector3, r: float, width: float, tilt := Basis.IDENTITY) -> void:
-	var steps := 36
-	for i in steps:
-		var a := tilt*Basis(UP,TAU*i/steps)
-		_part(key,p+a.x*r,Vector3(width,width,r*0.178),a)
+	# A continuous tube replaces overlapping boxes with coincident top faces.
+	var hoop := TorusMesh.new()
+	hoop.outer_radius = r+width*.5
+	hoop.inner_radius = r-width*.5
+	hoop.rings = 64
+	hoop.ring_segments = 5
+	var node := MeshInstance3D.new()
+	node.mesh = hoop
+	node.material_override = materials[key]
+	node.transform = Transform3D(tilt,p)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
 
 func _chamber(r: Dictionary) -> void:
 	var c := Vector3((r.x+r.w*0.5)*CELL,0,(r.y+r.h*0.5)*CELL)
@@ -445,7 +467,7 @@ func _chamber(r: Dictionary) -> void:
 				for j in range(1,8):
 					var t := j/7.0
 					var end := center+SIDE*s*rx*(1.0-t*t)+UP*(high-rise+rise*t)
-					_bar("trim",prev,end,0.37,0.42)
+					_arch_stone(prev,end,FRONT,.37,.42,j+int(s>0))
 					prev = end
 			_part("gold",center+UP*(high-0.23),Vector3(0.59,0.40,0.59),Basis.IDENTITY,"bell")
 	if r.id in ["hall","throne","guard","spirits","lab","icehall"]:
@@ -480,12 +502,12 @@ func _chamber(r: Dictionary) -> void:
 				_part("core",q+UP*0.26,Vector3(0.087,0.43,0.087),Basis.IDENTITY,"spire")
 				if j%3 == 0:
 					_bar("iron",q,c+UP*high,0.06)
-		_ring("gold",c+UP*0.012,rx*0.48,0.027)
-		_ring("gold",c+UP*0.012,rx*0.5,0.027)
+		_ring("gold",c+UP*(.046 if zone==4 else .022),rx*0.48,0.027)
+		_ring("gold",c+UP*(.046 if zone==4 else .022),rx*0.5,0.027)
 		var fill := OmniLight3D.new()
 		fill.position = hub-UP*(3.45 if zone in [5,7,8] else 0.55)
 		fill.light_color = hue
-		fill.light_energy = 1.95
+		fill.light_energy = .38 if zone==1 else 1.95
 		fill.omni_attenuation = 0.58
 		fill.omni_range = maxf(rx,rz)*1.13
 		add_child(fill)
@@ -510,7 +532,7 @@ func _chamber(r: Dictionary) -> void:
 				_part("trim",plinth+UP*0.49,Vector3(0.68,0.98,2.42))
 				_part("vault",plinth+UP*1.055,Vector3(0.72,0.16,2.56))
 				_part("gold",plinth+UP*1.15,Vector3(0.11,0.03,2.13))
-				_part("gold",plinth+UP*1.15-FRONT*0.60,Vector3(0.59,0.03,0.12))
+				_part("gold",plinth+UP*1.15-FRONT*0.60+UP*.006,Vector3(0.59,0.03,0.12))
 				_solid(plinth+UP*0.56,Vector3(0.70,1.12,2.56))
 
 func _school(c: Vector3,rx: float,rz: float) -> void:
@@ -638,4 +660,4 @@ func _process(delta: float) -> void:
 		refresh = 0.24
 	for lamp in lights:
 		var t := time+lamp.position.x*0.6+lamp.position.z
-		lamp.light_energy = 4.1 + 0.31*sin(t*7.0) + 0.21*sin(t*13.48)
+		lamp.light_energy = (2.5 if zone==1 else 4.1) + 0.31*sin(t*7.0) + 0.21*sin(t*13.48)

@@ -2,6 +2,8 @@
 
 ## v4
 
+Шрифт [Ruslan Display](https://github.com/google/fonts/tree/main/ofl/ruslandisplay) — Copyright 2011 Oleg Snarsky, Denis Masharov, Vladimir Rabdu. Лицензия [SIL Open Font License 1.1](../native/assets/fonts/OFL.txt) включена в сборки.
+
 Движок [Godot Engine](https://godotengine.org/license/) распространяется по лицензии MIT. Материалы прежних версий перенесены в native/assets. Иллюстрации tide.png и king.png созданы с ImageGen, модель Зверя собрана скриптом Blender проекта. Короткие эффекты синтезируются в sfx.gd. Источники материалов и авторы предыдущих версий указаны ниже.
 
 ## v3

@@ -1,8 +1,11 @@
 extends CanvasLayer
 
-const GOLD=Color("f4ca89")
+const DISPLAY=preload("res://assets/fonts/RuslanDisplay-Regular.ttf")
+const GOLD=Color("eac994")
+var ink:ColorRect
+var brush:StyleBoxTexture
 const INK=Color("07141cf5")
-const ICE=Color("a3d8d8")
+const ICE=Color("cdb89a")
 const WHITE=Color("f7ead5")
 var g
 var home:Control
@@ -53,7 +56,7 @@ func label(parent,text,size=20,color=WHITE):
 func box(color):
 	var s=StyleBoxFlat.new()
 	s.bg_color=color
-	s.set_corner_radius_all(14)
+	s.set_corner_radius_all(4)
 	s.content_margin_left=18
 	s.content_margin_right=18
 	s.content_margin_top=12
@@ -79,18 +82,36 @@ func meter(parent,color):
 	b.size.y=9
 	return b
 
+func painted_stripe():
+	var im=Image.create(320,48,false,Image.FORMAT_RGBA8)
+	var rng=RandomNumberGenerator.new()
+	rng.seed=451
+	for y in 48:
+		var margin=rng.randi_range(0,7)
+		for x in range(margin,320-margin):
+			var rim=minf(y,47-y)
+			var color=Color("9e3629")*rng.randf_range(.85,1.12)
+			color.a=clampf((rim-rng.randf_range(.2,2.1))*.68,0.,1.)
+			im.set_pixel(x,y,color)
+	var style=StyleBoxTexture.new()
+	style.texture=ImageTexture.create_from_image(im)
+	style.content_margin_top=8
+	style.content_margin_bottom=8
+	return style
+
 func setup(owner_game):
 	g=owner_game
+	brush=painted_stripe()
 	face.font_names=PackedStringArray(["Palatino","Palatino Linotype","Georgia","DejaVu Serif"])
-	ui.font_names=PackedStringArray(["Avenir Next","Segoe UI","DejaVu Sans"])
+	ui.font_names=PackedStringArray(["Georgia","Palatino Linotype","DejaVu Serif"])
 	ui.font_weight=500
 	play=full(Control.new(),self)
 	play.hide()
 	red=full(ColorRect.new(),play)
 	red.color=Color(1,0,0,0)
 	glass=PanelContainer.new()
-	var frame=box(Color("06141cde"))
-	frame.set_corner_radius_all(21)
+	var frame=box(Color("161311df"))
+	frame.set_corner_radius_all(5)
 	frame.set_border_width_all(1)
 	frame.border_color=Color("dfbb764f")
 	glass.add_theme_stylebox_override("panel",frame)
@@ -102,7 +123,7 @@ func setup(owner_game):
 	glass.add_child(stack)
 	stack.add_theme_constant_override("separation",8)
 	location=label(stack,"",22,GOLD)
-	location.add_theme_font_override("font",face)
+	location.add_theme_font_override("font",DISPLAY)
 	stats=label(stack,"",17)
 	hp=meter(stack,Color("e96152"))
 	energy=meter(stack,Color("72dbcd"))
@@ -143,6 +164,11 @@ func setup(owner_game):
 	backdrop.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	backdrop.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	dark=full(ColorRect.new(),home)
+	ink=ColorRect.new()
+	home.add_child(ink)
+	ink.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ink.material=ShaderMaterial.new()
+	ink.material.shader=preload("res://menu_ink.gdshader")
 	scroll=ScrollContainer.new()
 	home.add_child(scroll)
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
@@ -175,6 +201,10 @@ func layout_hud():
 	impact.position=center+Vector2(-150,28)
 
 func layout_page():
+	if g.mode=="menu":
+		ink.size=Vector2(510,home.size.y)
+		scroll.position=Vector2(43,(home.size.y-780)*.5)
+		return
 	scroll.position.x=105 if backdrop.visible else (home.size.x-panel.custom_minimum_size.x)*.5
 	scroll.position.y=(home.size.y-900)*.5+(145 if g.mode=="menu" else 66)
 
@@ -187,27 +217,60 @@ func page(mode,headline,description="",art="",wide=false):
 	for n in panel.get_children():
 		panel.remove_child(n)
 		n.queue_free()
+	ink.visible=mode=="menu"
 	backdrop.visible=art!=""
 	if art!="":backdrop.texture=load("res://assets/img/"+art)
-	dark.color=Color("02090d22") if mode=="menu" else Color("010810db")
-	var w=1120 if wide else (485 if mode=="menu" else 790)
+	dark.color=Color("02090d22") if mode=="menu" else Color("0e0b0ae6")
+	var w=1120 if wide else (332 if mode=="menu" else 790)
 	var compact=mode in ["controls","altar","journal","reading"]
-	if compact:dark.color=Color("010810ed")
+	if compact:dark.color=Color("0e0b0aed")
 	panel.add_theme_constant_override("separation",9 if compact else 13)
-	scroll.size=Vector2(w+24,788 if compact else 746)
+	scroll.size=Vector2(w+24,788 if compact or mode=="menu" else 746)
 	scroll.scroll_vertical=0
 	panel.custom_minimum_size.x=w
 	layout_page()
-	label(panel,"В А Л Ь Д Х Е Й М     /     H B D    I V" if mode!="menu" else "П О Д З Е М Е Л Ь Е     В А Л Ь Д Х Е Й М А",15,ICE)
-	title=label(panel,headline,106 if mode=="menu" else 40,WHITE)
-	title.add_theme_font_override("font",face)
+	if mode=="menu":
+		label(panel,"✦     В А Л Ь Д Х Е Й М     ✦",16,GOLD).horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		title=label(panel,headline,84,WHITE)
+		title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_font_override("font",DISPLAY)
+		body=label(panel,description,30,GOLD)
+		body.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		body.add_theme_font_override("font",DISPLAY)
+		menu_gap(35)
+		return
+	label(panel,"В А Л Ь Д Х Е Й М     /     H B D    I V",15,ICE)
+	title=label(panel,headline,37 if headline.length()<30 else 31,WHITE)
+	title.add_theme_font_override("font",DISPLAY)
 	title.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	body=label(panel,description,30 if mode=="menu" else 23,GOLD if mode=="menu" else WHITE)
+	body=label(panel,description,23,WHITE)
 	body.add_theme_font_override("font",face)
 	body.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	body.add_theme_constant_override("line_spacing",5)
 	body.visible=not compact or not description.is_empty()
 	panel.add_child(HSeparator.new())
+
+func menu_gap(height):
+	var gap=Control.new()
+	gap.custom_minimum_size.y=height
+	panel.add_child(gap)
+
+func menu_entry(text,callback):
+	var b=Button.new()
+	b.text=text
+	b.add_theme_font_override("font",ui)
+	b.add_theme_font_size_override("font_size",25)
+	b.add_theme_color_override("font_color",Color("d6cbb9"))
+	for state in ["hover","focus","pressed"]:
+		b.add_theme_color_override("font_"+state+"_color",WHITE)
+		b.add_theme_stylebox_override(state,brush)
+	b.add_theme_stylebox_override("normal",StyleBoxEmpty.new())
+	b.custom_minimum_size.y=54
+	b.pressed.connect(callback)
+	b.mouse_entered.connect(b.grab_focus)
+	panel.add_child(b)
+	if panel.find_children("*","Button",false,false).size()==1:b.grab_focus()
+	return b
 
 func option(text,callback,parent=null):
 	var b=Button.new()
@@ -217,11 +280,11 @@ func option(text,callback,parent=null):
 	b.add_theme_font_size_override("font_size",20)
 	b.add_theme_color_override("font_color",WHITE)
 	b.add_theme_color_override("font_hover_color",GOLD)
-	var normal=box(Color("0b1c28e0"))
+	var normal=box(Color("211c18eb"))
 	normal.set_border_width_all(1)
 	normal.border_color=Color("cba36575")
 	b.add_theme_stylebox_override("normal",normal)
-	b.add_theme_stylebox_override("hover",box(Color("21414ae8")))
+	b.add_theme_stylebox_override("hover",box(Color("883224ef")))
 	b.add_theme_stylebox_override("pressed",box(Color("735536")))
 	var focus=box(Color.TRANSPARENT)
 	focus.set_border_width_all(2)
@@ -252,7 +315,7 @@ func tab(parent,caption,callback,selected=false):
 	b.alignment=HORIZONTAL_ALIGNMENT_CENTER
 	b.add_theme_font_size_override("font_size",18)
 	if selected:
-		b.add_theme_stylebox_override("normal",box(Color("23454e")))
+		b.add_theme_stylebox_override("normal",box(Color("832f25")))
 		b.add_theme_color_override("font_color",GOLD)
 	return b
 
@@ -260,8 +323,8 @@ func offer(parent,caption,description,badge,callback,selected=false,locked=false
 	var b=option("",callback,parent)
 	b.accessibility_name=caption+"  "+description+"  "+badge
 	b.disabled=locked
-	b.add_theme_stylebox_override("disabled",box(Color("0b1821ad")))
-	if selected:b.add_theme_stylebox_override("normal",box(Color("21414a")))
+	b.add_theme_stylebox_override("disabled",box(Color("271e18d0")))
+	if selected:b.add_theme_stylebox_override("normal",box(Color("832f25")))
 	var details=VBoxContainer.new()
 	b.add_child(details)
 	details.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT,Control.PRESET_MODE_MINSIZE,10)
@@ -270,7 +333,7 @@ func offer(parent,caption,description,badge,callback,selected=false,locked=false
 	var name_label=label(header,caption,19,WHITE)
 	name_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	label(header,badge,17,ICE if locked or selected else GOLD)
-	var desc=label(details,description,16,Color("bdd0d4"))
+	var desc=label(details,description,16,Color("ddcdbb"))
 	desc.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	for child in [details,header,name_label,header.get_child(1),desc]:
 		child.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -292,7 +355,7 @@ func key_group(heading,bindings):
 		var key=label(line,binding[0],18,ICE)
 		key.custom_minimum_size.x=136
 		key.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		var keycap=box(Color("16303de6"))
+		var keycap=box(Color("493025e6"))
 		keycap.set_content_margin_all(0)
 		keycap.set_corner_radius_all(6)
 		key.add_theme_stylebox_override("normal",keycap)
@@ -401,7 +464,7 @@ func update_view():
 	for e in g.foes:
 		if not is_instance_valid(e):continue
 		if e.kind in ["warden","chimera"]:
-			caption=("%s    %d / %d"%["СМОТРИТЕЛЬ" if e.kind=="warden" else "ПЯТЫЙ ЗВЕРЬ",max(0,e.hp),e.max_hp])
+			caption=("%s    %d / %d"%[e.boss_title(),max(0,e.hp),e.max_hp])
 			if e.shock>0:caption+="\nУдар по кругу   ·   прерви Отзвуком"
 			elif e.windup>0:caption+="\nЗамах   ·   рывок [Пробел]"
 

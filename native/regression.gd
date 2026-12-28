@@ -175,6 +175,7 @@ func run(game):
 	g.restore()
 	expect(g.mode=="text" and g.id==0,"reject incomplete save")
 	await props()
+	await presentation()
 	await menus()
 	await extras()
 	await survey()
@@ -235,6 +236,38 @@ func settle_ui():
 func fits_page(tag):
 	await settle_ui()
 	expect(g.hud.panel.size.y<=g.hud.scroll.size.y and not g.hud.scroll.get_v_scroll_bar().visible,tag+" fits without scrolling")
+
+func presentation():
+	g.new_game()
+	g.resume()
+	var gate=item("b_cell")
+	var lock=gate.node.find_children("*","MeshInstance3D",false,false).filter(func(part):return part.mesh is TorusMesh)
+	expect(lock.size()==1 and lock[0].position.z<-.14,"chain ring clears crossbar")
+	for k in ["floor","wall","iron","wood","trim","vault","slate"]:
+		var material=g.world.materials[k]
+		for texture in [material.albedo_texture,material.normal_texture,material.roughness_texture]:
+			if texture and DisplayServer.get_name()!="headless":
+				expect(texture.get_image().has_mipmaps(),"mip levels "+k)
+	for stage in [1,2,3,4]:
+		g.enter(stage)
+		g.resume()
+		g.boss_timer=.001
+		await g.get_tree().physics_frame
+		await g.get_tree().physics_frame
+		var bosses=g.foes.filter(func(e):return e.kind=="chimera")
+		expect(bosses.size()==1 and bosses[0].stage==stage,"boss stage "+str(stage))
+		var expected="ПЯТЫЙ ЗВЕРЬ" if stage==4 else "КОНЬ-ЛОШАДЬ-МЕДВЕДЬ-СОБАКА"
+		expect(g.hud.bossbar.text.begins_with(expected),"boss title "+str(stage))
+		if stage==1:
+			expect(g.world.environment.ambient_light_energy<.2 and g.lamp.omni_range<9,"crypt lighting")
+		if stage==2:expect(g.lamp.omni_range==12,"restore torch after crypt")
+	g.menu()
+	await fits_page("main menu")
+	expect(g.hud.ink.visible,"menu panel")
+	g.credits(true,true)
+	g.quick[0].call()
+	expect(g.mode=="menu","credits return")
+	g.resume()
 
 func menus():
 	g.new_game()

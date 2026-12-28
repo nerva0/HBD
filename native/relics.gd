@@ -181,7 +181,13 @@ func build_parts(it,game):
 		for i in range(-5,6):
 			box(Vector3(i*.28,1.9,0),Vector3(.095,3.8,.14),DARK)
 		for y in [.24,1.4,2.85]:box(center*y,Vector3(3,.15,.23),WOOD)
-		ring(center*1.4,.42,GOLD)
+		# The file is used from the cell (-local Z). Mount the lock outside
+		# the crossbar instead of inside the bars.
+		var front=Vector3.FORWARD if it.type=="chain" else Vector3.BACK
+		var lock=center*1.4+front*.16
+		box(lock,Vector3(.32,.33,.075),DARK)
+		ring(lock+front*.062,.34,GOLD)
+		box(lock+front*.065,Vector3(.12,.12,.04),GOLD,true).rotation.z=PI/4
 		return
 	if what=="exit":
 		door=true

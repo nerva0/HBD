@@ -9,7 +9,16 @@ project=$(mktemp -d "${TMPDIR:-/tmp}/hbd-bench.XXXXXXXX")
 trap 'rm -rf "$project"' EXIT
 rsync -a --exclude dist ./ "$project/"
 sed '/^func run_test()/,$d' main.gd > "$project/main.gd"
-cat ../tools/benchmark.gd >> "$project/main.gd"
+if [ "${1:-}" = "--survey" ]; then
+    cat ../tools/survey.gd >> "$project/main.gd"
+    mkdir -p dist
+    output=$(mktemp -d "$PWD/dist/survey.XXXXXXXX")
+    export HBD_SURVEY_DIR="$output"
+    echo "Survey output: $output"
+    RESOLUTION=${RESOLUTION:-1152x720}
+else
+    cat ../tools/benchmark.gd >> "$project/main.gd"
+fi
 if [ ! -d "$project/.godot/imported" ]; then
     "$engine" --headless --path "$project" --import
 fi
