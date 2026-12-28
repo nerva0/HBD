@@ -82,7 +82,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  3       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  4       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -103,13 +103,15 @@ func checkpoint():
 	r.pitch=cam.rotation.x
 	if not Storage.write(SAVE,r):hint("Не удалось обновить сохранение")
 
-func restore():
+func restore(after_defeat=false):
 	var saved=Storage.read(SAVE)
 	if not Storage.valid(saved,data):
 		story("Сохранение недоступно","Файл повреждён или несовместим. Исходная запись оставлена без изменений.","",menu)
 		return
 	r=saved
-	deaths=max(deaths,r.deaths)
+	if after_defeat:
+		r.hp=maxf(r.hp,ceilf(r.maxhp*0.5))
+	deaths=maxi(deaths,int(r.deaths))
 	r.deaths=deaths
 	enter(int(r.place[0]),false,true)
 
@@ -636,7 +638,7 @@ func finish(k):
 	var flags=["cells","brace","warden_released","broadcast"]
 	for i in 4:text+=data.epilogues[int(has(flags[i]))][i]+" "
 	hud.page("ending",a.title,text,"tide.png" if k=="council" else "ending_"+k+".jpg")
-	hud.label(hud.panel,"%d мин    /    %d записей    /    %d смертей"%[r.time/60,r.notes.size(),r.deaths])
+	hud.label(hud.panel,"%d мин    /    Записи  %d    /    Смерти  %d"%[r.time/60,r.notes.size(),r.deaths])
 	hud.option("В меню",menu)
 	if not qa:
 		var f=FileAccess.open("user://"+k+".txt",FileAccess.WRITE)
@@ -649,7 +651,7 @@ var gallop=0.
 var breath=0.
 var drown=0.
 var lure=0.
-var deaths=0
+var deaths: int = 0
 var result=""
 var holding=false
 var contact=0.
@@ -730,7 +732,7 @@ func hurt(amount,source,parryable):
 			point.deaths=deaths
 			if not Storage.write(SAVE,point):push_warning("Не удалось записать счётчик смертей")
 		hud.page("dead","Под водой",["На дне видны ступени. Ты помнишь, кто приказал убрать перила.","Лина продолжает стучать. Два раза. Пауза. Два раза.","На этот раз в отражении у тебя на голове корона."][(deaths-1)%3])
-		hud.option("Вернуться к последней записи",restore)
+		hud.option("Вернуться к последней записи   ·   минимум 50% здоровья",restore.bind(true))
 		hud.option("В меню",menu)
 
 func projectile(source,damage):

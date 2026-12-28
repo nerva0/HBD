@@ -86,6 +86,16 @@ func setup(enemy_kind: String, enemy_id: String, owner_game, boss_stage: int = 0
 	pieces = model.find_children("*","MeshInstance3D",true,false)
 	for mesh in pieces:
 		mesh.extra_cull_margin = 1.8
+		# Fade only the fragments that would cover the camera during a lunge.
+		if stage or kind=="warden":
+			for i in mesh.mesh.get_surface_count():
+				var source = mesh.get_active_material(i)
+				if source is BaseMaterial3D:
+					var mat = source.duplicate()
+					mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+					mat.distance_fade_min_distance = 0.26
+					mat.distance_fade_max_distance = 0.72
+					mesh.set_surface_override_material(i,mat)
 	anim = model.find_child("*AnimationPlayer*",true,false)
 	if anim:
 		for clip in ["Idle","Walk","Move","Run"]:

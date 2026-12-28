@@ -57,6 +57,18 @@ func run(game):
 	g.menu()
 	g.restore()
 	expect(g.r.deaths==1 and g.r.hp>0,"death count after menu")
+	g.r.hp=1
+	g.checkpoint()
+	g.restore()
+	expect(g.r.hp==1,"ordinary load preserves low health")
+	for count in range(2, 5):
+		await tree.physics_frame
+		g.hurt(1000,null,false)
+		expect(g.mode=="dead" and tree.paused,"death after reload %d" % count)
+		g.restore(true)
+		expect(g.r.hp==50,"retry restores half health")
+		expect(g.r.deaths==count and g.r.hp>0,"restored death %d" % count)
+	g.r.hp=g.r.maxhp
 	g.r.souls=200
 	g.altar()
 	g.buy("hp",60)
