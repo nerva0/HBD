@@ -99,7 +99,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  7       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  8       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -109,6 +109,7 @@ func confirm_new():
 	else:new_game()
 
 func new_game():
+	journal_section=0
 	result=""
 	deaths=0
 	r={"flags":[],"notes":[],"owned":[],"weapon":-1,"hp":100.,"maxhp":100.,"st":100.,"meds":1,"ammo":0,"souls":0,"favor":100,"spirit":"","ward":0,"statues":0,"time":0.,"deaths":0}
@@ -126,6 +127,7 @@ func restore(after_defeat=false):
 		story("Сохранение недоступно","Файл повреждён или несовместим. Исходная запись оставлена без изменений.","",menu)
 		return
 	r=saved
+	journal_section=0
 	if after_defeat:
 		r.hp=maxf(r.hp,ceilf(r.maxhp*0.5))
 	deaths=maxi(deaths,int(r.deaths))
@@ -141,8 +143,24 @@ func pause():
 
 func controls(start):
 	quick=[menu if start else pause]
-	hud.page("controls","Управление","WASD    движение      Shift    бег      Пробел    рывок\nМышь    обзор      ЛКМ    удар      ПКМ    парирование\n1–5    оружие      F    аптечка      Q    приманка\nE    взаимодействие      R    Отзвук      G    дар духа\nM    мини-карта      Tab    карта и маршрут      J    журнал      Esc    пауза\nF11    полный экран\n\nСохранение у алтаря, при переходах и важных находках.\n\nСюжет — Иван Игуменов   ·   Идея — Санечка\nРуководитель проекта — Кирилл   ·   HBD Development")
-	hud.option("Назад",menu if start else pause)
+	hud.page("controls","Управление")
+	hud.key_group("Движение",[
+		["W A S D","Идти"],["Мышь","Осмотреться"],["Shift","Бежать"],["Пробел","Рывок"]])
+	hud.key_group("Бой и предметы",[
+		["ЛКМ","Удар"],["ПКМ","Парирование"],["1–5","Сменить оружие"],
+		["E","Взаимодействовать  ·  у цепи удерживать с напильником"],
+		["F","Аптечка"],["Q","Приманка"],["R","Отзвук"],["G","Дар духа"]])
+	hud.key_group("Интерфейс",[
+		["M","Мини-карта"],["Tab","Карта и маршрут"],["J","Хроника"],["Esc","Пауза или назад"],["F11","Полный экран"]])
+	hud.label(hud.panel,"Автосохранение у алтаря, при переходах и важных находках.",16,HUD.ICE)
+	var footer=hud.row(hud.panel)
+	hud.tab(footer,"Назад    [Esc]",quick[0])
+	hud.tab(footer,"Авторы",credits.bind(start))
+
+func credits(start):
+	quick=[controls.bind(start)]
+	hud.page("credits","Авторы","Сюжет — Иван Игуменов\nИдея — Санечка\nРуководитель проекта — Кирилл\n\nHBD Development")
+	hud.option("Назад    [Esc]",quick[0])
 
 func options(start):
 	quick=[menu if start else pause]
@@ -188,12 +206,45 @@ func hint(text):
 	message=text
 	ttl=3.3
 
-func journal():
-	hud.page("journal","Хроника","Найдено %d    ·    память %d / 3    ·    основные %d / 8"%[r.notes.size(),count_notes("mem"),count_notes("m",true)])
-	hud.option("Вернуться    [J]",resume)
-	for key in r.notes:
-		var n=data.notes[key]
-		hud.option(n.title,story.bind(n.title,n.text,"",journal))
+const SECTIONS=["Память","Основные записки","Дополнительные записки"]
+var journal_section=0
+
+func note_section(key):
+	if key.begins_with("mem"):return 0
+	return 1 if data.notes[key].get("cat","")=="main" else 2
+
+func journal(section=-1):
+	if section>=0:journal_section=section
+	var totals=[0,0,0]
+	var entries=[[],[],[]]
+	for key in data.notes:totals[note_section(key)]+=1
+	for key in r.notes:entries[note_section(key)].append(key)
+	var notes=entries[journal_section]
+	hud.page("journal","Хроника","","",true)
+	var tabs=hud.row(hud.panel)
+	for i in SECTIONS.size():
+		var caption="%s    %d / %d"%[SECTIONS[i],entries[i].size(),totals[i]]
+		hud.tab(tabs,caption,journal.bind(i),i==journal_section)
+	if notes.is_empty():
+		hud.label(hud.panel,"В этом разделе пока нет записей.",21,HUD.ICE)
+	else:
+		var grid=GridContainer.new()
+		grid.columns=ceili(notes.size()/8.)
+		grid.add_theme_constant_override("h_separation",12)
+		grid.add_theme_constant_override("v_separation",9)
+		hud.panel.add_child(grid)
+		for index in notes.size():
+			var key=notes[index]
+			var b=hud.option("%02d    %s"%[index+1,data.notes[key].title],read_note.bind(key),grid)
+			b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			b.add_theme_font_size_override("font_size",18)
+			b.custom_minimum_size.y=54
+	hud.tab(hud.panel,"Вернуться в игру    [J]",resume)
+
+func read_note(key):
+	var note=data.notes[key]
+	hud.page("reading",note.title,note.text)
+	hud.option("←   "+SECTIONS[journal_section]+"    [Esc]",journal)
 
 func count_notes(prefix,main=false):
 	var k=0
@@ -629,15 +680,23 @@ func decide(key,dest):
 		story("Суд воды","Лина берёт трубку.\n\n— Ты запер нас поодиночке. Дай нам слово вместе.\n\nВернись к западной трубе школы, затем к серебряному горну и восточному колоколу. На каждом узле нажми E. Или иди дальше и реши всё сам.","",story.bind(intro.title,"\n\n".join(intro.lines)))
 
 func altar():
-	hud.page("altar","Алтарь душ","%s     /     Дар [G] заряжается за победы и парирование"%hud.soul_count(r.souls))
-	hud.option("Отойти    [Esc]",resume)
+	hud.page("altar","Алтарь душ","%s     ·     Здоровье %d / %d     ·     Обереги %d / 2"%[hud.soul_count(r.souls),r.hp,r.maxhp,r.ward],"",true)
+	var columns=hud.row(hud.panel,26)
+	var spirits=hud.column(columns,"Духи    ·    выбрать бесплатно")
 	for k in data.spirits:
 		var s=data.spirits[k]
-		hud.option(("◆ " if r.spirit==k else "◇ ")+s.name+"  ·  "+s.desc,bless.bind(k))
+		var active=r.spirit==k
+		hud.offer(spirits,s.name+"   ·   "+s.skill,s.desc,"Выбран" if active else "Выбрать",bless.bind(k),active,false,112)
+	hud.label(spirits,"Дар [G] заряжается за победы и парирование.",17,HUD.ICE)
+	var shop=hud.column(columns,"Улучшения и помощь")
 	for a in data.upgrades:
-		if not has("buy"+a.id):hud.option("%s   ·   %s   /   %s"%[a.name,hud.soul_count(a.cost),a.desc],buy.bind(a.id,a.cost))
-	hud.option("Отдых    ·    15 душ",buy.bind("rest",15))
-	hud.option("Оберег    ·    25 душ",buy.bind("ward",25))
+		var owned=has("buy"+a.id)
+		hud.offer(shop,a.name,a.desc,"Куплено" if owned else hud.soul_count(a.cost),buy.bind(a.id,a.cost),false,owned or r.souls<a.cost)
+	var full=r.hp>=r.maxhp
+	hud.offer(shop,"Отдых","Восстановить здоровье","Здоровье полное" if full else "15 душ",buy.bind("rest",15),false,full or r.souls<15)
+	full=r.ward>=2
+	hud.offer(shop,"Оберег","Поглотить один удар","Запас полон" if full else "25 душ",buy.bind("ward",25),false,full or r.souls<25)
+	hud.tab(hud.panel,"Отойти от алтаря    [Esc]",resume)
 
 func bless(k):
 	r.spirit=k
@@ -904,8 +963,12 @@ func _input(ev):
 		get_window().mode=Window.MODE_WINDOWED if get_window().mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 		return
 	if mode!="play":
-		if k==KEY_ESCAPE and mode in ["options","controls"]:quick[0].call()
+		if k==KEY_ESCAPE and mode in ["options","controls","credits"]:quick[0].call()
 		elif k==KEY_ESCAPE and mode=="confirm":menu()
+		elif mode=="reading" and k in [KEY_ESCAPE,KEY_ENTER,KEY_SPACE]:journal()
+		elif mode=="reading" and k==KEY_J:resume()
+		elif mode=="journal" and k==KEY_RIGHT:journal((journal_section+1)%SECTIONS.size())
+		elif mode=="journal" and k==KEY_LEFT:journal(posmod(journal_section-1,SECTIONS.size()))
 		elif mode=="text" and k in [KEY_ENTER,KEY_SPACE,KEY_ESCAPE]:quick[0].call()
 		elif mode=="choice" and k in [KEY_1,KEY_2]:quick[k-KEY_1].call()
 		elif (mode=="map" and k==KEY_TAB) or (mode=="journal" and k==KEY_J) or (k==KEY_ESCAPE and mode in ["pause","journal","choice","map","altar"]):resume()

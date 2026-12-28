@@ -25,7 +25,7 @@ var face=SystemFont.new()
 var ui=SystemFont.new()
 var location:Label
 var route:Label
-var glass:Panel
+var glass:PanelContainer
 var chart:Control
 var notice:Label
 var impact:Label
@@ -65,13 +65,13 @@ func at(o,rect):
 	o.size=rect.size
 	return o
 
-func meter(y,color):
+func meter(parent,color):
 	var b=ProgressBar.new()
-	play.add_child(b)
+	parent.add_child(b)
 	b.show_percentage=false
 	b.add_theme_stylebox_override("background",box(Color("020708db")))
 	b.add_theme_stylebox_override("fill",box(color))
-	at(b,Rect2(46,y,310,9))
+	b.custom_minimum_size.y=9
 	for id in ["fill","background"]:
 		var st=b.get_theme_stylebox(id)
 		st.set_corner_radius_all(4)
@@ -88,23 +88,29 @@ func setup(owner_game):
 	play.hide()
 	red=full(ColorRect.new(),play)
 	red.color=Color(1,0,0,0)
-	glass=Panel.new()
+	glass=PanelContainer.new()
 	var frame=box(Color("06141cde"))
 	frame.set_corner_radius_all(21)
 	frame.set_border_width_all(1)
 	frame.border_color=Color("dfbb764f")
 	glass.add_theme_stylebox_override("panel",frame)
 	play.add_child(glass)
-	at(glass,Rect2(24,24,354,215))
-	location=at(label(play,"",22,GOLD),Rect2(46,37,310,32))
+	glass.position=Vector2(24,24)
+	glass.custom_minimum_size.x=354
+	glass.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var stack=VBoxContainer.new()
+	glass.add_child(stack)
+	stack.add_theme_constant_override("separation",8)
+	location=label(stack,"",22,GOLD)
 	location.add_theme_font_override("font",face)
-	stats=at(label(play,"",17),Rect2(46,70,310,26))
-	hp=meter(101,Color("e96152"))
-	energy=meter(119,Color("72dbcd"))
-	info=at(label(play,"",17),Rect2(46,141,310,0))
-	info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	route=at(label(play,"",15,ICE),Rect2(46,171,310,24))
-	info.minimum_size_changed.connect(layout_objective)
+	stats=label(stack,"",17)
+	hp=meter(stack,Color("e96152"))
+	energy=meter(stack,Color("72dbcd"))
+	info=label(stack,"",17)
+	route=label(stack,"",15,ICE)
+	for line in [location,stats,info,route]:
+		line.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	glass.minimum_size_changed.connect(glass.reset_size)
 	status=at(label(play,"",18,GOLD),Rect2(946,777,450,98))
 	status.add_theme_constant_override("outline_size",6)
 	status.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
@@ -148,14 +154,19 @@ func setup(owner_game):
 	home.resized.connect(layout_page)
 	layout_hud()
 
-func layout_objective():
-	info.size.y=info.get_combined_minimum_size().y
-	route.position.y=info.position.y+info.size.y+6
-	glass.size.y=route.position.y+route.size.y+12-glass.position.y
+func fit_glass():
+	# Grow for a long name or resource count. Wrap before reaching the central HUD.
+	var width=354.
+	for line in [location,stats]:
+		var font=line.get_theme_font("font")
+		var points=line.get_theme_font_size("font_size")
+		width=maxf(width,ceilf(font.get_string_size(line.text,HORIZONTAL_ALIGNMENT_LEFT,-1,points).x)+46)
+	glass.custom_minimum_size.x=minf(width,play.size.x*.29)
+	glass.reset_size()
 
 func layout_hud():
 	var center=play.size*.5
-	layout_objective()
+	fit_glass()
 	status.position=play.size-Vector2(494,123)
 	compass.position=Vector2(play.size.x-407,228 if mini.visible else 40)
 	prompt.position=Vector2(center.x-495,play.size.y-248)
@@ -180,7 +191,10 @@ func page(mode,headline,description="",art="",wide=false):
 	if art!="":backdrop.texture=load("res://assets/img/"+art)
 	dark.color=Color("02090d22") if mode=="menu" else Color("010810db")
 	var w=1120 if wide else (485 if mode=="menu" else 790)
-	scroll.size=Vector2(w+24,746)
+	var compact=mode in ["controls","altar","journal","reading"]
+	if compact:dark.color=Color("010810ed")
+	panel.add_theme_constant_override("separation",9 if compact else 13)
+	scroll.size=Vector2(w+24,788 if compact else 746)
 	scroll.scroll_vertical=0
 	panel.custom_minimum_size.x=w
 	layout_page()
@@ -192,9 +206,10 @@ func page(mode,headline,description="",art="",wide=false):
 	body.add_theme_font_override("font",face)
 	body.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	body.add_theme_constant_override("line_spacing",5)
+	body.visible=not compact or not description.is_empty()
 	panel.add_child(HSeparator.new())
 
-func option(text,callback):
+func option(text,callback,parent=null):
 	var b=Button.new()
 	b.text=text
 	b.add_theme_font_override("font",ui)
@@ -214,8 +229,74 @@ func option(text,callback):
 	b.add_theme_stylebox_override("focus",focus)
 	b.pressed.connect(callback)
 	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	panel.add_child(b)
+	(parent if parent else panel).add_child(b)
 	return b
+
+func row(parent,gap=12):
+	var line=HBoxContainer.new()
+	line.add_theme_constant_override("separation",gap)
+	parent.add_child(line)
+	return line
+
+func column(parent,heading):
+	var stack=VBoxContainer.new()
+	stack.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	stack.add_theme_constant_override("separation",8)
+	parent.add_child(stack)
+	label(stack,heading,18,ICE)
+	return stack
+
+func tab(parent,caption,callback,selected=false):
+	var b=option(caption,callback,parent)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.alignment=HORIZONTAL_ALIGNMENT_CENTER
+	b.add_theme_font_size_override("font_size",18)
+	if selected:
+		b.add_theme_stylebox_override("normal",box(Color("23454e")))
+		b.add_theme_color_override("font_color",GOLD)
+	return b
+
+func offer(parent,caption,description,badge,callback,selected=false,locked=false,height=70):
+	var b=option("",callback,parent)
+	b.accessibility_name=caption+"  "+description+"  "+badge
+	b.disabled=locked
+	b.add_theme_stylebox_override("disabled",box(Color("0b1821ad")))
+	if selected:b.add_theme_stylebox_override("normal",box(Color("21414a")))
+	var details=VBoxContainer.new()
+	b.add_child(details)
+	details.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT,Control.PRESET_MODE_MINSIZE,10)
+	details.add_theme_constant_override("separation",3)
+	var header=row(details)
+	var name_label=label(header,caption,19,WHITE)
+	name_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	label(header,badge,17,ICE if locked or selected else GOLD)
+	var desc=label(details,description,16,Color("bdd0d4"))
+	desc.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	for child in [details,header,name_label,header.get_child(1),desc]:
+		child.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	b.custom_minimum_size.y=height
+	if locked:b.modulate=Color("c5d0d5")
+	return b
+
+func key_group(heading,bindings):
+	var group=VBoxContainer.new()
+	panel.add_child(group)
+	group.add_theme_constant_override("separation",3)
+	var head=row(group)
+	label(head,heading,18,GOLD)
+	var rule=HSeparator.new()
+	rule.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	head.add_child(rule)
+	for binding in bindings:
+		var line=row(group,22)
+		var key=label(line,binding[0],18,ICE)
+		key.custom_minimum_size.x=136
+		key.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var keycap=box(Color("16303de6"))
+		keycap.set_content_margin_all(0)
+		keycap.set_corner_radius_all(6)
+		key.add_theme_stylebox_override("normal",keycap)
+		label(line,binding[1],18)
 
 func map():
 	hover=null
@@ -291,6 +372,8 @@ func draw_map():
 
 func update_view():
 	var r=g.r
+	var previous_stats=stats.text
+	var previous_location=location.text
 	stats.text="%d / %d   ·   %s   ·   %d апт."%[r.hp,r.maxhp,soul_count(r.souls),r.meds]
 	hp.max_value=r.maxhp
 	hp.value=r.hp
@@ -308,6 +391,7 @@ func update_view():
 	prompt.text=g.action_text
 	notice.text=g.message if g.ttl>0 else ""
 	location.text="%02d   ·   %s"%[g.data.route.find(float(g.id))+1,g.zone.name]
+	if previous_location!=location.text or previous_stats!=stats.text:fit_glass()
 	info.text=g.goal()
 	route.text=g.route_text()
 	var spirit=g.data.spirits.get(r.spirit,{}).get("skill","")

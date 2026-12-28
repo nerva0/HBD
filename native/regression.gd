@@ -175,6 +175,7 @@ func run(game):
 	g.restore()
 	expect(g.mode=="text" and g.id==0,"reject incomplete save")
 	await props()
+	await menus()
 	await extras()
 	await survey()
 	for suffix in ["",".tmp",".bak"]:
@@ -228,6 +229,58 @@ func survey():
 	print("SURVEY objects=",points," edges=",edges," blocked=",collisions.size()," ",collisions.slice(0,5))
 	expect(collisions.is_empty(),"walkable map vs static geometry")
 
+func settle_ui():
+	for frame in 5:await g.get_tree().process_frame
+
+func fits_page(tag):
+	await settle_ui()
+	expect(g.hud.panel.size.y<=g.hud.scroll.size.y and not g.hud.scroll.get_v_scroll_bar().visible,tag+" fits without scrolling")
+
+func menus():
+	g.new_game()
+	g.enter(5)
+	g.resume()
+	var h=g.hud
+	await settle_ui()
+	for line in [h.location,h.stats,h.hp,h.energy,h.info,h.route]:
+		expect(h.glass.get_global_rect().encloses(line.get_global_rect()),"belfry HUD bounds "+line.name)
+	var natural=h.glass.size.y
+	g.pause()
+	h.play.show()
+	h.location.text="Длинное название локации ".repeat(4)
+	h.route.text="Длинный маршрут ".repeat(8)
+	h.fit_glass()
+	await settle_ui()
+	expect(h.glass.size.y>natural and h.glass.get_global_rect().encloses(h.route.get_global_rect()),"HUD expands")
+	g.resume()
+	await settle_ui()
+	expect(h.glass.size.y<=natural+1,"HUD shrinks")
+	g.r.souls=120
+	g.altar()
+	await fits_page("altar")
+	var offers=h.panel.find_children("*","Button",true,false)
+	expect(offers.size()==12,"all altar actions")
+	offers[1].pressed.emit()
+	expect(g.r.spirit=="life" and g.r.souls==120,"spirit selection")
+	h.panel.find_children("*","Button",true,false)[4].pressed.emit()
+	expect(g.has("buyhp") and g.r.souls==60,"buy upgrade from altar")
+	await fits_page("purchased upgrade")
+	g.controls(false)
+	await fits_page("controls")
+	g.journal()
+	await fits_page("empty journal")
+	g.r.notes=g.data.notes.keys()
+	for section in 3:
+		g.journal(section)
+		await fits_page("journal "+str(section))
+		var grid=h.panel.find_children("*","GridContainer",true,false)[0]
+		expect(grid.get_child_count()==[3,8,24][section],"note count "+str(section))
+		grid.get_child(-1).pressed.emit()
+		expect(g.mode=="reading","open note")
+		h.panel.get_child(-1).pressed.emit()
+		expect(g.mode=="journal" and g.journal_section==section,"return to section")
+	g.resume()
+
 func extras():
 	var tree=g.get_tree()
 	g.new_game()
@@ -240,7 +293,7 @@ func extras():
 	g.r.hp=60
 	g.hud.update_view()
 	expect(g.hud.stats.text.begins_with("60 / 100"),"unpadded health")
-	expect(g.zone.name in g.hud.location.text and g.hud.location.position.y<g.hud.hp.position.y,"location above health")
+	expect(g.zone.name in g.hud.location.text and g.hud.location.global_position.y<g.hud.hp.global_position.y,"location above health")
 	expect(g.hud.mini.rim.size()==96 and g.hud.mini.rim[0].distance_to(g.hud.mini.CENTER)==g.hud.mini.RADIUS,"circular minimap")
 	g.r.hp=original_hp
 	expect(g.hud.mini.terrain.get_width()==int(g.zone.w),"minimap width")
