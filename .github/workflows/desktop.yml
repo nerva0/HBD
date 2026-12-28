@@ -9,7 +9,7 @@ concurrency:
   group: godot-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  macos:
     if: github.ref == 'refs/heads/v4'
     runs-on: macos-15
     timeout-minutes: 25
@@ -35,7 +35,6 @@ jobs:
           mkdir -p dist
           touch dist/.gdignore
           Godot --headless --import
-          Godot --headless --export-release "Windows Desktop" dist/HBD-IV.exe
           Godot --headless --export-release macOS dist/HBD-IV-macOS.zip
           ditto -x -k dist/HBD-IV-macOS.zip dist
           codesign --verify --deep --strict "dist/HBD IV.app"
@@ -57,18 +56,31 @@ jobs:
         with:
           name: HBD-IV-macOS-arm64
           path: native/dist/HBD-IV-macOS.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HBD-IV-Windows-x64
-          path: native/dist/HBD-IV.exe
   windows:
-    needs: build
+    if: github.ref == 'refs/heads/v4'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: HBD-IV-Windows-x64
+      - uses: actions/checkout@v4
+      - name: Install verified Godot 4.8 and export Windows
+        shell: pwsh
+        run: |
+          $base = "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable"
+          $editor = Join-Path $env:RUNNER_TEMP "editor.zip"
+          $templates = Join-Path $env:RUNNER_TEMP "templates.zip"
+          curl.exe -fsSL --retry 3 "${base}_win64.exe.zip" -o $editor
+          curl.exe -fsSL --retry 3 "${base}_export_templates.tpz" -o $templates
+          if ((Get-FileHash $editor).Hash -ne "a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001") { throw "Editor checksum" }
+          if ((Get-FileHash $templates).Hash -ne "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78") { throw "Templates checksum" }
+          $dir = Join-Path $env:APPDATA "Godot/export_templates/4.8.stable"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          tar.exe -xf $editor -C $env:RUNNER_TEMP
+          tar.exe -xf $templates -C $dir --strip-components 1
+          $godot = Join-Path $env:RUNNER_TEMP "Godot_v4.8-stable_win64_console.exe"
+          & $godot --headless --path native --import
+          if ($LASTEXITCODE -ne 0) { throw "Import failed" }
+          & $godot --headless --path native --export-release "Windows Desktop" "$PWD/HBD-IV.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Export failed" }
       - name: Test Windows binary
         shell: pwsh
         run: |
@@ -83,3 +95,7 @@ jobs:
           foreach ($route in "destroy","free","council") {
             Test-HbdGame $route "--walk --$route" "WALK $route mode=ending"
           }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HBD-IV-Windows-x64
+          path: HBD-IV.exe
