@@ -112,7 +112,36 @@ func ring(pos,r,c,flat=false,parent=self):
 	if not flat:m.rotation.x=PI/2
 	return m
 
+# Keep each hinge and moving assembly independent. Box parts on the
+# same parent share a material and a single draw per colour.
+func batch_boxes(parent):
+	var groups={}
+	for child in parent.get_children():
+		if not child is MeshInstance3D or not child.mesh is BoxMesh:continue
+		var mat=child.material_override
+		var key=[mat.albedo_color,mat.emission_enabled]
+		if not groups.has(key):groups[key]=[]
+		groups[key].append(child)
+	for group in groups.values():
+		if group.size()<2:continue
+		var node=MultiMeshInstance3D.new()
+		var mm=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=group[0].mesh
+		mm.instance_count=group.size()
+		node.multimesh=mm
+		node.material_override=group[0].material_override
+		for i in group.size():
+			mm.set_instance_transform(i,group[i].transform)
+			group[i].free()
+		parent.add_child(node)
+
 func make(it,game):
+	build_parts(it,game)
+	batch_boxes(self)
+	if lid:batch_boxes(lid)
+
+func build_parts(it,game):
 	var c=TEAL if it.what in ["altar","seal","exit","resonator"] else GOLD
 	var center=Vector3.UP
 	var what=it.what
@@ -154,6 +183,7 @@ func make(it,game):
 		for i in 9:
 			var coin=CylinderMesh.new()
 			coin.radial_segments=10
+			coin.rings=0
 			var offset=Vector3((i%3-1)*.34,.04*(i%2), (floori(i/3.)-1)*.18)
 			mesh(treasure,coin,offset,Vector3(.26,.024,.20),GOLD,i%3==1).rotation.z=sin(i*2.)*.32
 		lid=Node3D.new()

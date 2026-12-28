@@ -22,6 +22,10 @@ var scroll:ScrollContainer
 var backdrop:TextureRect
 var dark:ColorRect
 var face=SystemFont.new()
+var ui=SystemFont.new()
+var location:Label
+var route:Label
+var glass:Panel
 var chart:Control
 var notice:Label
 var impact:Label
@@ -38,9 +42,10 @@ func full(node,parent):
 func label(parent,text,size=20,color=WHITE):
 	var l=Label.new()
 	l.text=text
+	l.add_theme_font_override("font",ui)
 	l.add_theme_font_size_override("font_size",size)
 	l.add_theme_color_override("font_color",color)
-	l.add_theme_constant_override("outline_size",5)
+	l.add_theme_constant_override("outline_size",3)
 	l.add_theme_color_override("font_outline_color",Color("03080dc0"))
 	parent.add_child(l)
 	return l
@@ -48,6 +53,7 @@ func label(parent,text,size=20,color=WHITE):
 func box(color):
 	var s=StyleBoxFlat.new()
 	s.bg_color=color
+	s.set_corner_radius_all(14)
 	s.content_margin_left=18
 	s.content_margin_right=18
 	s.content_margin_top=12
@@ -65,39 +71,55 @@ func meter(y,color):
 	b.show_percentage=false
 	b.add_theme_stylebox_override("background",box(Color("020708db")))
 	b.add_theme_stylebox_override("fill",box(color))
-	at(b,Rect2(44,y,275,9))
+	at(b,Rect2(46,y,310,9))
 	for id in ["fill","background"]:
 		var st=b.get_theme_stylebox(id)
+		st.set_corner_radius_all(4)
 		for edge in 4:st.set_content_margin(edge,0)
 	b.size.y=9
 	return b
 
 func setup(owner_game):
 	g=owner_game
-	face.font_names=PackedStringArray(["Georgia","Times New Roman","DejaVu Serif"])
+	face.font_names=PackedStringArray(["Palatino","Palatino Linotype","Georgia","DejaVu Serif"])
+	ui.font_names=PackedStringArray(["Avenir Next","Segoe UI","DejaVu Sans"])
+	ui.font_weight=500
 	play=full(Control.new(),self)
 	play.hide()
 	red=full(ColorRect.new(),play)
 	red.color=Color(1,0,0,0)
-	var glass=ColorRect.new()
-	glass.color=Color("031018b9")
+	glass=Panel.new()
+	var frame=box(Color("06141cde"))
+	frame.set_corner_radius_all(21)
+	frame.set_border_width_all(1)
+	frame.border_color=Color("dfbb764f")
+	glass.add_theme_stylebox_override("panel",frame)
 	play.add_child(glass)
-	at(glass,Rect2(25,26,314,117))
-	stats=at(label(play,"",17,GOLD),Rect2(44,40,290,32))
-	hp=meter(80,Color("d2503f"))
-	energy=meter(102,Color("6ed4c6"))
-	info=at(label(play,"",19),Rect2(42,774,850,98))
+	at(glass,Rect2(24,24,354,215))
+	location=at(label(play,"",22,GOLD),Rect2(46,37,310,32))
+	location.add_theme_font_override("font",face)
+	stats=at(label(play,"",17),Rect2(46,70,310,26))
+	hp=meter(101,Color("e96152"))
+	energy=meter(119,Color("72dbcd"))
+	info=at(label(play,"",17),Rect2(46,141,310,0))
+	info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	route=at(label(play,"",15,ICE),Rect2(46,171,310,24))
+	info.minimum_size_changed.connect(layout_objective)
 	status=at(label(play,"",18,GOLD),Rect2(946,777,450,98))
+	status.add_theme_constant_override("outline_size",6)
 	status.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	prompt=at(label(play,"",22,GOLD),Rect2(225,652,990,78))
 	prompt.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	notice=at(label(play,"",21,ICE),Rect2(180,164,1080,68))
+	notice=at(label(play,"",21,ICE),Rect2(405,146,630,78))
+	notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	notice.add_theme_constant_override("outline_size",6)
 	notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	bossbar=at(label(play,"",20,GOLD),Rect2(345,41,750,92))
 	bossbar.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	impact=at(label(play,"",18,GOLD),Rect2(570,478,300,42))
 	impact.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	compass=at(label(play,"",17,ICE),Rect2(1020,40,375,80))
+	compass.add_theme_constant_override("outline_size",6)
 	compass.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	var crop=Control.new()
 	play.add_child(crop)
@@ -126,13 +148,18 @@ func setup(owner_game):
 	home.resized.connect(layout_page)
 	layout_hud()
 
+func layout_objective():
+	info.size.y=info.get_combined_minimum_size().y
+	route.position.y=info.position.y+info.size.y+6
+	glass.size.y=route.position.y+route.size.y+12-glass.position.y
+
 func layout_hud():
 	var center=play.size*.5
-	info.position=Vector2(42,play.size.y-126)
+	layout_objective()
 	status.position=play.size-Vector2(494,123)
 	compass.position=Vector2(play.size.x-407,228 if mini.visible else 40)
 	prompt.position=Vector2(center.x-495,play.size.y-248)
-	notice.position.x=center.x-540
+	notice.position.x=center.x-315
 	bossbar.position.x=center.x-375
 	impact.position=center+Vector2(-150,28)
 
@@ -169,17 +196,22 @@ func page(mode,headline,description="",art="",wide=false):
 
 func option(text,callback):
 	var b=Button.new()
-	b.text="  "+text
+	b.text=text
+	b.add_theme_font_override("font",ui)
 	b.alignment=HORIZONTAL_ALIGNMENT_LEFT
 	b.add_theme_font_size_override("font_size",20)
 	b.add_theme_color_override("font_color",WHITE)
 	b.add_theme_color_override("font_hover_color",GOLD)
-	var normal=box(Color("0b1924bd"))
-	normal.border_width_left=2
-	normal.border_color=Color("ae8147")
+	var normal=box(Color("0b1c28e0"))
+	normal.set_border_width_all(1)
+	normal.border_color=Color("cba36575")
 	b.add_theme_stylebox_override("normal",normal)
 	b.add_theme_stylebox_override("hover",box(Color("21414ae8")))
 	b.add_theme_stylebox_override("pressed",box(Color("735536")))
+	var focus=box(Color.TRANSPARENT)
+	focus.set_border_width_all(2)
+	focus.border_color=GOLD
+	b.add_theme_stylebox_override("focus",focus)
 	b.pressed.connect(callback)
 	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(b)
@@ -248,18 +280,18 @@ func draw_map():
 	var v=off+Vector2(g.player.position.x,g.player.position.z)*s/3
 	chart.draw_circle(v,6,Color.WHITE)
 	chart.draw_line(v,v+Vector2.UP.rotated(-g.player.rotation.y)*19,Color.WHITE,3)
-	if hover:chart.draw_string(ThemeDB.fallback_font,Vector2(5,480),g.item_label(hover),0,720,17,WHITE)
-	else:chart.draw_string(ThemeDB.fallback_font,Vector2(5,480),"Наведи курсор на метку, чтобы узнать название",0,720,16,ICE)
+	if hover:chart.draw_string(ui,Vector2(5,480),g.item_label(hover),0,720,17,WHITE)
+	else:chart.draw_string(ui,Vector2(5,480),"Наведи курсор на метку, чтобы узнать название",0,720,16,ICE)
 	var i=0
 	for id in g.data.route:
-		chart.draw_string(ThemeDB.fallback_font,Vector2(749,30+i*34),"%02d   %s"%[i+1,g.data.zones[int(id)].name],0,-1,16,GOLD if int(id)==g.id else ICE)
+		chart.draw_string(ui,Vector2(749,30+i*34),"%02d   %s"%[i+1,g.data.zones[int(id)].name],0,-1,16,GOLD if int(id)==g.id else ICE)
 		i+=1
-	chart.draw_string(ThemeDB.fallback_font,Vector2(749,409),"ЛКМ   проложить маршрут",0,-1,17,WHITE)
-	chart.draw_string(ThemeDB.fallback_font,Vector2(749,436),"ПКМ   убрать",0,-1,17,WHITE)
+	chart.draw_string(ui,Vector2(749,409),"ЛКМ   проложить маршрут",0,-1,17,WHITE)
+	chart.draw_string(ui,Vector2(749,436),"ПКМ   убрать",0,-1,17,WHITE)
 
 func update_view():
 	var r=g.r
-	stats.text="%03d / %03d   ·   %s   ·   %d апт."%[r.hp,r.maxhp,soul_count(r.souls),r.meds]
+	stats.text="%d / %d   ·   %s   ·   %d апт."%[r.hp,r.maxhp,soul_count(r.souls),r.meds]
 	hp.max_value=r.maxhp
 	hp.value=r.hp
 	energy.max_value=120 if g.has("buystamina") else 100
@@ -275,7 +307,9 @@ func update_view():
 	red.color.a=g.flash*.36
 	prompt.text=g.action_text
 	notice.text=g.message if g.ttl>0 else ""
-	info.text="%02d   /   %s\n%s\n%s"%[g.data.route.find(float(g.id))+1,g.zone.name,g.goal(),g.route_text()]
+	location.text="%02d   ·   %s"%[g.data.route.find(float(g.id))+1,g.zone.name]
+	info.text=g.goal()
+	route.text=g.route_text()
 	var spirit=g.data.spirits.get(r.spirit,{}).get("skill","")
 	var echo=("Отзвук [R]  "+("готов" if g.echo<=0 else str(ceili(g.echo)))) if g.done(5) else ""
 	status.text=("%s   %d%%  [G]"%[spirit,r.favor] if spirit!="" else "")+"\n"+echo+"\n"+g.weapon_name()+"   ·   Tab   Карта   ·   M   Мини-карта"

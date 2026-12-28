@@ -63,17 +63,28 @@ func _ready():
 	if not qa:Storage.preferences(OPTIONS,settings)
 	add_child(hud)
 	hud.setup(self)
+	get_window().size_changed.connect(update_render_scale)
 	sound=load("res://sfx.gd").new()
 	add_child(sound)
 	apply_settings()
 	menu()
 	if qa:call_deferred("run_test")
 
+# Bound fragment work on Retina / 4K. The canvas keeps native resolution.
+const PERFORMANCE_PIXELS = 1920.0 * 1200.0
+
+func render_scale_for(size:Vector2i) -> float:
+	if not settings.performance or size.x<=0 or size.y<=0:return settings.scale
+	return minf(settings.scale, maxf(.25, sqrt(PERFORMANCE_PIXELS/size.x/size.y)))
+
+func update_render_scale():
+	get_viewport().scaling_3d_scale=render_scale_for(get_window().size)
+
 func apply_settings():
 	if is_instance_valid(world):world.set_performance(settings.performance)
 	hud.mini.visible=settings.minimap
 	hud.layout_hud()
-	get_viewport().scaling_3d_scale=settings.scale
+	update_render_scale()
 	AudioServer.set_bus_volume_db(0,linear_to_db(settings.volume))
 	if is_instance_valid(cam):cam.fov=settings.fov
 
@@ -85,7 +96,7 @@ func menu():
 	hud.option("Настройки",options.bind(true))
 	hud.option("Управление",controls.bind(true))
 	hud.option("Выход",get_tree().quit)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  5       ·       GODOT   4.8",14,HUD.ICE)
+	hud.label(hud.panel,"0.8.0   /   ALPHA  6       ·       GODOT   4.8",14,HUD.ICE)
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -133,7 +144,7 @@ func controls(start):
 func options(start):
 	quick=[menu if start else pause]
 	hud.page("options","Настройки","")
-	for a in [["volume","Громкость",0.,1.,.05],["sens","Чувствительность мыши",.0005,.007,.0001],["fov","Угол обзора",60,100,1],["scale","Масштаб рендера",.5,1.,.05]]:
+	for a in [["volume","Громкость",0.,1.,.05],["sens","Чувствительность мыши",.0005,.007,.0001],["fov","Угол обзора",60,100,1],["scale","Масштаб 3D   ·   до 2,3 Мп в режиме производительности",.5,1.,.05]]:
 		hud.label(hud.panel,a[1])
 		var slider=HSlider.new()
 		slider.min_value=a[2]

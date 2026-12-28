@@ -236,13 +236,23 @@ func extras():
 	g.hud.layout_hud()
 	expect(abs(g.hud.status.position.x+450-size.x+44)<1,"HUD right margin")
 	expect(abs(g.hud.prompt.position.x+495-size.x*.5)<1,"centered prompt")
+	var original_hp=g.r.hp
+	g.r.hp=60
+	g.hud.update_view()
+	expect(g.hud.stats.text.begins_with("60 / 100"),"unpadded health")
+	expect(g.zone.name in g.hud.location.text and g.hud.location.position.y<g.hud.hp.position.y,"location above health")
+	expect(g.hud.mini.rim.size()==96 and g.hud.mini.rim[0].distance_to(g.hud.mini.CENTER)==g.hud.mini.RADIUS,"circular minimap")
+	g.r.hp=original_hp
 	expect(g.hud.mini.terrain.get_width()==int(g.zone.w),"minimap width")
 	g.change(false,"minimap")
 	expect(not g.hud.mini.visible,"hide minimap")
 	g.change(true,"minimap")
 	g.change(true,"performance")
 	expect(not g.world.environment.glow_enabled,"performance preset")
+	expect(is_equal_approx(g.render_scale_for(Vector2i(2880,1800)),2./3.),"Retina performance limit")
+	expect(is_equal_approx(g.render_scale_for(Vector2i(1280,720)),g.settings.scale),"respect smaller scale")
 	g.change(false,"performance")
+	expect(is_equal_approx(g.render_scale_for(Vector2i(3840,2160)),g.settings.scale),"restore full quality")
 	var old=g.r.duplicate(true)
 	old.erase("pitch")
 	expect(g.Storage.valid(old,g.data),"legacy format")

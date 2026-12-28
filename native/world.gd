@@ -32,6 +32,10 @@ var environment: Environment
 var sun: DirectionalLight3D
 var refresh := 0.0
 var skyline := false
+var room_id := -1
+# Godot culls an entire MultiMesh at once. Keep walls with their source
+# room, even where an outer trim extends past the tile boundary.
+const SECTOR := CELL * 8.0
 var last_sort := Vector3.INF
 var hue: Color
 var warm := Color("ff913b")
@@ -78,12 +82,13 @@ func _palette() -> void:
 	var box := BoxMesh.new()
 	primitives.box = box
 	var ball := SphereMesh.new()
-	ball.radial_segments = 16
-	ball.rings = 9
+	ball.radial_segments = 10
+	ball.rings = 5
 	primitives.ball = ball
 	for k in ["spire","pillar","bell","roof"]:
 		var shape := CylinderMesh.new()
 		shape.height = 1.0
+		shape.rings = 0
 		shape.top_radius = {"spire":0.0,"pillar":0.5,"bell":0.31,"roof":0.0}[k]
 		shape.radial_segments = 4 if k == "roof" else 10
 		primitives[k] = shape
@@ -91,10 +96,19 @@ func _palette() -> void:
 func _part(key: String, p: Vector3, size: Vector3, basis3 := Basis.IDENTITY, form := "box") -> void:
 	var batch: String
 	if skyline:
-		# Group distant facades separately so small window trims cast no shadows.
+		# Distant scenery lies outside the playable piers and their shadow range.
 		batch = "%s %s city %d %d" % [key,form,floori(p.x/96.0),floori(p.z/96.0)]
+	elif zone == 9:
+		batch = "%s %s pier %d %d" % [key, form, floori(p.x/30.), floori(p.z/30.)]
 	else:
-		batch = "%s %s %d %d" % [key, form, floori(p.x/32.0), floori(p.z/32.0)]
+		var sx := floori(p.x/SECTOR)
+		var sz := floori(p.z/SECTOR)
+		if room_id >= 0:
+			var room: Dictionary = layout.rooms[room_id]
+			# Avoid extra batches just for mouldings outside a room's bounds.
+			sx = floori(clampf(p.x-room.x*CELL,0.,room.w*CELL-.01)/SECTOR)
+			sz = floori(clampf(p.z-room.y*CELL,0.,room.h*CELL-.01)/SECTOR)
+		batch = "%s %s %d %d %d" % [key, form, room_id, sx, sz]
 	if not batches.has(batch):
 		batches[batch] = []
 	batches[batch].append(Transform3D(basis3.scaled_local(size), p))
@@ -112,7 +126,7 @@ func _commit() -> void:
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
 		node.material_override = materials[info[0]]
-		if info[0] in ["core", "glass", "fire"] or (info[2]=="city" and info[0] in ["black","wood","gold"]):
+		if info[0] in ["core", "glass", "fire"] or info[2]=="city" or (info[2]=="pier" and info[0] in ["iron","gold"]):
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 	batches.clear()
@@ -233,7 +247,8 @@ func build(z: Dictionary) -> void:
 		var y := floori(float(i)/w)
 		var p := Vector3((x+0.5)*CELL,0,(y+0.5)*CELL)
 		var top := heights[i]
-		var passage: bool = z.roomAt[i] < 0
+		room_id = int(z.roomAt[i])
+		var passage: bool = room_id < 0
 		_part("floor",p-UP*0.25,Vector3(3,0.5,3))
 		if zone != 9:
 			_part("vault",p+UP*(top+0.16),Vector3(3,0.32,3))
@@ -250,10 +265,13 @@ func build(z: Dictionary) -> void:
 				_part("trim",q+d*0.06+UP*((top+heights[j])*0.5),Vector3(3,top-heights[j],0.12),basis3)
 			if zone != 9 and not passage and grid[j] and z.roomAt[j] < 0:
 				_gateway(q,basis3)
+	room_id = -1
 	for t in z.content.torches:
 		_sconce(t)
-	for r in z.rooms:
-		_chamber(r)
+	for i in z.rooms.size():
+		room_id = i
+		_chamber(z.rooms[i])
+	room_id = -1
 	if zone == 9:
 		skyline = true
 		_city(center,w,h)
