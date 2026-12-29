@@ -38,22 +38,10 @@ jobs:
           Godot --headless --export-release macOS dist/HBD-IV-macOS.zip
           ditto -x -k dist/HBD-IV-macOS.zip dist
           codesign --verify --deep --strict "dist/HBD IV.app"
-          bin="dist/HBD IV.app/Contents/MacOS/HBD IV"
-          test_game() {
-            marker="$1"
-            shift
-            "$bin" --headless --fixed-fps 60 --quit-after 73000 -- --qa "$@" > qa.log 2>&1 || { cat qa.log; return 1; }
-            cat qa.log
-            grep -F "$marker" qa.log
-            if grep -E 'SCRIPT ERROR|ERROR:|^FAIL ' qa.log; then return 1; fi
-          }
-          test_game "QA PASS"
-          test_game "failed=0" --regression
-          for route in destroy free council; do
-            test_game "WALK $route mode=ending" --walk "--$route"
-          done
+          bash ../tools/test-macos.sh
       - uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: error
           name: HBD-IV-macOS-arm64
           path: native/dist/HBD-IV-macOS.zip
   windows:
@@ -97,5 +85,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: error
           name: HBD-IV-Windows-x64
           path: HBD-IV.exe

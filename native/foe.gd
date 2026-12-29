@@ -423,3 +423,11 @@ func _physics_process(dt:float):
 		_play("Move")
 		return
 	_seek(target,dt,speed)
+
+func _exit_tree() -> void:
+	# Detach per-surface copies while the meshes still own valid materials.
+	# Otherwise the headless renderer queries freed overrides during teardown.
+	if stage or kind=="warden":
+		for mesh in pieces:
+			for i in mesh.get_surface_override_material_count():
+				mesh.set_surface_override_material(i,null)
