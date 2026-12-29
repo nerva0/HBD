@@ -178,11 +178,15 @@ func run(game):
 	await presentation()
 	await menus()
 	await extras()
+	await exploration()
+	await cover_and_variants()
 	await survey()
 	for suffix in ["",".tmp",".bak"]:
 		if FileAccess.file_exists(g.SAVE+suffix):DirAccess.remove_absolute(g.SAVE+suffix)
 	print("REGRESSION passed=",passed," failed=",failed)
 	g.sound.silence()
+	g.mode="qa_done"
+	for frame in 6:await tree.process_frame
 	OS.delay_msec(180)
 	tree.quit(int(failed>0))
 
@@ -343,6 +347,7 @@ func extras():
 	expect(is_equal_approx(g.render_scale_for(Vector2i(3840,2160)),g.settings.scale),"restore full quality")
 	g.change(true,"auto_scale")
 	var old=g.r.duplicate(true)
+	old.erase("layout")
 	old.erase("pitch")
 	expect(g.Storage.valid(old,g.data),"legacy format")
 	for key in ["hp","weapon","owned","place","notes","maxhp","statues","flags","spirit"]:
@@ -453,3 +458,199 @@ func props():
 	for f in 32:await tree.physics_frame
 	g.input_dir=Vector2.ZERO
 	expect(g.player.position.distance_to(g.loc(bell))>.85,"bell remains solid after activation")
+
+func approach(o):
+	var path=g.path_to(g.player.position,g.loc(o))
+	expect(not path.is_empty(),"approach "+o.key)
+	if path.is_empty():return
+	g.player.position=path[-1]
+	g.player.look_at(g.loc(o))
+	g.use()
+
+func face(panel):
+	g.player.position=g.loc(panel)+panel.normal*1.35
+	g.player.look_at(g.loc(panel))
+
+func exploration():
+	var tree=g.get_tree()
+	g.new_game()
+	g.resume()
+	var layouts={}
+	for n in 32:
+		var plan=g.exploration.roll(n)
+		layouts[hash(plan)]=true
+		g.r.layout=plan
+		expect(plan.size()==30 and g.Storage.valid(g.r,g.data),"valid chest layout "+str(n))
+	expect(layouts.size()==32,"distinct layouts")
+	var original=g.r.layout.duplicate(true)
+	g.r.layout.c_dun_1[0]=42
+	expect(not g.Storage.valid(g.r,g.data),"reject invalid chest")
+	g.r.layout=original
+	g.enter(0)
+	g.resume()
+	var pos=g.loc(item("c_dun_1"))
+	g.checkpoint()
+	g.restore()
+	expect(g.loc(item("c_dun_1"))==pos and g.r.layout.c_dun_1[1]==original.c_dun_1[1],"stable chest")
+	g.flag("c_dun_1")
+	g.checkpoint()
+	g.restore()
+	expect(not item("c_dun_1"),"opened random chest stays open")
+	g.r.flags.erase("c_dun_1")
+	g.r.erase("layout")
+	g.flag("c_dun_2")
+	g.player.position=g.loc(item("lore_dun_kitchen"))
+	g.checkpoint()
+	g.restore()
+	expect(g.loc(item("c_dun_1"))==Vector3(37.5,0,40.5) and not item("c_dun_2"),"legacy chest flags")
+	expect(not g.inside_prop(g.player.position) and g.player.position.x>21,"legacy furniture collision")
+	g.player.position=Vector3(76.5,0,13.5)
+	g.checkpoint()
+	g.restore()
+	expect(g.has("veil0") and not g.exploration.hidden.has(g.cell(g.player.position)),"legacy passage remains open")
+	g.new_game()
+	g.resume()
+	interact("p_file")
+	var visited=0
+	for n in g.data.route:
+		g.enter(int(n))
+		g.resume()
+		for o in g.objects:
+			if o.what=="barrier":g.unlock(o)
+		await tree.physics_frame
+		await tree.physics_frame
+		for o in g.objects:
+			if o.what!="place":continue
+			approach(o)
+			expect(g.mode=="text" and g.has(o.key),"inspect "+o.key)
+			g.resume()
+			visited+=1
+		var panel=g.exploration.panels[0]
+		var secret="p_secret_"+str(g.id)
+		var dest=g.loc(g.zone.content.pickups.filter(func(p):return p.id==secret)[0])
+		expect(not item(secret) and g.exploration.hidden.has(g.cell(dest)) and g.path_to(g.player.position,dest).is_empty(),"concealed "+secret)
+		if DisplayServer.get_name()!="headless":
+			var tile=g.cell(dest)
+			expect(g.hud.mini.terrain.get_image().get_pixel(tile.x,tile.y).a==0,"hidden minimap "+secret)
+		face(panel)
+		expect(not g.visible_to(panel.node.position-panel.normal*2),"solid "+secret)
+		g.player.rotate_y(PI)
+		g.nearby()
+		expect(g.nearest!=panel,"no rear prompt "+secret)
+		face(panel)
+		g.use()
+		expect(g.has(panel.key) and item(secret)!=null and not g.path_to(g.player.position,dest).is_empty(),"revealed "+secret)
+		g.restore()
+		if DisplayServer.get_name()!="headless":
+			var tile=g.cell(dest)
+			expect(g.hud.mini.terrain.get_image().get_pixel(tile.x,tile.y).a>0,"revealed minimap "+secret)
+		expect(item(secret)!=null and not g.exploration.hidden.has(g.cell(dest)),"saved "+secret)
+		if n in [0,1]:
+			var extra=g.exploration.panels.back()
+			face(extra)
+			g.use()
+			expect(item("prize_"+extra.key)!=null and g.exploration.hidden.is_empty(),"bonus room "+extra.key)
+	expect(visited==21,"all places")
+	g.journal(3)
+	await fits_page("places")
+	g.resume()
+	for trip in [[5,0,"iron"],[2,1,"glass"],[8,5,"salt"]]:
+		var tag=trip[2]
+		g.enter(trip[1])
+		g.resume()
+		face(g.exploration.panels.back())
+		g.use()
+		expect(not g.has(tag) and not item("relic_"+tag),"locked "+tag)
+		g.enter(trip[0])
+		g.resume()
+		await tree.physics_frame
+		approach(item("key_"+tag))
+		expect(g.has("key_"+tag),"key "+tag)
+		g.enter(trip[1],true)
+		g.resume()
+		await tree.physics_frame
+		face(g.exploration.panels.back())
+		g.use()
+		var prize=item("relic_"+tag)
+		expect(prize!=null,"opened "+tag)
+		if prize:
+			approach(prize)
+			g.restore()
+			expect(g.has("relic_"+tag) and not item("relic_"+tag),"once "+tag)
+	expect(g.r.maxhp==120 and g.ward_limit()==3,"relic stats")
+	g.r.spirit="hound"
+	g.r.favor=100
+	g.gift()
+	g.checkpoint()
+	g.restore()
+	expect(g.r.ward==3,"third ward saved")
+	g.r.meds=1
+	g.r.hp=25
+	var med=InputEventKey.new()
+	med.physical_keycode=KEY_F
+	med.pressed=true
+	g._input(med)
+	expect(g.r.hp==85 and g.r.meds==0,"salt improves treatment")
+	g.r.souls=200
+	g.altar()
+	g.buy("hp",60)
+	expect(g.r.maxhp==145,"altar stacks with iron")
+	g.buy("ward",25)
+	expect(g.r.ward==3 and g.r.souls==140,"ward cap at altar")
+	g.resume()
+
+func cover_and_variants():
+	var tree=g.get_tree()
+	g.new_game()
+	g.resume()
+	interact("p_file")
+	g.unlock(item("b_cell"))
+	await tree.physics_frame
+	await tree.physics_frame
+	var desk=item("furn_0_0")
+	var center=g.loc(desk)
+	var foe=g.foes[0]
+	foe.set_physics_process(false)
+	foe.position=center-Vector3.RIGHT*3
+	g.player.position=center+Vector3.RIGHT*3
+	expect(not g.visible_to(foe.position) and not foe._clear(g.player.position),"desk blocks both sightlines")
+	var detour=g.path_to(foe.position,g.player.position)
+	expect(detour.size()>=4 and Array(detour).all(func(p):return g.cell(p)!=g.cell(center)),"enemy detour")
+	var hp=g.r.hp
+	g.projectile(foe,30)
+	for i in 60:g.advance_shots(1./60)
+	expect(g.shots.is_empty() and g.r.hp==hp,"projectile stopped by desk")
+	g.player.look_at(foe.position)
+	g.equip(4)
+	var health=foe.hp
+	g.strike()
+	expect(foe.hp==health,"shot stopped by desk")
+	g.player.position=center-Vector3.RIGHT*2
+	g.dash=Vector3.RIGHT
+	g.dodge=.24
+	for i in 16:await tree.physics_frame
+	expect(g.player.position.x<center.x-.7,"dash blocked by desk")
+	# Both endpoints of every random slot must be reachable with all other
+	# potential slots blocked. Every mixed draw removes obstacles from this set.
+	for z in g.data.route:
+		g.enter(int(z))
+		g.resume()
+		for o in g.objects:
+			if o.what=="barrier":g.unlock(o)
+		var targets=[]
+		for c in g.zone.content.chests:
+			var alt=g.exploration.plans[g.id].alternates[c.id]
+			for cell in [g.cell(g.loc(c)),Vector2i(alt[0],alt[1])]:
+				expect(not cell in targets and g.zone.grid[int(cell.y*g.zone.w+cell.x)]!=0,"distinct slots "+c.id)
+				targets.append(cell)
+				g.grid.set_point_solid(cell,true)
+		for p in targets:
+			var found=false
+			for dir in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+				if not g.grid.is_point_solid(p+dir) and not g.path_to(g.player.position,g.cell_center(p+dir)).is_empty():
+					found=true
+					break
+			expect(found,"reachable slot %s "%z+str(p))
+		for o in g.objects:
+			if o.node.spent or o.what in ["chest","throne"]:continue
+			expect(not g.path_to(g.player.position,g.loc(o)).is_empty(),"mixed layouts reach "+o.key)

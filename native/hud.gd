@@ -378,8 +378,8 @@ func mark(ev):
 	if not (ev is InputEventMouseMotion or ev is InputEventMouseButton):return
 	var dist=14.
 	hover=null
-	for it in g.objects:
-		if it.node.spent or it.what=="throne":continue
+	for it in g.objects+g.exploration.locks:
+		if it.node.spent or it.what=="throne" or not g.exploration.mapped(it):continue
 		var d=ev.position.distance_to(Vector2(5,6)+Vector2(it.x,it.z)*map_scale()/3)
 		if d<dist:
 			dist=d
@@ -410,15 +410,16 @@ func draw_map():
 	var s=map_scale()
 	var off=Vector2(5,6)
 	for c in z.floorCells:
+		if g.exploration.hidden.has(Vector2i(c.x,c.y)):continue
 		chart.draw_rect(Rect2(off+Vector2(c.x,c.y)*s,Vector2.ONE*(s+.5)),Color("335461"))
-	for it in g.objects:
-		if not it.node.spent:
+	for it in g.objects+g.exploration.locks:
+		if not it.node.spent and g.exploration.mapped(it):
 			var p=off+Vector2(it.x,it.z)*s/3
 			var tint=GOLD
 			if it.what=="exit":tint=Color.CYAN if it.dir=="forward" else Color("83a4cb")
 			elif it.what=="altar":tint=Color("69efac")
 			elif it.what=="resonator":tint=Color("775f47") if g.has(it.key) and not g.is_pledge(it) else Color.WHITE
-			elif it.what=="barrier":tint=Color("ff785a")
+			elif it.what in ["barrier","partition"]:tint=Color("ff785a")
 			chart.draw_circle(p,6 if it==hover else 4,tint)
 	for pt in g.trail:chart.draw_circle(off+Vector2(pt.x,pt.z)*s/3,2,GOLD)
 	var v=off+Vector2(g.player.position.x,g.player.position.z)*s/3
@@ -428,10 +429,14 @@ func draw_map():
 	else:chart.draw_string(ui,Vector2(5,480),"Наведи курсор на метку, чтобы узнать название",0,720,16,ICE)
 	var i=0
 	for id in g.data.route:
-		chart.draw_string(ui,Vector2(749,30+i*34),"%02d   %s"%[i+1,g.data.zones[int(id)].name],0,-1,16,GOLD if int(id)==g.id else ICE)
+		chart.draw_string(ui,Vector2(749,26+i*30),"%02d   %s"%[i+1,g.data.zones[int(id)].name],0,-1,16,GOLD if int(id)==g.id else ICE)
 		i+=1
-	chart.draw_string(ui,Vector2(749,409),"ЛКМ   проложить маршрут",0,-1,17,WHITE)
-	chart.draw_string(ui,Vector2(749,436),"ПКМ   убрать",0,-1,17,WHITE)
+	for tag in g.exploration.NAMES:
+		if g.has("key_"+tag) and not g.has("relic_"+tag):
+			chart.draw_string(ui,Vector2(749,26+i*30),"◇ "+g.exploration.NAMES[tag],0,350,16,GOLD)
+			i+=1
+	chart.draw_string(ui,Vector2(749,422),"ЛКМ   проложить маршрут",0,-1,17,WHITE)
+	chart.draw_string(ui,Vector2(749,452),"ПКМ   убрать",0,-1,17,WHITE)
 
 func update_view():
 	var r=g.r
@@ -455,7 +460,7 @@ func update_view():
 	notice.text=g.message if g.ttl>0 else ""
 	location.text="%02d   ·   %s"%[g.data.route.find(float(g.id))+1,g.zone.name]
 	if previous_location!=location.text or previous_stats!=stats.text:fit_glass()
-	info.text=g.goal()
+	info.text="Цель · "+g.goal()
 	route.text=g.route_text()
 	var spirit=g.data.spirits.get(r.spirit,{}).get("skill","")
 	var echo=("Отзвук [R]  "+("готов" if g.echo<=0 else str(ceili(g.echo)))) if g.done(5) else ""

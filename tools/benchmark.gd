@@ -30,4 +30,9 @@ func run_test():
 			else:warm.append(Time.get_ticks_usec()-before)
 		frames.sort()
 		print("BENCH ",n," median_us=",frames[40]," p95=",frames[76]," max=",frames.max()," warm_max=",warm.max()," draws=",roundi(calls/80)," tris=",roundi(tris/80))
+	mode="qa_done"
+	sound.silence()
+	await get_tree().create_timer(.3,true).timeout
+	for frame in 6:await get_tree().process_frame
+	if FileAccess.file_exists(SAVE):DirAccess.remove_absolute(SAVE)
 	get_tree().quit()

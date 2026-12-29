@@ -37,7 +37,7 @@ static func valid(s,data):
 		if not number(s.get(key)):return false
 		if key!="weapon" and s[key]<0:return false
 		if key not in ["hp","st","time"] and s[key]!=floor(s[key]):return false
-	if s.hp<=0 or s.hp>s.maxhp or s.statues>4 or s.ward>2 or s.favor>100:return false
+	if s.hp<=0 or s.hp>s.maxhp or s.statues>4 or s.ward>(3 if "relic_glass" in s.flags else 2) or s.favor>100:return false
 	if not s.get("spirit") is String or (s.spirit!="" and not data.spirits.has(s.spirit)):return false
 	for key in s.notes:
 		if not key is String or not data.notes.has(key):return false
@@ -49,6 +49,16 @@ static func valid(s,data):
 	if s.place.size()!=4 or not number(s.get("pitch",0)):return false
 	for v in s.place:
 		if not number(v):return false
+	if s.has("layout"):
+		if not s.layout is Dictionary:return false
+		for zone in data.zones:
+			var pool=[]
+			for c in zone.content.chests:pool.append(c.id)
+			for c in zone.content.chests:
+				var entry=s.layout.get(c.id)
+				if not entry is Array or entry.size()!=2:return false
+				if not number(entry[0]) or (entry[0]!=0 and entry[0]!=1) or not entry[1] in pool:return false
+				pool.erase(entry[1])
 	var n=s.place[0]
 	if n<0 or n>=data.zones.size() or n!=floor(n):return false
 	var z=data.zones[int(n)]

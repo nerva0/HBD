@@ -152,7 +152,7 @@ func _flat(v:Vector3) -> Vector3:
 
 func _clear(to:Vector3) -> bool:
 	var start := global_position + Vector3.UP*0.91
-	var query := PhysicsRayQueryParameters3D.create(start,start+_flat(to-global_position),1)
+	var query := PhysicsRayQueryParameters3D.create(start,start+_flat(to-global_position),1|preload("res://relics.gd").PROP_LAYER)
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 func hear(at:Vector3):
@@ -219,6 +219,7 @@ func _warn(center: Vector3, radius: float):
 func _start(action:String, delay:float, clip:String):
 	attack = action
 	windup = delay
+	game.sound.warn_attack(global_position,action,delay)
 	marker.visible = true
 	_play(clip,delay*1.35)
 
@@ -364,6 +365,7 @@ func _physics_process(dt:float):
 		return
 	if kind=="warden" and special_cd<=0 and dist<12:
 		shock = SHOCK_TIME
+		game.sound.warn_attack(global_position,"shock",SHOCK_TIME)
 		special_cd = (4.0 if hp<max_hp*0.5 else 7.0)+SHOCK_TIME
 		_warn(target,SHOCK_RADIUS)
 		_play("Block",SHOCK_TIME)

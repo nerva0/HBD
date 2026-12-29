@@ -16,6 +16,9 @@ if [ "${1:-}" = "--survey" ]; then
     export HBD_SURVEY_DIR="$output"
     echo "Survey output: $output"
     RESOLUTION=${RESOLUTION:-1152x720}
+elif [ "${1:-}" = "--gate" ]; then
+    cat ../tools/gate.gd >> "$project/main.gd"
+    RESOLUTION=${RESOLUTION:-1440x900}
 else
     cat ../tools/benchmark.gd >> "$project/main.gd"
 fi

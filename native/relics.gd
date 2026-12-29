@@ -148,6 +148,14 @@ func batch_boxes(parent):
 		parent.add_child(node)
 
 func make(it,game):
+	if it.what in ["place","furniture"]:
+		preload("res://interiors.gd").furnish(self,it.kind)
+		var bounds=get_child(0).mesh.get_aabb()
+		solid(Vector3(bounds.size.x,bounds.end.y,bounds.size.z))
+		obstacle.get_child(0).position=Vector3(bounds.get_center().x,bounds.end.y*.5,bounds.get_center().z)
+		if it.pos[2]:rotation.y=PI
+		set_process(false)
+		return
 	build_parts(it,game)
 	batch_boxes(self)
 	if lid:batch_boxes(lid)
@@ -199,6 +207,16 @@ func build_parts(it,game):
 		ring(center*1.52,1.07,c)
 		ring(center*1.52,.83,c)
 		box(center*1.52,Vector3(.48,.48,.12),c,true).rotation.z=PI/4
+		return
+	if what=="key":
+		solid(Vector3(.64,1,.64))
+		box(center*.5,Vector3(.64,1,.64),DARK)
+		box(center,Vector3(.83,.09,.83),GOLD)
+		spin=Node3D.new()
+		add_child(spin)
+		ring(center*.26,.34,GOLD,false,spin)
+		box(Vector3.ZERO,Vector3(.055,.48,.055),GOLD,true,spin)
+		for y in [-.2,-.12]:box(Vector3(.07,y,0),Vector3(.14,.04,.05),GOLD,true,spin)
 		return
 	if what=="chest":
 		solid(Vector3(1.52,.88,.97))
@@ -288,3 +306,34 @@ func _process(dt):
 		phase+=dt
 		spin.position.y=1.55+sin(phase*1.72)*.078
 		if not bell:spin.rotation.y+=dt*(1.15 if active else .69)
+
+func partition(secret):
+	solid(Vector3(3.01,4.2,.36))
+	box(Vector3(0,2.1,0),Vector3(3,4.2,.36),WOOD if secret else DARK)
+	for x in [-1.4,1.4]:
+		box(Vector3(x,1.88,.21),Vector3(.16,3.76,.14),DARK if secret else GOLD)
+	if secret:
+		for side in [-1,1]:
+			var shelf=Node3D.new()
+			add_child(shelf)
+			shelf.position=Vector3(side*.66,0,.19)
+			shelf.scale=Vector3(.81,1.54,.72)
+			preload("res://interiors.gd").furnish(shelf,"shelf" if side<0 else "empty_shelf")
+		for x in [-1.24,1.24]:
+			box(Vector3(x,.025,.84),Vector3(.033,.015,1.31),GOLD)
+		box(Vector3(.93,1.24,.46),Vector3(.029,.28,.035),GOLD)
+		ring(Vector3(.93,1.19,.49),.119,GOLD)
+	else:
+		for x in range(-4,5):box(Vector3(x*.3,1.55,.2),Vector3(.26,3,.08),WOOD)
+		for y in [.42,1.42,2.52]:box(Vector3(0,y,.28),Vector3(2.8,.14,.12),DARK)
+		box(Vector3(0,1.44,.37),Vector3(.34,.34,.07),GOLD,true).rotation.z=PI/4
+	batch_boxes(self)
+	var parts=find_children("*","GeometryInstance3D",true,false)
+	var distant=[[Vector3(0,2.1,0),Vector3(3,4.2,.36),WOOD if secret else DARK]]
+	if secret:
+		for y in [.28,1.,1.7,2.42,3.14]:
+			distant.append([Vector3(0,y,.27),Vector3(2.64,.12,.33),Color("93563a")])
+	else:
+		distant.append([Vector3(0,1.44,.28),Vector3(2.84,.14,.12),GOLD])
+	Detail.colored_boxes(self,distant,parts)
+	set_process(false)

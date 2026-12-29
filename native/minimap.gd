@@ -28,6 +28,7 @@ func rebuild():
 	var image = Image.create(int(zone.w), int(zone.h), false, Image.FORMAT_RGBA8)
 	image.fill(Color.TRANSPARENT)
 	for tile in zone.floorCells:
+		if game.exploration.hidden.has(Vector2i(tile.x,tile.y)):continue
 		image.set_pixel(int(tile.x), int(tile.y), Color("49707bef") if zone.roomAt[int(tile.y*zone.w+tile.x)] >= 0 else Color("63848c"))
 	terrain = ImageTexture.create_from_image(image)
 	previous_pos = Vector2.INF
@@ -61,8 +62,8 @@ func _draw():
 	for point in game.trail:
 		var dot = origin+project(point)
 		if dot.distance_to(CENTER)<RADIUS-4:draw_circle(dot,2.5,GOLD)
-	for o in game.objects:
-		if o.node.spent or o.what=="throne":continue
+	for o in game.objects+game.exploration.locks:
+		if o.node.spent or o.what=="throne" or not game.exploration.mapped(o):continue
 		if o.what=="resonator" and game.has(o.key) and not game.is_pledge(o):continue
 		var point = origin + project(o.node.position)
 		if point.distance_to(CENTER)>EDGE:
@@ -79,7 +80,7 @@ func _draw():
 		match o.what:
 			"exit": color = Color.CYAN if o.dir=="forward" else Color("83a4cb")
 			"altar": color = Color("69efac")
-			"barrier": color = Color("ff785a")
+			"barrier","partition": color = Color("ff785a")
 			"resonator","seal": color = Color.WHITE
 		draw_circle(point,5,INK)
 		if o.what=="chest":

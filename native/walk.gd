@@ -121,6 +121,7 @@ func run(game):
 	print("WALK ",g.result," mode=",g.mode," zone=",g.id," at ",g.player.position," task=",tasks.front()," time=",g.r.time," hp=",g.r.hp)
 	if FileAccess.file_exists(g.SAVE):DirAccess.remove_absolute(g.SAVE)
 	g.sound.silence()
+	g.mode="qa_done"
 	OS.delay_msec(120)
 	for frame in 6:await tree.process_frame
 	tree.quit(0 if g.result==ending else 1)

@@ -3,6 +3,7 @@ const Storage=preload("res://storage.gd")
 const HUD=preload("res://hud.gd")
 const Foe=preload("res://foe.gd")
 const Relic=preload("res://relics.gd")
+var exploration=preload("res://exploration.gd").new()
 var SAVE="user://campaign-v4.json"
 const OPTIONS="user://preferences.cfg"
 const POSES=[[.33,-.27,-.58,.24,.74],[.4,-.4,-.86,.42,.44],[.4,-.44,-.86,.6,.5],[.4,-.4,-.84,.64,.48],[.27,-.23,-.5,.04,.6]]
@@ -60,6 +61,7 @@ func _ready():
 		set_process_input(false)
 		get_viewport().gui_disable_input=true
 	data=JSON.parse_string(FileAccess.get_file_as_string("res://data.json"))
+	exploration.setup(self)
 	if not qa:Storage.preferences(OPTIONS,settings)
 	add_child(hud)
 	hud.setup(self)
@@ -92,6 +94,7 @@ func apply_settings():
 	if is_instance_valid(cam):cam.fov=settings.fov
 
 func menu():
+	sound.silence()
 	deaths=0
 	hud.page("menu","HBD IV","Город под водой","tide.png")
 	if FileAccess.file_exists(SAVE):hud.menu_entry("Продолжить",restore)
@@ -103,7 +106,7 @@ func menu():
 	hud.menu_gap(16)
 	hud.menu_entry("Выход",get_tree().quit)
 	hud.menu_gap(16)
-	hud.label(hud.panel,"0.8.0   /   ALPHA  9",14,HUD.ICE).horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	hud.label(hud.panel,"0.9.0   /   ALPHA  1",14,HUD.ICE).horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 
 func confirm_new():
 	if FileAccess.file_exists(SAVE):
@@ -117,6 +120,7 @@ func new_game():
 	result=""
 	deaths=0
 	r={"flags":[],"notes":[],"owned":[],"weapon":-1,"hp":100.,"maxhp":100.,"st":100.,"meds":1,"ammo":0,"souls":0,"favor":100,"spirit":"","ward":0,"statues":0,"time":0.,"deaths":0}
+	r.layout=exploration.roll(173 if qa else randi())
 	enter(0)
 	story("Пробуждение","\n\n".join(data.scenes.awake.lines),"tide.png")
 
@@ -210,7 +214,7 @@ func hint(text):
 	message=text
 	ttl=3.3
 
-const SECTIONS=["Память","Основные записки","Дополнительные записки"]
+const SECTIONS=["Память","Основные записки","Дополнительные","Места"]
 var journal_section=0
 
 func note_section(key):
@@ -219,8 +223,10 @@ func note_section(key):
 
 func journal(section=-1):
 	if section>=0:journal_section=section
-	var totals=[0,0,0]
-	var entries=[[],[],[]]
+	var totals=[0,0,0,exploration.places.size()]
+	var entries=[[],[],[],[]]
+	for k in exploration.places:
+		if has(k):entries[3].append(k)
 	for key in data.notes:totals[note_section(key)]+=1
 	for key in r.notes:entries[note_section(key)].append(key)
 	var notes=entries[journal_section]
@@ -239,14 +245,14 @@ func journal(section=-1):
 		hud.panel.add_child(grid)
 		for index in notes.size():
 			var key=notes[index]
-			var b=hud.option("%02d    %s"%[index+1,data.notes[key].title],read_note.bind(key),grid)
+			var b=hud.option("%02d    %s"%[index+1,(exploration.places[key] if journal_section==3 else data.notes[key]).title],read_note.bind(key),grid)
 			b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			b.add_theme_font_size_override("font_size",18)
 			b.custom_minimum_size.y=54
 	hud.tab(hud.panel,"Вернуться в игру    [J]",resume)
 
 func read_note(key):
-	var note=data.notes[key]
+	var note=exploration.places[key] if journal_section==3 else data.notes[key]
 	hud.page("reading",note.title,note.text)
 	hud.option("←   "+SECTIONS[journal_section]+"    [Esc]",journal)
 
@@ -287,7 +293,8 @@ func cell_center(c):
 func inside_prop(pos):
 	var key=cell(pos)
 	if not occupied.has(key):return false
-	var delta=(pos-cell_center(key)).abs()-occupied[key]*.5
+	var shape=occupied[key]
+	var delta=(pos-shape.global_position).abs()-shape.shape.size*.5
 	return Vector2(maxf(0,delta.x),maxf(0,delta.z)).length()<.39
 
 func free_side(pos):
@@ -323,12 +330,12 @@ func path_to(a,b):
 	return path
 
 func enter(n,back=false,restoring=false):
+	sound.silence()
 	if is_instance_valid(world):
 		remove_child(world)
 		world.queue_free()
 	id=int(n)
 	zone=data.zones[id]
-	hud.mini.rebuild()
 	foes.clear()
 	objects.clear()
 	occupied.clear()
@@ -368,6 +375,7 @@ func enter(n,back=false,restoring=false):
 	grid.update()
 	for y in int(zone.h):
 		for x in int(zone.w):grid.set_point_solid(Vector2i(x,y),zone.grid[int(y*zone.w+x)]==0)
+	exploration.prepare(restoring)
 	player=CharacterBody3D.new()
 	player.collision_layer=4
 	player.collision_mask=3|Relic.PROP_LAYER
@@ -411,16 +419,24 @@ func enter(n,back=false,restoring=false):
 	for k in ["pickups","chests","altars","statues","props","barriers"]:
 		for item in c[k]:
 			if k=="statues" and id==4:continue
-			add_item(item,item.type if k=="props" else k.left(-1))
+			if item.has("secretRoom") and not has("veil"+str(id)):continue
+			add_item(exploration.chest(item) if k=="chests" else item,item.type if k=="props" else k.left(-1))
 	for k in ["exit","backExit","cache"]:
 		if c[k]!=null:add_item(c[k],"cache" if k=="cache" else "exit")
+	exploration.populate()
 	# Old checkpoints could be inside an interaction pedestal.
 	if restoring and inside_prop(player.position):
-		var side=free_side(player.position)
-		if side!=Vector3.INF:
-			var center=cell_center(cell(player.position))
-			player.position=center.move_toward(side,1.72)
-			player.look_at(center)
+		var center=cell_center(cell(player.position))
+		var safe_point=Vector3.INF
+		# Prefer a free point in the original tile, never jump a doorway.
+		for dx in range(-5,6):
+			for dz in range(-5,6):
+				var point=center+Vector3(dx,0,dz)*.21
+				if inside_prop(point) or point.distance_to(center)<1.32:continue
+				if point.distance_squared_to(player.position)<safe_point.distance_squared_to(player.position):
+					safe_point=point
+		if safe_point==Vector3.INF:safe_point=free_side(player.position)
+		if safe_point!=Vector3.INF:player.position=safe_point
 	for e in c.enemies:
 		if has(e.id) or (e.id=="bell_warden" and has("warden_released")):continue
 		if (has("cells") and e.id=="e_cr_1") or (has("water") and e.id=="bell6_e2") or (id==3 and has("crown") and e.type=="guard"):continue
@@ -441,7 +457,7 @@ func add_item(item,what):
 	o.what=what
 	o.key=o.get("id","")
 	if what=="resonator":o.key="%d:%d"%[id,o.index]
-	if has(o.key) and what!="resonator":return
+	if has(o.key) and what not in ["resonator","place"]:return
 	if what=="barrier":grid.set_point_solid(cell(loc(o)),true)
 	o.node=Relic.new()
 	world.add_child(o.node)
@@ -449,7 +465,7 @@ func add_item(item,what):
 	o.node.make(o,self)
 	if what=="resonator":o.node.set_active(has(o.key),false)
 	if o.node.obstacle:
-		occupied[cell(loc(o))]=o.node.obstacle.get_child(0).shape.size
+		occupied[cell(loc(o))]=o.node.obstacle.get_child(0)
 		grid.set_point_solid(cell(loc(o)),true)
 	objects.append(o)
 
@@ -466,6 +482,8 @@ func safe():
 	for a in zone.content.altars:
 		if player.position.distance_to(loc(a))<3.5:return true
 	return false
+
+func ward_limit():return 3 if has("relic_glass") else 2
 
 func goal():
 	if id==0:
@@ -492,8 +510,10 @@ func route_text():
 		var a=fposmod(atan2(v.x,-v.z)+TAU,TAU)
 		return "Маршрут   "+"↑↗→↘↓↙←↖"[roundi(a*8/TAU)%8]+"   "+str(trail.size())+" точек"
 	var o=pledge()
-	if o:return "Суд воды   ·   "+o.name
-	if has("trial"):return "Суд воды   ·   Отзвук у печати [R]"
+	if o:return "Доп. · "+o.name
+	if has("trial"):return "Доп. · Отзвук у печати [R]"
+	var errand=exploration.optional()
+	if errand:return "Доп. · "+errand
 	if has("hearing"):
 		for e in foes:
 			if e.kind=="chimera":return ("Пятый зверь" if e.stage==4 else "Химера")+"   ·   "+("слева" if player.to_local(e.position).x<0 else "справа")
@@ -501,6 +521,10 @@ func route_text():
 
 func item_label(o):
 	match o.what:
+		"partition":return "Потянуть за кольцо" if o.door.secret else exploration.NAMES[o.key]
+		"place":return "Осмотреть · "+exploration.places[o.key].title
+		"key":return "Взять ключ · "+exploration.NAMES[o.kind]
+		"relic":return exploration.REWARDS[o.kind]
 		"exit":return o.label
 		"altar":return "Алтарь душ"
 		"chest":return "Открыть сундук"
@@ -512,7 +536,7 @@ func item_label(o):
 				for w in data.weapons:
 					if w.id==o.ref:return w.name
 			return data.notes.get(o.ref,{}).get("title","Забрать души")
-		"seal":return "Освобождение [E]   ·   Суд воды [R]" if has("oath5") else "Освобождение у печати"
+		"seal":return "Коснуться печати [E]   ·   Отзвук [R]" if has("oath5") else "Коснуться печати"
 		"cache":return "Тайник короля"
 		"statue":return o.name+" · "+o.attr
 		"resonator":
@@ -524,9 +548,10 @@ func is_pledge(o):
 	var q=pledge()
 	return q and q.zone==id and q.index==o.index and done(id)
 
-func visible_to(pos):
+func visible_to(pos,ignore=null):
 	var from=player.position+Vector3.UP
-	var q=PhysicsRayQueryParameters3D.create(from,pos+Vector3.UP,1)
+	var q=PhysicsRayQueryParameters3D.create(from,pos+Vector3.UP,1|Relic.PROP_LAYER)
+	if ignore:q.exclude=[ignore.get_rid()]
 	return player.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 func nearby():
@@ -534,12 +559,13 @@ func nearby():
 	action_text=""
 	var best=2.78
 	for o in objects:
-		if o.node.spent or o.what=="throne":continue
+		if o.node.spent or o.what in ["throne","furniture"]:continue
 		if o.what=="resonator" and has(o.key) and not is_pledge(o):continue
 		var d=player.position.distance_to(loc(o))
-		if d<best and (o.what=="barrier" or visible_to(loc(o))):
+		if d<best and (o.what=="barrier" or visible_to(loc(o),o.node.obstacle)):
 			best=d
 			nearest=o
+	exploration.look(best)
 	if nearest:
 		var prefix="" if nearest.what=="barrier" and (nearest.type=="cracked" or (nearest.type=="chain" and r.weapon!=0)) else "[ E ]   "
 		action_text=prefix+item_label(nearest)
@@ -561,6 +587,16 @@ func use():
 	var o=nearest
 	sound.play("key")
 	match o.what:
+		"partition":
+			exploration.open(o)
+			return
+		"place":
+			flag(o.key)
+			checkpoint()
+			var place=exploration.places[o.key]
+			story(place.title,place.text)
+			return
+		"key","relic":exploration.take(o)
 		"exit":
 			if o.dir=="back":
 				enter(o.toZone,true)
@@ -647,7 +683,7 @@ func use():
 			story("Корона",data.notes.mem_crown.text+"\n\n"+data.notes.s2.text)
 		"seal":
 			if exposed() and count_notes("mem")==3 and count_notes("m",true)==8 and "s1" in r.notes and "s2" in r.notes:finish("free")
-			else:hint("Нужны 8 записей, 3 воспоминания, 2 тайны и не более 25% здоровья Зверя")
+			else:hint("Печать молчит. Воспоминания ещё разрозненны.")
 			return
 	flag(o.key)
 	if o.node.obstacle:
@@ -680,7 +716,7 @@ func decide(key,dest):
 	if mode!="choice":return
 	flag(key)
 	flag("choice"+str(id))
-	if key=="brace":r.ward=2
+	if key=="brace":r.ward=ward_limit()
 	if key=="wax":r.meds+=1
 	enter(dest)
 	if key=="trial":
@@ -688,7 +724,7 @@ func decide(key,dest):
 		story("Суд воды","Лина берёт трубку.\n\n— Ты запер нас поодиночке. Дай нам слово вместе.\n\nВернись к западной трубе школы, затем к серебряному горну и восточному колоколу. На каждом узле нажми E. Или иди дальше и реши всё сам.","",story.bind(intro.title,"\n\n".join(intro.lines)))
 
 func altar():
-	hud.page("altar","Алтарь душ","%s     ·     Здоровье %d / %d     ·     Обереги %d / 2"%[hud.soul_count(r.souls),r.hp,r.maxhp,r.ward],"",true)
+	hud.page("altar","Алтарь душ","%s     ·     Здоровье %d / %d     ·     Обереги %d / %d"%[hud.soul_count(r.souls),r.hp,r.maxhp,r.ward,ward_limit()],"",true)
 	var columns=hud.row(hud.panel,26)
 	var spirits=hud.column(columns,"Духи    ·    выбрать бесплатно")
 	for k in data.spirits:
@@ -702,7 +738,7 @@ func altar():
 		hud.offer(shop,a.name,a.desc,"Куплено" if owned else hud.soul_count(a.cost),buy.bind(a.id,a.cost),false,owned or r.souls<a.cost)
 	var full=r.hp>=r.maxhp
 	hud.offer(shop,"Отдых","Восстановить здоровье","Здоровье полное" if full else "15 душ",buy.bind("rest",15),false,full or r.souls<15)
-	full=r.ward>=2
+	full=r.ward>=ward_limit()
 	hud.offer(shop,"Оберег","Поглотить один удар","Запас полон" if full else "25 душ",buy.bind("ward",25),false,full or r.souls<25)
 	hud.tab(hud.panel,"Отойти от алтаря    [Esc]",resume)
 
@@ -713,7 +749,7 @@ func bless(k):
 
 func buy(k,cost):
 	if k not in ["rest","ward"] and has("buy"+k):return
-	if r.souls<cost or (k=="ward" and r.ward>=2) or (k=="rest" and r.hp==r.maxhp):
+	if r.souls<cost or (k=="ward" and r.ward>=ward_limit()) or (k=="rest" and r.hp==r.maxhp):
 		hud.body.text="Не хватает душ или запас уже полон"
 		return
 	r.souls-=cost
@@ -850,7 +886,7 @@ func advance_shots(dt):
 		var a=shot.node.position
 		var b=a+shot.dir*dt*9
 		shot.life-=dt
-		var q=PhysicsRayQueryParameters3D.create(a,b,1)
+		var q=PhysicsRayQueryParameters3D.create(a,b,1|Relic.PROP_LAYER)
 		var hit=Geometry3D.get_closest_point_to_segment(player.position+Vector3.UP,a,b).distance_to(player.position+Vector3.UP)<.57
 		var wall=not player.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 		if wall or hit or shot.life<=0:
@@ -931,7 +967,7 @@ func gift():
 	if r.spirit=="life" and r.hp>=r.maxhp:
 		hint("Здоровье уже полное")
 		return
-	if r.spirit=="hound" and r.ward>=2:
+	if r.spirit=="hound" and r.ward>=ward_limit():
 		hint("Оберег уже заряжен")
 		return
 	if r.spirit=="bear" and not foes.any(func(e):return player.position.distance_to(e.position)<6 and visible_to(e.position)):
@@ -945,7 +981,7 @@ func gift():
 			delay=0
 			r.st=120 if has("buystamina") else 100
 		"life":r.hp=min(r.maxhp,r.hp+50)
-		"hound":r.ward=2
+		"hound":r.ward=ward_limit()
 		"bear":
 			for e in foes.duplicate():
 				if player.position.distance_to(e.position)<6 and visible_to(e.position):e.hit(65,true)
@@ -994,7 +1030,7 @@ func _input(ev):
 		KEY_F:
 			if r.meds>0 and r.hp<r.maxhp:
 				r.meds-=1
-				r.hp=min(r.maxhp,r.hp+45)
+				r.hp=min(r.maxhp,r.hp+(60 if has("relic_salt") else 45))
 				sound.play("key")
 		KEY_SPACE:
 			if delay<=0 and r.st>=20:
@@ -1023,6 +1059,7 @@ func summon():
 	if id!=4:
 		for c in zone.floorCells:
 			var p=Vector3(c.x*3+1.5,0,c.y*3+1.5)
+			if grid.is_point_solid(cell(p)):continue
 			if p.distance_to(player.position)<10 or p.distance_to(player.position)>14:continue
 			var path=path_to(player.position,p)
 			if path.size()>=4 and path.size()<9:
@@ -1048,6 +1085,7 @@ func _physics_process(dt):
 	if mode!="play" or get_tree().paused:return
 	r.time+=dt
 	chapter_time+=dt
+	sound.tick(self,dt)
 	for key in ["echo","cooldown","guard","riposte","vulnerable","dodge","answer_time","delay","gallop","breath","drown","ttl","lure","contact"]:
 		if get(key)>0:set(key,maxf(0,get(key)-dt))
 	flash=maxf(0,flash-dt*3)
