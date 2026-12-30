@@ -11,7 +11,7 @@ concurrency:
 jobs:
   macos:
     if: github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
