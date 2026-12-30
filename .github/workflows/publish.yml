@@ -29,8 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           version=$(cat VERSION)
-          [[ "$GITHUB_REF_NAME" == "v$version" ]]
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag does not match VERSION"; exit 1; }
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]] || { echo "Invalid HBD version"; exit 1; }
           grep -Fxq "config/version=\"$version\"" native/project.godot
           if [[ "$version" == 0.* || "$version" == *-* ]]; then
             branch=preview
