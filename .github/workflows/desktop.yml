@@ -1,7 +1,7 @@
 name: HBD IV Godot
 on:
   push:
-    branches: [v4]
+    branches: [preview, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   macos:
-    if: github.ref == 'refs/heads/v4'
+    if: github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -45,7 +45,7 @@ jobs:
           name: HBD-IV-macOS-arm64
           path: native/dist/HBD-IV-macOS.zip
   windows:
-    if: github.ref == 'refs/heads/v4'
+    if: github.ref == 'refs/heads/preview' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

@@ -1,0 +1,41 @@
+name: HBD project site
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: deploy-sites
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: archive/v1
+          path: classic
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: public
+      - name: Update landing page and classic copy only
+        run: |
+          set -euo pipefail
+          for folder in preview v2 v3; do test -s "public/$folder/index.html"; done
+          mkdir -p public/v1
+          cp classic/index.html classic/VERSION public/v1/
+          cp site/index.html public/index.html
+          cd public
+          git rm --ignore-unmatch VERSION
+          git add index.html v1/index.html v1/VERSION
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Publish HBD site ${GITHUB_SHA::7}"
+          git push origin HEAD:gh-pages
