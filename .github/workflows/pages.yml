@@ -1,82 +1,41 @@
-name: Deploy sites
-
+name: HBD project site
 on:
   push:
-    branches:
-      - main
-      - preview
-      - v2
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
-
 permissions:
   contents: write
-
 concurrency:
   group: deploy-sites
   cancel-in-progress: false
-
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Checkout gh-pages
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: archive/v1
+          path: classic
+          persist-credentials: false
+      - uses: actions/checkout@v4
         with:
           ref: gh-pages
-          path: .publish
-
-      - name: Publish site
-        shell: bash
+          path: public
+      - name: Update landing page and classic copy only
         run: |
           set -euo pipefail
-
-          copy_site() {
-            local dest="$1"
-            cp index.html .nojekyll VERSION "$dest"/
-            for item in styles.css src vendor; do
-              if [ -e "$item" ]; then cp -R "$item" "$dest"/; fi
-            done
-          }
-
-          case "${GITHUB_REF_NAME}" in
-            main)
-              # Корень: основной сайт. Папки preview/, v2/, v1/ принадлежат другим сборкам.
-              find .publish -mindepth 1 -maxdepth 1 \
-                ! -name .git ! -name preview ! -name v2 ! -name v1 \
-                -exec rm -rf {} +
-              copy_site .publish
-              if [ -d v1 ]; then cp -R v1 .publish/v1; fi
-              ;;
-            preview)
-              rm -rf .publish/preview
-              mkdir -p .publish/preview
-              copy_site .publish/preview
-              ;;
-            v2)
-              rm -rf .publish/v2
-              mkdir -p .publish/v2
-              copy_site .publish/v2
-              ;;
-            *)
-              echo "Неизвестная ветка: ${GITHUB_REF_NAME}"
-              exit 1
-              ;;
-          esac
-
-      - name: Commit and push
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd .publish
+          for folder in preview v2 v3; do test -s "public/$folder/index.html"; done
+          mkdir -p public/v1
+          cp classic/index.html classic/VERSION public/v1/
+          cp site/index.html public/index.html
+          cd public
+          git rm --ignore-unmatch VERSION
+          git add index.html v1/index.html v1/VERSION
+          git diff --cached --quiet && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "Нет изменений для публикации"
-            exit 0
-          fi
-          git commit -m "deploy(${GITHUB_REF_NAME}): ${GITHUB_SHA::7}"
+          git commit -m "Publish HBD site ${GITHUB_SHA::7}"
           git push origin HEAD:gh-pages
