@@ -10,18 +10,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Verify the original Mac artifact and its unchanged ZIP
+      - name: Verify packaged macOS arm64 game
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18340829385/zip" > original.zip
-          echo 'dd902d161a0c749e9acc5af5acbd75545934b5def4f4ff068867eeffb968dcd1  original.zip' | sha256sum -c -
-          unzip -q original.zip -d mac
-          cd mac
+          mkdir mac && cd mac
+          file=HBDIV-City-Mac-arm64-c092b50-20270102-031301.zip
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/988757524" > "$file"
+          echo "37818bde0184b85dfa081d1a6e897d47ec78f9094552b29fca75d6a3027fe97a  $file" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          echo '4ef045d01db18c4d9e56e52adee09ccd21457cf0bde5534c0e546470fb9c5ae5  HBDIV-City-Mac-arm64-c092b50-20261231-124706.zip' | sha256sum -c -
-          unzip -tq HBDIV*.zip
+          unzip -tq "$file"
+          unzip -Z1 "$file" > ../mac-entries.txt
+          grep -Fx Play-City.command ../mac-entries.txt
+          grep -Fx HBDIV-City.app/Contents/MacOS/HBDIVLab ../mac-entries.txt
       - name: Verify packaged Win64 Development game
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,11 +31,12 @@ jobs:
           set -euo pipefail
           mkdir win && cd win
           file=HBDIV-City-UE59-Windows-x64.zip
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/979061311" > "$file"
-          echo "d437dff466100e86f7915448d4bdd05e98e8c23f11d9640cf0b2bf5eaa8d272a  $file" > SHA256SUMS.txt
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/988834021" > "$file"
+          echo "28121470affffe43142a536884a3dda0bc6a8701e310771f4b298fb8b80ad974  $file" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           unzip -tq "$file"
           unzip -Z1 "$file" > ../entries.txt
+          grep -Fx Play-City.cmd ../entries.txt
           grep -Fx HBDIVLab.exe ../entries.txt
           grep -Fx HBDIVLab/Binaries/Win64/HBDIVLab.exe ../entries.txt
           grep -Fx HBDIVLab/Content/Paks/HBDIVLab-Windows.pak ../entries.txt
